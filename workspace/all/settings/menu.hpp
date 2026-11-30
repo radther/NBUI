@@ -39,9 +39,6 @@ inline void neoRow(SDL_Surface* surface, const SDL_Rect& dst, bool selected, int
     int shadow = MAX(5, SCALE1(2));
     if (selected) {
         NEO_card(surface, dst, NEO_color(NEO_YELLOW), border, shadow);
-    } else {
-        int line = MAX(2, SCALE1(1));
-        NEO_fill(surface, (SDL_Rect){dst.x + SCALE1(OPTION_PADDING), dst.y + dst.h - line, dst.w - SCALE1(OPTION_PADDING * 2), line}, NEO_color(NEO_MUTED));
     }
 }
 

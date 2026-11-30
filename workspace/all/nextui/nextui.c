@@ -3287,7 +3287,6 @@ int main (int argc, char *argv[]) {
 								SDL_BlitSurface(text, NULL, screen, &dst);
 								SDL_FreeSurface(text);
 							}
-							NEO_fill(screen, (SDL_Rect){text_x, row_y + NEO_ROW_H - MAX(2, SCALE1(1)), neo_list_w - SCALE1(8), MAX(2, SCALE1(1))}, NEO_color(NEO_MUTED));
 						}
 					}
 					if(lastScreen==SCREEN_GAMESWITCHER) {

@@ -209,12 +209,16 @@ SDL_Surface* NEO_make_background(int w, int h) {
 	SDL_FillRect(bg, NULL, SDL_MapRGBA(bg->format, 0, 0, 0, 0));
 
 	// Sparse halftone dots in a warm grey that sits with the cream paper.
+	// Rows are offset by half a step to form an isometric dot lattice.
 	uint32_t dot = NEO_color(NEO_DOT);
 	dot = (dot & 0xffffff00) | 0x90;
-	int step = SCALE1(18);
+	int step_x = SCALE1(18);
+	int step_y = SCALE1(16);
 	int dot_size = MAX(2, SCALE1(1));
-	for (int y = step; y < h; y += step) {
-		for (int x = step; x < w; x += step) {
+	int row = 0;
+	for (int y = step_y; y < h; y += step_y, row++) {
+		int offset = (row & 1) ? step_x / 2 : 0;
+		for (int x = step_x + offset; x < w; x += step_x) {
 			NEO_fill(bg, (SDL_Rect){x, y, dot_size, dot_size}, dot);
 		}
 	}
@@ -255,12 +259,15 @@ static int neo_pad(void) { return SCALE1(8); }
 static uint32_t neo_ink(void) { return NEO_color(NEO_INK); }
 static uint32_t neo_paper(void) { return NEO_color(NEO_PAPER); }
 
+static int neo_battery_w(void) { return SCALE1(24); }
+static int neo_battery_h(void) { return SCALE1(14); }
+
 static void neo_battery(SDL_Surface* dst, int x, int y) {
 	int level = PWR_getBattery();
 	if (level < 0) level = 0;
 	if (level > 100) level = 100;
-	int bw = SCALE1(20);
-	int bh = SCALE1(10);
+	int bw = neo_battery_w();
+	int bh = neo_battery_h();
 	int b = MAX(2, SCALE1(1));
 	NEO_round_card_flat(dst, (SDL_Rect){x, y, bw, bh}, neo_paper(), b, SCALE1(1));
 	NEO_round_fill(dst, (SDL_Rect){x + bw + SCALE1(1), y + bh / 3, SCALE1(2), bh / 3}, SCALE1(1), neo_ink());
@@ -272,7 +279,7 @@ static void neo_battery(SDL_Surface* dst, int x, int y) {
 	if (CFG_getShowBatteryPercent()) {
 		char pct[8];
 		snprintf(pct, sizeof(pct), "%d", level);
-		NEO_text(dst, font.label, pct, x, y + (bh - TTF_FontHeight(font.label)) / 2, bw, neo_ink(), 0);
+		NEO_text(dst, font.neoSmall, pct, x, y + (bh - TTF_FontHeight(font.neoSmall)) / 2, bw, neo_ink(), 0);
 	}
 }
 
@@ -337,7 +344,7 @@ int NEO_blitHardwareGroup(SDL_Surface* dst, int show_setting) {
 	int show_clock = CFG_getShowClock();
 	int gap = SCALE1(5);
 	int inner = SCALE1(6);
-	int battery_w = SCALE1(20);
+	int battery_w = neo_battery_w();
 	int icon_w[4];
 	int icons = 0;
 	SDL_Rect ir;
@@ -350,7 +357,7 @@ int NEO_blitHardwareGroup(SDL_Surface* dst, int show_setting) {
 		time_t t = time(NULL);
 		struct tm tm = *localtime(&t);
 		strftime(clock_text, sizeof(clock_text), CFG_getClock24H() ? "%R" : "%-I:%M", &tm);
-		clock_w = NEO_text_width(font.label, clock_text);
+		clock_w = NEO_text_width(font.neoSmall, clock_text);
 	}
 	int w = inner * 2 + battery_w;
 	for (int i = 0; i < icons; i++) w += icon_w[i] + gap;
@@ -378,10 +385,10 @@ int NEO_blitHardwareGroup(SDL_Surface* dst, int show_setting) {
 		cx += r.w + gap;
 	}
 	if (show_clock) {
-		NEO_text(dst, font.label, clock_text, cx, y + (h - TTF_FontHeight(font.label)) / 2, clock_w, neo_ink(), 0);
+		NEO_text(dst, font.neoSmall, clock_text, cx, y + (h - TTF_FontHeight(font.neoSmall)) / 2, clock_w, neo_ink(), 0);
 		cx += clock_w + gap;
 	}
-	neo_battery(dst, cx, y + (h - SCALE1(10)) / 2);
+	neo_battery(dst, cx, y + (h - neo_battery_h()) / 2);
 	return w;
 }
 

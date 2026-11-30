@@ -41,7 +41,7 @@ enum {
 #define NEO_RADIUS    SCALE1(4)
 #define NEO_RADIUS_SM SCALE1(2)
 #define NEO_HEADER_H  SCALE1(30)
-#define NEO_HW_H      SCALE1(20)
+#define NEO_HW_H      SCALE1(24)
 #define NEO_ROW_H     SCALE1(26)
 #define NEO_HINT_H    SCALE1(24)
 #define NEO_LIST_TOP  (SCALE1(PADDING) + NEO_HEADER_H + SCALE1(6))
