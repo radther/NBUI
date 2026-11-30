@@ -61,8 +61,12 @@ and graphs stay readable.
   `MenuList::animating()`.
 - Quick menu: 140ms lift/pop on selection, driven by `neo_qm_anim_start`;
   redraws only while the animation is active.
-- Folder navigation and game-switcher art use the existing short slide/fade
-  transitions, retimed to 90–120ms.
+- Entering a system uses a Neo card transition: the new list slides up from
+  the bottom with a spring overshoot, the old screen drifts and fades behind it,
+  and the leading edge carries a thick ink border plus an orange trim that
+  shrinks away as it settles. Back uses the mirrored downward spring. Snappy is
+  170ms, comfy 240ms; frames are paced at 60fps so the spring reads on-device.
+- Game-switcher art keeps its short slide/fade transition.
 - No blur passes, no per-frame scaled surfaces; only opaque rects, rounded
   scanline fills, hard shadows and cached icons.
 

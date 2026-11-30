@@ -1504,6 +1504,132 @@ SDL_Surface* PLAT_captureRendererToSurface() {
 	return surface;
 }
 
+static float spring_ease(float t) {
+	// Ease-out-back with a modest, visible overshoot.
+	const float c1 = 1.2f;
+	const float c3 = c1 + 1.0f;
+	float f = t - 1.0f;
+	return 1.0f + c3 * f * f * f + c1 * f * f;
+}
+
+static void render_color(SDL_Renderer* renderer, uint32_t rgba) {
+	SDL_SetRenderDrawColor(renderer,
+		(rgba >> 24) & 0xff,
+		(rgba >> 16) & 0xff,
+		(rgba >> 8) & 0xff,
+		rgba & 0xff);
+}
+
+void PLAT_animateSpringSurface(
+	SDL_Surface *oldSurface,
+	SDL_Surface *newSurface,
+	int direction,
+	int duration_ms,
+	int layer,
+	uint32_t bg, uint32_t ink, uint32_t accent
+) {
+	if (!oldSurface || !newSurface || !vid.renderer) return;
+
+	SDL_Texture* oldTex = SDL_CreateTexture(vid.renderer, SDL_PIXELFORMAT_ARGB8888,
+		SDL_TEXTUREACCESS_STATIC, oldSurface->w, oldSurface->h);
+	SDL_Texture* newTex = SDL_CreateTexture(vid.renderer, SDL_PIXELFORMAT_ARGB8888,
+		SDL_TEXTUREACCESS_STATIC, newSurface->w, newSurface->h);
+	if (!oldTex || !newTex) {
+		LOG_error("Failed to create spring textures: %s\n", SDL_GetError());
+		if (oldTex) SDL_DestroyTexture(oldTex);
+		if (newTex) SDL_DestroyTexture(newTex);
+		return;
+	}
+	SDL_UpdateTexture(oldTex, NULL, oldSurface->pixels, oldSurface->pitch);
+	SDL_UpdateTexture(newTex, NULL, newSurface->pixels, newSurface->pitch);
+	SDL_SetTextureBlendMode(oldTex, SDL_BLENDMODE_BLEND);
+	SDL_SetTextureBlendMode(newTex, SDL_BLENDMODE_BLEND);
+
+	SDL_Texture* target = NULL;
+	switch (layer) {
+		case 1: target = vid.target_layer1; break;
+		case 2: target = vid.target_layer2; break;
+		case 3: target = vid.target_layer3; break;
+		case 4: target = vid.target_layer4; break;
+		case 5: target = vid.target_layer5; break;
+		default: target = vid.target_layer3; break;
+	}
+	if (!target) {
+		SDL_DestroyTexture(oldTex);
+		SDL_DestroyTexture(newTex);
+		return;
+	}
+
+	const int fps = 60;
+	const int frame_delay = 1000 / fps;
+	int total_frames = duration_ms / frame_delay;
+	if (total_frames < 2) total_frames = 2;
+
+	for (int frame = 0; frame <= total_frames; frame++) {
+		Uint32 frame_start = SDL_GetTicks();
+		float t = (float)frame / (float)total_frames;
+		float e = spring_ease(t);
+
+		SDL_SetRenderTarget(vid.renderer, target);
+		SDL_SetRenderDrawColor(vid.renderer, 0, 0, 0, 0);
+		SDL_RenderClear(vid.renderer);
+		render_color(vid.renderer, bg);
+		SDL_RenderFillRect(vid.renderer, NULL);
+
+		int old_alpha = 255 - (int)(220.0f * t);
+		if (old_alpha < 0) old_alpha = 0;
+		SDL_SetTextureAlphaMod(oldTex, (Uint8)old_alpha);
+		int old_y = -direction * (int)(SCALE1(8) * e);
+		SDL_Rect oldDst = {0, old_y, oldSurface->w, oldSurface->h};
+		SDL_RenderCopy(vid.renderer, oldTex, NULL, &oldDst);
+
+		int new_y = direction * (int)((1.0f - e) * (newSurface->h + SCALE1(10)));
+		SDL_Rect newDst = {0, new_y, newSurface->w, newSurface->h};
+		SDL_RenderCopy(vid.renderer, newTex, NULL, &newDst);
+
+		// A heavy printed edge on the leading side, shrinking away as it settles.
+		float bar_t = 1.0f - (t - 0.70f) / 0.30f;
+		if (bar_t < 0) bar_t = 0;
+		if (bar_t > 1) bar_t = 1;
+		int edge = (int)(MAX(3, SCALE1(2)) * bar_t);
+		int trim = (int)(MAX(2, SCALE1(1)) * bar_t);
+		if (edge > 0) {
+			if (direction > 0) {
+				render_color(vid.renderer, ink);
+				SDL_Rect shadow = {0, new_y - edge, newSurface->w, edge};
+				SDL_RenderFillRect(vid.renderer, &shadow);
+				SDL_Rect bar = {0, new_y, newSurface->w, edge};
+				SDL_RenderFillRect(vid.renderer, &bar);
+				render_color(vid.renderer, accent);
+				SDL_Rect accent_bar = {0, new_y + edge, newSurface->w, trim};
+				SDL_RenderFillRect(vid.renderer, &accent_bar);
+			} else {
+				render_color(vid.renderer, ink);
+				SDL_Rect shadow = {0, new_y + newSurface->h, newSurface->w, edge};
+				SDL_RenderFillRect(vid.renderer, &shadow);
+				SDL_Rect bar = {0, new_y + newSurface->h - edge, newSurface->w, edge};
+				SDL_RenderFillRect(vid.renderer, &bar);
+				render_color(vid.renderer, accent);
+				SDL_Rect accent_bar = {0, new_y + newSurface->h - edge - trim, newSurface->w, trim};
+				SDL_RenderFillRect(vid.renderer, &accent_bar);
+			}
+		}
+
+		SDL_SetRenderTarget(vid.renderer, NULL);
+		PLAT_GPU_Flip();
+		Uint32 elapsed = SDL_GetTicks() - frame_start;
+		if (elapsed < (Uint32)frame_delay) SDL_Delay(frame_delay - elapsed);
+	}
+
+	SDL_DestroyTexture(oldTex);
+	SDL_DestroyTexture(newTex);
+
+	SDL_SetRenderTarget(vid.renderer, target);
+	SDL_SetRenderDrawColor(vid.renderer, 0, 0, 0, 0);
+	SDL_RenderClear(vid.renderer);
+	SDL_SetRenderTarget(vid.renderer, NULL);
+}
+
 static float anim_ease(float t, int easing, float intensity) {
 	switch (easing) {
 		case ANIM_EASE_OUT:

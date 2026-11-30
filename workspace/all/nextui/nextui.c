@@ -3305,11 +3305,10 @@ int main (int argc, char *argv[]) {
 					GFX_clearLayers(LAYER_SCROLLTEXT); // baked into tmpNewScreen; must clear or it floats above the animation
 					GFX_clearLayers(LAYER_THUMBNAIL);
 					{
-						int _duration = (CFG_getMenuTransitions() == TRANSITION_COMFY)
-							? TRANSITION_COMFY_DURATION
-							: TRANSITION_SNAPPY_DURATION;
-						if(animationdirection == SLIDE_LEFT) GFX_animateAndFadeSurface(tmpOldScreen,0,0,-250,0,FIXED_WIDTH,FIXED_HEIGHT,_duration,tmpNewScreen,FIXED_WIDTH,0,0,0,FIXED_WIDTH,FIXED_HEIGHT,255,255,LAYER_THUMBNAIL,TRANSITION_CURVE,TRANSITION_CURVE,TRANSITION_INTENSITY);
-						if(animationdirection == SLIDE_RIGHT) GFX_animateAndFadeSurface(tmpNewScreen,-250,0,0,0,FIXED_WIDTH,FIXED_HEIGHT,_duration,tmpOldScreen,0,0,FIXED_WIDTH,0,FIXED_WIDTH,FIXED_HEIGHT,255,255,LAYER_THUMBNAIL,TRANSITION_CURVE,TRANSITION_CURVE,TRANSITION_INTENSITY);
+						int direction = (animationdirection == SLIDE_LEFT) ? 1 : -1;
+						int duration = (CFG_getMenuTransitions() == TRANSITION_COMFY) ? 240 : 170;
+						GFX_animateSpringSurface(tmpOldScreen, tmpNewScreen, direction, duration, LAYER_THUMBNAIL,
+							NEO_color(NEO_BG), NEO_color(NEO_INK), NEO_color(NEO_ORANGE));
 					}
 					GFX_clearLayers(LAYER_THUMBNAIL);
 					SDL_FreeSurface(tmpNewScreen);
