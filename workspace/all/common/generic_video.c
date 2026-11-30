@@ -1143,6 +1143,9 @@ void PLAT_drawOnLayer(SDL_Surface *inputSurface, int x, int y, int w, int h, flo
 
     SDL_UpdateTexture(tempTexture, NULL, inputSurface->pixels, inputSurface->pitch);
     SDL_SetTextureBlendMode(tempTexture, SDL_BLENDMODE_BLEND);
+    Uint8 surface_alpha = 255;
+    SDL_GetSurfaceAlphaMod(inputSurface, &surface_alpha);
+    if (surface_alpha < 255) SDL_SetTextureAlphaMod(tempTexture, surface_alpha);
     switch (layer)
 	{
 	case 1:

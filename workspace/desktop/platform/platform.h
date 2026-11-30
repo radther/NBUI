@@ -132,7 +132,7 @@
 #define FIXED_SCALE 	3
 #define FIXED_WIDTH		1024
 #define FIXED_HEIGHT	768
-#define MAIN_ROW_COUNT 5
+#define MAIN_ROW_COUNT 6
 #define QUICK_SWITCHER_COUNT 3
 #define PADDING 5
 

@@ -33,8 +33,9 @@ The Neo fonts are loaded once in `GFX_loadSystemFont` as `font.neo`,
 - Cards: 12px radius, 3px ink border, 6px hard shadow.
 - Chips/badges: 6px radius.
 - Header: 90px tall; hardware pill: 60px tall; hints: 72px tall.
-- List row: 78px tall. Unselected rows are ruled with a low-contrast separator
-  and no floating accent bar; the selected row is the only card.
+- List row: 78px tall; six rows are visible on the Brick. Unselected rows are
+  ruled with a low-contrast separator and no floating accent bar; the selected
+  row is the only card and has no trailing chevron.
 - List screens are full width. There is no right-hand poster/art column and no
   outer screen frame or corner registration marks; the paper + halftone dots
   run edge to edge.
@@ -48,7 +49,13 @@ and graphs stay readable.
 - Main-menu selected row: 130ms ease-out-back card movement driven by
   `SDL_GetTicks()` in the main loop, not a worker thread. The card is rebuilt
   only when the selection/content changes, so unrelated dirty redraws no longer
-  snap it to the target. The title is baked into the moving card.
+  snap it to the target.
+- The list keeps one row of context above and below the cursor when possible.
+  When the window scrolls under a cursor that is already at the margin, the rows
+  scroll 120ms and the cursor does a small 160ms down/up spring as feedback.
+- Selected title text crossfades over 70ms. The card and text are separate ARGB
+  surfaces; `PLAT_drawOnLayer` now respects `SDL_SetSurfaceAlphaMod` so the text
+  can fade without an opaque background.
 - Settings lists: selected card moves between rows with the same ease-out-back
   curve (~120ms). The main loop redraws only while `MenuList::animating()`.
 - Quick menu: 140ms lift/pop on selection, driven by `neo_qm_anim_start`;

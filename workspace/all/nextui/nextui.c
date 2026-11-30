@@ -218,6 +218,25 @@ typedef struct Directory {
 	int end;
 } Directory;
 
+// Keep one row of context above and below the cursor whenever the list is
+// longer than the window. At the very start/end the margin collapses so the
+// cursor can reach the first/last item.
+static void Neo_adjust_list_window(Directory* top, int total, int selected) {
+	int rows = MAIN_ROW_COUNT;
+	if (total <= rows) {
+		top->start = 0;
+		top->end = total;
+		return;
+	}
+	int start = top->start;
+	if (selected <= start) start = selected - 1;
+	else if (selected >= start + rows - 1) start = selected - rows + 2;
+	if (start < 0) start = 0;
+	if (start > total - rows) start = total - rows;
+	top->start = start;
+	top->end = MIN(total, start + rows);
+}
+
 static int getIndexChar(char* str) {
 	char i = 0;
 	char c = tolower(str[0]);
@@ -1985,6 +2004,18 @@ static int neo_pill_last_depth = -1;
 static int neo_pill_last_w = 0;
 static char neo_pill_last_name[256] = "";
 
+static SDL_Surface* globalpill_text = NULL;
+static SDL_Surface* globalpill_text_old = NULL;
+static Uint32 neo_pill_text_start = 0;
+
+static Uint32 neo_scroll_anim_start = 0;
+static int neo_scroll_delta = 0;
+static int neo_scroll_animating = 0;
+
+static Uint32 neo_pill_bump_start = 0;
+static int neo_pill_bump_dir = 0;
+static int neo_pill_bump_animating = 0;
+
 static int Neo_pill_current_y(void) {
 	if (!neo_pill_animating) return neo_pill_to_y;
 	Uint32 now = SDL_GetTicks();
@@ -1995,6 +2026,59 @@ static int Neo_pill_current_y(void) {
 	}
 	float e = NEO_ease_out_back(t);
 	return neo_pill_from_y + (int)((neo_pill_to_y - neo_pill_from_y) * e);
+}
+
+static int Neo_scroll_offset(void) {
+	if (!neo_scroll_animating) return 0;
+	float t = (float)(SDL_GetTicks() - neo_scroll_anim_start) / 120.0f;
+	if (t >= 1.0f) {
+		t = 1.0f;
+		neo_scroll_animating = 0;
+	}
+	float e = NEO_ease_out_cubic(t);
+	return (int)(neo_scroll_delta * NEO_ROW_H * (1.0f - e));
+}
+
+static int Neo_pill_bump_offset(void) {
+	if (!neo_pill_bump_animating) return 0;
+	float t = (float)(SDL_GetTicks() - neo_pill_bump_start) / 160.0f;
+	if (t >= 1.0f) {
+		t = 1.0f;
+		neo_pill_bump_animating = 0;
+		return 0;
+	}
+	float e = sinf(t * 3.14159265f);
+	return neo_pill_bump_dir * (int)(SCALE1(3) * e);
+}
+
+static int Neo_pill_render_y(void) {
+	return Neo_pill_current_y() + Neo_pill_bump_offset();
+}
+
+static float Neo_pill_text_mix(void) {
+	if (!globalpill_text_old) return 1.0f;
+	float t = (float)(SDL_GetTicks() - neo_pill_text_start) / 70.0f;
+	if (t < 0.0f) t = 0.0f;
+	if (t > 1.0f) t = 1.0f;
+	return NEO_ease_out_cubic(t);
+}
+
+static int Neo_pill_text_fading(void) {
+	if (!globalpill_text_old) return 0;
+	return (SDL_GetTicks() - neo_pill_text_start) < 70;
+}
+
+static void Neo_draw_pill_text(int y) {
+	if (!globalpill_text) return;
+	float p = Neo_pill_text_mix();
+	if (globalpill_text_old && p < 1.0f) {
+		Uint8 old_alpha = (Uint8)(255.0f * (1.0f - p));
+		SDL_SetSurfaceAlphaMod(globalpill_text_old, old_alpha);
+		GFX_drawOnLayer(globalpill_text_old, SCALE1(PADDING), y, globalpill_text_old->w, globalpill_text_old->h, 1.0f, 0, LAYER_SCROLLTEXT);
+	}
+	Uint8 new_alpha = (Uint8)(255.0f * p);
+	SDL_SetSurfaceAlphaMod(globalpill_text, new_alpha);
+	GFX_drawOnLayer(globalpill_text, SCALE1(PADDING), y, globalpill_text->w, globalpill_text->h, 1.0f, 0, LAYER_SCROLLTEXT);
 }
 
 static void Neo_render_pill(const char* entry_name, int card_w, int card_h) {
@@ -2008,17 +2092,23 @@ static void Neo_render_pill(const char* entry_name, int card_w, int card_h) {
 	if (globalpill) {
 		SDL_FillRect(globalpill, NULL, SDL_MapRGBA(globalpill->format, 0, 0, 0, 0));
 		NEO_card(globalpill, (SDL_Rect){0, 0, card_w, card_h}, NEO_color(NEO_ROLE_SELECT), Neo_border(), sh);
+	}
 
+	if (globalpill_text_old) {
+		SDL_FreeSurface(globalpill_text_old);
+		globalpill_text_old = NULL;
+	}
+	globalpill_text_old = globalpill_text;
+	globalpill_text = SDL_CreateRGBSurfaceWithFormat(0, card_w, card_h, 32, SDL_PIXELFORMAT_ARGB8888);
+	if (globalpill_text) {
+		SDL_FillRect(globalpill_text, NULL, SDL_MapRGBA(globalpill_text->format, 0, 0, 0, 0));
 		int text_w = card_w - SCALE1(8) * 2 - SCALE1(10);
 		char fitted[256];
 		Neo_fit_text(font.neoBold, entry_name, fitted, text_w);
 		int ty = (card_h - TTF_FontHeight(font.neoBold)) / 2;
-		NEO_text(globalpill, font.neoBold, fitted, SCALE1(8), ty, text_w, Neo_ink(), -1);
-
-		const char* chevron = ">";
-		int cw = NEO_text_width(font.neoSmall, chevron);
-		NEO_text(globalpill, font.neoSmall, chevron, card_w - SCALE1(BUTTON_PADDING) - cw, (card_h - TTF_FontHeight(font.neoSmall)) / 2, cw, Neo_ink(), -1);
+		NEO_text(globalpill_text, font.neoBold, fitted, SCALE1(8), ty, text_w, Neo_ink(), -1);
 	}
+	neo_pill_text_start = SDL_GetTicks();
 	SDL_UnlockMutex(animMutex);
 }
 int folderbgchanged=0;
@@ -2735,16 +2825,7 @@ int main (int argc, char *argv[]) {
 					}
 					else {
 						selected -= 1;
-						if (selected<0) {
-							selected = total-1;
-							int start = total - MAIN_ROW_COUNT;
-							top->start = (start<0) ? 0 : start;
-							top->end = total;
-						}
-						else if (selected<top->start) {
-							top->start -= 1;
-							top->end -= 1;
-						}
+						if (selected<0) selected = total-1;
 					}
 				}
 				else if (PAD_justRepeated(BTN_DOWN)) {
@@ -2753,43 +2834,16 @@ int main (int argc, char *argv[]) {
 					}
 					else {
 						selected += 1;
-						if (selected>=total) {
-							selected = 0;
-							top->start = 0;
-							top->end = (total<MAIN_ROW_COUNT) ? total : MAIN_ROW_COUNT;
-						}
-						else if (selected>=top->end) {
-							top->start += 1;
-							top->end += 1;
-						}
+						if (selected>=total) selected = 0;
 					}
 				}
 				if (PAD_justRepeated(BTN_LEFT)) {
 					selected -= MAIN_ROW_COUNT;
-					if (selected<0) {
-						selected = 0;
-						top->start = 0;
-						top->end = (total<MAIN_ROW_COUNT) ? total : MAIN_ROW_COUNT;
-					}
-					else if (selected<top->start) {
-						top->start -= MAIN_ROW_COUNT;
-						if (top->start<0) top->start = 0;
-						top->end = top->start + MAIN_ROW_COUNT;
-					}
+					if (selected<0) selected = 0;
 				}
 				else if (PAD_justRepeated(BTN_RIGHT)) {
 					selected += MAIN_ROW_COUNT;
-					if (selected>=total) {
-						selected = total-1;
-						int start = total - MAIN_ROW_COUNT;
-						top->start = (start<0) ? 0 : start;
-						top->end = total;
-					}
-					else if (selected>=top->end) {
-						top->end += MAIN_ROW_COUNT;
-						if (top->end>total) top->end = total;
-						top->start = top->end - MAIN_ROW_COUNT;
-					}
+					if (selected>=total) selected = total-1;
 				}
 			}
 
@@ -2798,12 +2852,6 @@ int main (int argc, char *argv[]) {
 				int i = entry->alpha-1;
 				if (i>=0) {
 					selected = top->alphas->items[i];
-					if (total>MAIN_ROW_COUNT) {
-						top->start = selected;
-						top->end = top->start + MAIN_ROW_COUNT;
-						if (top->end>total) top->end = total;
-						top->start = top->end - MAIN_ROW_COUNT;
-					}
 				}
 			}
 			else if (PAD_justRepeated(BTN_R1) && !PAD_isPressed(BTN_L1) && !PWR_ignoreSettingInput(BTN_R1, show_setting)) { // next alpha
@@ -2811,16 +2859,13 @@ int main (int argc, char *argv[]) {
 				int i = entry->alpha+1;
 				if (i<top->alphas->count) {
 					selected = top->alphas->items[i];
-					if (total>MAIN_ROW_COUNT) {
-						top->start = selected;
-						top->end = top->start + MAIN_ROW_COUNT;
-						if (top->end>total) top->end = total;
-						top->start = top->end - MAIN_ROW_COUNT;
-					}
 				}
 			}
 
-			if (selected!=top->selected) {
+			int prev_start = top->start;
+			int prev_end = top->end;
+			Neo_adjust_list_window(top, total, selected);
+			if (selected!=top->selected || top->start!=prev_start || top->end!=prev_end) {
 				top->selected = selected;
 				dirty = 1;
 			}
@@ -3185,8 +3230,22 @@ int main (int argc, char *argv[]) {
 
 				// list
 				if (total > 0) {
+					Neo_adjust_list_window(top, total, top->selected);
 					selected_row = top->selected - top->start;
-					for (int i = top->start, j = 0; i < top->end; i++, j++) {
+					int scroll_px = Neo_scroll_offset();
+					bool scrolling = (scroll_px != 0) || neo_scroll_animating;
+					int extra_top = 0, extra_bottom = 0;
+					if (scrolling) {
+						if (neo_scroll_delta > 0 && top->start > 0) extra_top = 1;
+						if (neo_scroll_delta < 0 && top->end < total) extra_bottom = 1;
+					}
+					int first = top->start - extra_top;
+					int last = top->end + extra_bottom;
+					SDL_Rect list_clip = {0, NEO_LIST_TOP, screen->w, MAIN_ROW_COUNT * NEO_ROW_H};
+					SDL_SetClipRect(screen, &list_clip);
+					for (int i = first; i < last; i++) {
+						if (i < 0 || i >= total) continue;
+						int j = i - top->start;
 						Entry* row_entry = top->entries->items[i];
 						char* entry_name = row_entry->name;
 						char* entry_unique = row_entry->unique;
@@ -3199,25 +3258,39 @@ int main (int argc, char *argv[]) {
 						if (row_is_selected) {
 							int card_w = neo_list_w;
 							int card_h = NEO_ROW_H;
+							bool same_depth = (neo_pill_last_depth == stack->count);
 							bool selection_changed = (selected_row != neo_pill_last_row) ||
 								(top->start != neo_pill_last_start) ||
-								(stack->count != neo_pill_last_depth);
+								!same_depth;
 							bool content_changed = (card_w != neo_pill_last_w) || strcmp(name, neo_pill_last_name);
 							if (selection_changed || content_changed) {
 								int target_y = NEO_LIST_TOP + selected_row * NEO_ROW_H;
+								bool window_scrolled = same_depth && (top->start != neo_pill_last_start);
 								int from_y = target_y;
 								if (selection_changed && neo_pill_animating) {
-									from_y = Neo_pill_current_y();
+									from_y = Neo_pill_render_y();
+									neo_pill_bump_animating = 0;
 								}
-								else if (selection_changed && neo_pill_last_row >= 0 &&
-									neo_pill_last_start == top->start &&
-									neo_pill_last_depth == stack->count) {
+								else if (selection_changed && same_depth && neo_pill_last_row >= 0) {
 									from_y = NEO_LIST_TOP + neo_pill_last_row * NEO_ROW_H;
 								}
 								neo_pill_from_y = from_y;
 								neo_pill_to_y = target_y;
 								neo_pill_anim_start = SDL_GetTicks();
 								neo_pill_animating = selection_changed && CFG_getMenuAnimations() && from_y != target_y;
+								if (selection_changed && window_scrolled && CFG_getMenuAnimations()) {
+									int delta = top->start - neo_pill_last_start;
+									if (from_y == target_y) {
+										neo_pill_bump_start = SDL_GetTicks();
+										neo_pill_bump_dir = (delta > 0) ? 1 : -1;
+										neo_pill_bump_animating = 1;
+									}
+									if (delta == 1 || delta == -1) {
+										neo_scroll_delta = delta;
+										neo_scroll_anim_start = SDL_GetTicks();
+										neo_scroll_animating = 1;
+									}
+								}
 								Neo_render_pill(name, card_w, card_h);
 								neo_pill_last_row = selected_row;
 								neo_pill_last_start = top->start;
@@ -3227,7 +3300,7 @@ int main (int argc, char *argv[]) {
 							}
 						}
 						else if (list_show_entry_names) {
-							int row_y = NEO_LIST_TOP + j * NEO_ROW_H;
+							int row_y = NEO_LIST_TOP + j * NEO_ROW_H + scroll_px;
 							int text_x = SCALE1(PADDING + 8);
 							int text_w = neo_list_w - SCALE1(8);
 							char fitted[256];
@@ -3244,6 +3317,7 @@ int main (int argc, char *argv[]) {
 							NEO_fill(screen, (SDL_Rect){text_x, row_y + NEO_ROW_H - MAX(2, SCALE1(1)), neo_list_w - SCALE1(8), MAX(2, SCALE1(1))}, NEO_color(NEO_MUTED));
 						}
 					}
+					SDL_SetClipRect(screen, NULL);
 					if(lastScreen==SCREEN_GAMESWITCHER) {
 						if(switcherSur) {
 							// update cpu surface here first
@@ -3285,6 +3359,7 @@ int main (int argc, char *argv[]) {
 					if (currentScreen == SCREEN_GAMELIST && total > 0 && globalpill && list_show_entry_names) {
 						SDL_LockMutex(animMutex);
 						GFX_drawOnLayer(globalpill, SCALE1(PADDING), neo_pill_to_y, globalpill->w, globalpill->h, 1.0f, 0, LAYER_SCROLLTEXT);
+						Neo_draw_pill_text(neo_pill_to_y);
 						SDL_UnlockMutex(animMutex);
 					}
 					GFX_flipHidden();
@@ -3358,15 +3433,24 @@ int main (int argc, char *argv[]) {
 				GFX_clearLayers(LAYER_SCROLLTEXT);
 
 				SDL_LockMutex(animMutex);
-				if (list_show_entry_names && globalpill)
-					GFX_drawOnLayer(globalpill, SCALE1(PADDING), Neo_pill_current_y(), globalpill->w, globalpill->h, 1.0f, 0, LAYER_SCROLLTEXT);
+				if (list_show_entry_names && globalpill) {
+					int pill_y = Neo_pill_render_y();
+					GFX_drawOnLayer(globalpill, SCALE1(PADDING), pill_y, globalpill->w, globalpill->h, 1.0f, 0, LAYER_SCROLLTEXT);
+					Neo_draw_pill_text(pill_y);
+				}
 				SDL_UnlockMutex(animMutex);
 			}
 			if(!startgame) // dont flip if game gonna start
 				GFX_flip(screen);
 
-			dirty = 0;
-		} else if(neo_pill_animating || folderbgchanged || thumbchanged) {
+			static int neo_list_warmup = 0;
+			if (currentScreen == SCREEN_GAMELIST && neo_list_warmup < 4) {
+				neo_list_warmup++;
+				dirty = 1;
+			}
+			else if (currentScreen == SCREEN_GAMELIST && neo_scroll_animating) dirty = 1;
+			else dirty = 0;
+		} else if(neo_pill_animating || neo_pill_bump_animating || Neo_pill_text_fading() || neo_scroll_animating || folderbgchanged || thumbchanged) {
 			// Selection card and background updates.
 			SDL_LockMutex(bgMutex);
 			if(folderbgchanged) {
@@ -3412,8 +3496,11 @@ int main (int argc, char *argv[]) {
 				GFX_clearLayers(LAYER_TRANSITION);
 				GFX_clearLayers(LAYER_SCROLLTEXT);
 				SDL_LockMutex(animMutex);
-				if (list_show_entry_names && globalpill)
-					GFX_drawOnLayer(globalpill, SCALE1(PADDING), Neo_pill_current_y(), globalpill->w, globalpill->h, 1.0f, 0, LAYER_SCROLLTEXT);
+				if (list_show_entry_names && globalpill) {
+					int pill_y = Neo_pill_render_y();
+					GFX_drawOnLayer(globalpill, SCALE1(PADDING), pill_y, globalpill->w, globalpill->h, 1.0f, 0, LAYER_SCROLLTEXT);
+					Neo_draw_pill_text(pill_y);
+				}
 				SDL_UnlockMutex(animMutex);
 				PLAT_GPU_Flip();
 			}
