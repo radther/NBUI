@@ -1536,6 +1536,7 @@ static SDL_Texture* spring_old_tex = NULL;
 static SDL_Texture* spring_new_tex = NULL;
 static int spring_tex_w = 0;
 static int spring_tex_h = 0;
+static int spring_new_ready = 0;
 
 static void destroy_spring_textures(void) {
 	if (spring_old_tex) SDL_DestroyTexture(spring_old_tex);
@@ -1544,6 +1545,7 @@ static void destroy_spring_textures(void) {
 	spring_new_tex = NULL;
 	spring_tex_w = 0;
 	spring_tex_h = 0;
+	spring_new_ready = 0;
 }
 
 static int ensure_spring_textures(void) {
@@ -1587,19 +1589,25 @@ static void render_composition_to(SDL_Texture* target) {
 }
 
 void PLAT_beginSpringTransition(void) {
+	spring_new_ready = 0;
 	if (!ensure_spring_textures()) return;
 	render_composition_to(spring_old_tex);
 }
 
-void PLAT_animateSpringTransition(int dx, int dy, int duration_ms, int layer, uint32_t bg) {
+void PLAT_prepareSpringTransition(void) {
 	if (!spring_old_tex || !spring_new_tex || !vid.renderer || !vid.screen) return;
-	if (dx == 0 && dy == 0) return;
 
 	// The incoming frame is still in vid.screen; upload it and compose the new
 	// frame now. This replaces GFX_flipHidden() + GFX_captureRendererToSurface().
 	resizeVideo(device_width, device_height, FIXED_PITCH);
 	SDL_UpdateTexture(vid.stream_layer1, NULL, vid.screen->pixels, vid.screen->pitch);
 	render_composition_to(spring_new_tex);
+	spring_new_ready = 1;
+}
+
+void PLAT_animateSpringTransition(int dx, int dy, int duration_ms, int layer, uint32_t bg) {
+	if (!spring_old_tex || !spring_new_tex || !spring_new_ready || !vid.renderer || !vid.screen) return;
+	if (dx == 0 && dy == 0) return;
 
 	SDL_Texture* target = NULL;
 	switch (layer) {
@@ -1650,6 +1658,7 @@ void PLAT_animateSpringTransition(int dx, int dy, int duration_ms, int layer, ui
 	SDL_SetRenderDrawColor(vid.renderer, 0, 0, 0, 0);
 	SDL_RenderClear(vid.renderer);
 	SDL_SetRenderTarget(vid.renderer, NULL);
+	spring_new_ready = 0;
 }
 
 static float anim_ease(float t, int easing, float intensity) {

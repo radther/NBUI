@@ -59,8 +59,10 @@ and graphs stay readable.
 - Settings lists: the selected row also snaps instantly and plays the same
   direction-aware 160ms spring. The main loop redraws only while
   `MenuList::animating()`.
-- Quick menu: 140ms lift/pop on selection, driven by `neo_qm_anim_start`;
-  redraws only while the animation is active.
+- Quick menu selection uses the same 160ms directional shake as the lists:
+  horizontal when moving left/right, vertical when moving between the top row
+  and the actions row. The selected card and its shadow move together; the rest
+  of the grid stays fixed. `neo_qm_anim_start` drives the redraw window.
 - Quick menu navigation is vertical: it sits above the game list, so opening
   pans the camera up (the menu drops in from the top) and closing pans down.
   It uses the same spring, direction logic and 170ms/240ms timing as the lists.

@@ -1994,6 +1994,9 @@ static SDL_Surface* Neo_get_icon(const char* name) {
 static Uint32 neo_qm_anim_start = 0;
 static int neo_qm_anim_row = -1;
 static int neo_qm_anim_col = -1;
+static int neo_qm_shake_x = 0;
+static int neo_qm_shake_y = 0;
+#define NEO_QM_SHAKE_MS 160
 
 
 static int neo_pill_to_y = 0;
@@ -2600,7 +2603,7 @@ int main (int argc, char *argv[]) {
 		unsigned long now = SDL_GetTicks();
 
 		if (thumbchanged || folderbgchanged) dirty = 1;
-		if (currentScreen == SCREEN_QUICKMENU && neo_qm_anim_start && (Uint32)(now - neo_qm_anim_start) < 160) dirty = 1;
+		if (currentScreen == SCREEN_QUICKMENU && neo_qm_anim_start && (Uint32)(now - neo_qm_anim_start) < NEO_QM_SHAKE_MS) dirty = 1;
 
 		PAD_poll();
 
@@ -2778,6 +2781,11 @@ int main (int argc, char *argv[]) {
 				qm_row = 0;
 				qm_shift = 0;
 				qm_slot = 0;
+				neo_qm_anim_row = qm_row;
+				neo_qm_anim_col = qm_col;
+				neo_qm_anim_start = 0;
+				neo_qm_shake_x = 0;
+				neo_qm_shake_y = 0;
 				dirty = 1;
 				folderbgchanged = 1; // The background painting code is a clusterfuck, just force a repaint here
 				if (!HAS_POWER_BUTTON && !simple_mode) PWR_enableSleep();
@@ -2954,27 +2962,43 @@ int main (int argc, char *argv[]) {
 					int top_y = SCALE1(PILL_SIZE + PADDING + BUTTON_MARGIN + 14);
 
 					if (qm_row != neo_qm_anim_row || qm_col != neo_qm_anim_col) {
+						int prev_row = neo_qm_anim_row;
+						int prev_col = neo_qm_anim_col;
 						neo_qm_anim_row = qm_row;
 						neo_qm_anim_col = qm_col;
-						neo_qm_anim_start = now;
+						neo_qm_shake_x = 0;
+						neo_qm_shake_y = 0;
+						if (prev_row >= 0 && prev_col >= 0) {
+							if (qm_row != prev_row) neo_qm_shake_y = (qm_row > prev_row) ? 1 : -1;
+							else if (qm_col != prev_col) neo_qm_shake_x = (qm_col > prev_col) ? 1 : -1;
+							neo_qm_anim_start = now;
+						}
+						else {
+							neo_qm_anim_start = 0;
+						}
 					}
-					float qm_t = 1.0f;
+					int qm_shake_x = 0;
+					int qm_shake_y = 0;
 					if (neo_qm_anim_start) {
-						qm_t = (float)(now - neo_qm_anim_start) / 140.0f;
-						if (qm_t > 1.0f) qm_t = 1.0f;
+						float qm_t = (float)(now - neo_qm_anim_start) / (float)NEO_QM_SHAKE_MS;
+						if (qm_t >= 1.0f) {
+							neo_qm_anim_start = 0;
+						}
+						else {
+							float qm_e = sinf(qm_t * 3.14159265f);
+							qm_shake_x = neo_qm_shake_x * (int)(SCALE1(4) * qm_e);
+							qm_shake_y = neo_qm_shake_y * (int)(SCALE1(4) * qm_e);
+						}
 					}
-					float qm_pop = NEO_ease_out_back(qm_t);
-					int qm_lift = (int)(SCALE1(9) * (1.0f - qm_pop));
 
 					for (int c = 0; c < quick->count; c++) {
 						Entry *item = quick->items[c];
 						int selected = (qm_row == 0 && qm_col == c);
-						int lift = selected ? qm_lift : 0;
-						int x = top_x + c * (top_size + top_gap);
-						int y = top_y - lift;
+						int x = top_x + c * (top_size + top_gap) + (selected ? qm_shake_x : 0);
+						int y = top_y + (selected ? qm_shake_y : 0);
 						uint32_t accent = Neo_accent_for(item->name, c);
 						uint32_t fill = selected ? accent : Neo_paper();
-						NEO_card(screen, (SDL_Rect){x, y, top_size, top_size}, fill, border, shadow + (selected ? lift + SCALE1(2) : 0));
+						NEO_card(screen, (SDL_Rect){x, y, top_size, top_size}, fill, border, shadow);
 						if (!selected) {
 							int inset = border + SCALE1(3);
 							NEO_round_fill(screen, (SDL_Rect){x + inset, y + inset, top_size - inset * 2, SCALE1(2)}, SCALE1(1), accent);
@@ -3002,12 +3026,11 @@ int main (int argc, char *argv[]) {
 					for (int c = 0; c < quickActions->count; c++) {
 						Entry *item = quickActions->items[c];
 						int selected = (qm_row == 1 && qm_col == c);
-						int lift = selected ? qm_lift : 0;
-						int x = action_x + c * (action_size + action_gap);
-						int y = action_y - lift;
+						int x = action_x + c * (action_size + action_gap) + (selected ? qm_shake_x : 0);
+						int y = action_y + (selected ? qm_shake_y : 0);
 						uint32_t accent = Neo_accent_for(item->name, c);
 						uint32_t fill = selected ? accent : Neo_paper();
-						NEO_card(screen, (SDL_Rect){x, y, action_size, action_size}, fill, border, shadow + (selected ? lift + SCALE1(2) : 0));
+						NEO_card(screen, (SDL_Rect){x, y, action_size, action_size}, fill, border, shadow);
 
 						int asset = ASSET_SETTINGS;
 						if (!strcmp(item->name, "Wifi")) asset = CFG_getWifi() ? ASSET_WIFI : ASSET_WIFI_OFF;
@@ -3309,6 +3332,12 @@ int main (int argc, char *argv[]) {
 						Neo_draw_pill_text(neo_pill_to_y);
 						SDL_UnlockMutex(animMutex);
 					}
+					GFX_prepareSpringTransition();
+					// These layers are baked into the incoming frame. Clear them
+					// before the pan starts so they do not float above the moving
+					// page at their final screen position.
+					GFX_clearLayers(LAYER_SCROLLTEXT);
+					GFX_clearLayers(LAYER_THUMBNAIL);
 					int dx = 0;
 					int dy = 0;
 					if (animationdirection == SLIDE_LEFT) dx = 1;
@@ -3317,8 +3346,6 @@ int main (int argc, char *argv[]) {
 					else if (animationdirection == SLIDE_DOWN) dy = 1;
 					int duration = (CFG_getMenuTransitions() == TRANSITION_COMFY) ? 240 : 170;
 					GFX_animateSpringTransition(dx, dy, duration, LAYER_THUMBNAIL, NEO_color(NEO_BG));
-					GFX_clearLayers(LAYER_SCROLLTEXT); // baked into the composed incoming frame
-					GFX_clearLayers(LAYER_THUMBNAIL);
 				}
 				// animation done
 				animationdirection = ANIM_NONE;

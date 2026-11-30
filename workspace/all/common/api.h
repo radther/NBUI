@@ -331,6 +331,7 @@ SDL_Surface* GFX_init(int mode);
 #define GFX_animateSurfaceOpacity PLAT_animateSurfaceOpacity //(SDL_Surface *inputSurface,int x, int y)
 #define GFX_animateAndFadeSurface PLAT_animateAndFadeSurface //(SDL_Surface *inputSurface,int x, int y)
 #define GFX_beginSpringTransition PLAT_beginSpringTransition //(void)
+#define GFX_prepareSpringTransition PLAT_prepareSpringTransition //(void)
 #define GFX_animateSpringTransition PLAT_animateSpringTransition //(int dx, int dy, int duration, int layer, bg)
 #define GFX_textShouldScroll PLAT_textShouldScroll // (TTF_Font* font, const char* in_name,int max_width, SDL_mutex* fontMutex);
 #define GFX_resetScrollText PLAT_resetScrollText // (void);
@@ -719,6 +720,7 @@ void PLAT_animateAndFadeSurface(
 // caller renders the incoming frame, then animate the two composed frames as
 // one strip. dx/dy are +1 or -1 and select the pan axis and direction.
 void PLAT_beginSpringTransition(void);
+void PLAT_prepareSpringTransition(void);
 void PLAT_animateSpringTransition(int dx, int dy, int duration_ms, int layer, uint32_t bg);
 
 void PLAT_animateSurfaceOpacity(SDL_Surface *inputSurface, int x, int y, int w, int h,
