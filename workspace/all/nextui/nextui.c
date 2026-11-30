@@ -2603,7 +2603,9 @@ int main (int argc, char *argv[]) {
 		unsigned long now = SDL_GetTicks();
 
 		if (thumbchanged || folderbgchanged) dirty = 1;
-		if (currentScreen == SCREEN_QUICKMENU && neo_qm_anim_start && (Uint32)(now - neo_qm_anim_start) < NEO_QM_SHAKE_MS) dirty = 1;
+		// Keep redrawing until the shake renders its final zero-offset frame;
+		// the render clears neo_qm_anim_start when the shake reaches the end.
+		if (currentScreen == SCREEN_QUICKMENU && neo_qm_anim_start) dirty = 1;
 
 		PAD_poll();
 

@@ -62,7 +62,9 @@ and graphs stay readable.
 - Quick menu selection uses the same 160ms directional shake as the lists:
   horizontal when moving left/right, vertical when moving between the top row
   and the actions row. The selected card and its shadow move together; the rest
-  of the grid stays fixed. `neo_qm_anim_start` drives the redraw window.
+  of the grid stays fixed. `neo_qm_anim_start` drives the redraw window and is
+  cleared only after the zero-offset final frame is drawn, so the icons always
+  return to their exact starting positions.
 - Quick menu navigation is vertical: it sits above the game list, so opening
   pans the camera up (the menu drops in from the top) and closing pans down.
   It uses the same spring, direction logic and 170ms/240ms timing as the lists.
