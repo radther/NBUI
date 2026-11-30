@@ -289,17 +289,12 @@ PairableItem::PairableItem(BT_device d, MenuList* submenu)
 
 void PairableItem::drawCustomItem(SDL_Surface *surface, const SDL_Rect &dst, const AbstractMenuItem &item, bool selected) const
 {
-    SDL_Color text_color = uintToColour(THEME_COLOR4_255);
-    SDL_Surface *text = TTF_RenderUTF8_Blended(font.tiny, item.getLabel().c_str(), COLOR_WHITE); // always white
+    SDL_Color text_color = NEO_sdl_color(NEO_INK);
+    SDL_Surface *text;
 
     // hack - this should be correlated to max_width
     int mw = dst.w;
-
-    if (selected)
-    {
-        // gray pill
-        GFX_blitPillLightCPP(ASSET_BUTTON, surface, {dst.x, dst.y, mw, SCALE1(BUTTON_SIZE)});
-    }
+    neoRow(surface, dst, selected, NEO_CYAN);
 
     // device icon
     if(dev.kind != BLUETOOTH_NONE) {
@@ -308,21 +303,12 @@ void PairableItem::drawCustomItem(SDL_Surface *surface, const SDL_Rect &dst, con
         int ix = dst.x + dst.w - SCALE1(OPTION_PADDING + rect.w);
         int y = dst.y + SCALE1(BUTTON_SIZE - rect.h) / 2;
         SDL_Rect tgt{ix, y};
-        GFX_blitAssetColor(asset, NULL, surface, &tgt, THEME_COLOR6);
+        GFX_blitAssetColor(asset, NULL, surface, &tgt, NEO_color(NEO_INK));
     }
 
-    if (selected)
-    {
-        // white pill
-        int w = 0;
-        TTF_SizeUTF8(font.small, item.getName().c_str(), &w, NULL);
-        w += SCALE1(OPTION_PADDING * 2);
-        GFX_blitPillDarkCPP(ASSET_BUTTON, surface, {dst.x, dst.y, w, SCALE1(BUTTON_SIZE)});
-        text_color = uintToColour(THEME_COLOR5_255);
-    }
 
-    text = TTF_RenderUTF8_Blended(font.small, item.getName().c_str(), text_color);
-    SDL_BlitSurfaceCPP(text, {}, surface, {dst.x + SCALE1(OPTION_PADDING), dst.y + SCALE1(1)});
+    text = TTF_RenderUTF8_Blended(font.neo, item.getName().c_str(), text_color);
+    SDL_BlitSurfaceCPP(text, {}, surface, {dst.x + SCALE1(OPTION_PADDING), dst.y + (dst.h - text->h) / 2});
     SDL_FreeSurface(text);
 }
 
@@ -332,17 +318,12 @@ PairedItem::PairedItem(BT_devicePaired d, MenuList* submenu)
 
 void PairedItem::drawCustomItem(SDL_Surface *surface, const SDL_Rect &dst, const AbstractMenuItem &item, bool selected) const
 {
-    SDL_Color text_color = uintToColour(THEME_COLOR4_255);
-    SDL_Surface *text = TTF_RenderUTF8_Blended(font.tiny, item.getLabel().c_str(), COLOR_WHITE); // always white
+    SDL_Color text_color = NEO_sdl_color(NEO_INK);
+    SDL_Surface *text;
 
     // hack - this should be correlated to max_width
     int mw = dst.w;
-
-    if (selected)
-    {
-        // gray pill
-        GFX_blitPillLightCPP(ASSET_BUTTON, surface, {dst.x, dst.y, mw, SCALE1(BUTTON_SIZE)});
-    }
+    neoRow(surface, dst, selected, NEO_CYAN);
 
     // rssi icon
     auto asset =
@@ -354,7 +335,7 @@ void PairedItem::drawCustomItem(SDL_Surface *surface, const SDL_Rect &dst, const
     int ix = dst.x + dst.w - SCALE1(OPTION_PADDING + rect.w);
     int y = dst.y + SCALE1(BUTTON_SIZE - rect.h) / 2;
     SDL_Rect tgt{ix, y};
-    GFX_blitAssetColor(asset, NULL, surface, &tgt, THEME_COLOR6);
+    GFX_blitAssetColor(asset, NULL, surface, &tgt, NEO_color(NEO_INK));
 
     // connected
     if(dev.is_connected) {
@@ -362,7 +343,7 @@ void PairedItem::drawCustomItem(SDL_Surface *surface, const SDL_Rect &dst, const
         ix = ix - SCALE1(OPTION_PADDING + rect.w);
         int y = dst.y + SCALE1(BUTTON_SIZE - rect.h) / 2;
         SDL_Rect tgt{ix, y};
-        GFX_blitAssetColor(ASSET_CHECKCIRCLE, NULL, surface, &tgt, THEME_COLOR6);
+        GFX_blitAssetColor(ASSET_CHECKCIRCLE, NULL, surface, &tgt, NEO_color(NEO_INK));
     }
     // bonded
     else if(dev.is_bonded) {
@@ -370,20 +351,11 @@ void PairedItem::drawCustomItem(SDL_Surface *surface, const SDL_Rect &dst, const
         ix = ix - SCALE1(OPTION_PADDING + rect.w + 2);
         int y = dst.y + SCALE1(BUTTON_SIZE - rect.h) / 2;
         SDL_Rect tgt{ix, y};
-        GFX_blitAssetColor(ASSET_LOCK, NULL, surface, &tgt, THEME_COLOR6);
+        GFX_blitAssetColor(ASSET_LOCK, NULL, surface, &tgt, NEO_color(NEO_INK));
     }
 
-    if (selected)
-    {
-        // white pill
-        int w = 0;
-        TTF_SizeUTF8(font.small, item.getName().c_str(), &w, NULL);
-        w += SCALE1(OPTION_PADDING * 2);
-        GFX_blitPillDarkCPP(ASSET_BUTTON, surface, {dst.x, dst.y, w, SCALE1(BUTTON_SIZE)});
-        text_color = uintToColour(THEME_COLOR5_255);
-    }
 
-    text = TTF_RenderUTF8_Blended(font.small, item.getName().c_str(), text_color);
-    SDL_BlitSurfaceCPP(text, {}, surface, {dst.x + SCALE1(OPTION_PADDING), dst.y + SCALE1(1)});
+    text = TTF_RenderUTF8_Blended(font.neo, item.getName().c_str(), text_color);
+    SDL_BlitSurfaceCPP(text, {}, surface, {dst.x + SCALE1(OPTION_PADDING), dst.y + (dst.h - text->h) / 2});
     SDL_FreeSurface(text);
 }

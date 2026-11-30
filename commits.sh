@@ -12,8 +12,13 @@ show() {
 	printf '\055 %-24s%-10s%-12s%s\n' $NAME $HASH $DATE $REPO
 }
 list() {
+	if [ ! -d "$1" ]; then
+		echo "- (not present)"
+		return
+	fi
 	pushd "$1" >> /dev/null
 	for D in ./*; do
+		[ -d "$D" ] || continue
 		show "$D"
 	done
 	popd >> /dev/null

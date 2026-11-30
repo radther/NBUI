@@ -1,0 +1,9 @@
+version=1
+name=Neo
+color1=0xFFC93CFF
+color2=0xFFF9EEFF
+color3=0x141414FF
+color4=0x141414FF
+color5=0x141414FF
+color6=0x141414FF
+color7=0xF2EBDDFF

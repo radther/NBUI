@@ -529,6 +529,41 @@ void CFG_init(FontLoad_callback_t cb, ColorSet_callback_t ccb)
         fclose(file);
     }
 
+    // One-time visual migration: cards made before the Neo redesign shipped
+    // with the old white/pink/black defaults. If the user never customised
+    // them, move them onto the new central Neo palette. Custom themes are
+    // left alone.
+    static const uint32_t legacy_defaults[7] = {
+        0xffffffffU, 0x9b2257ffU, 0x1e2329ffU, 0xffffffffU,
+        0x000000ffU, 0xffffffffU, 0x000000ffU
+    };
+    bool legacy_theme = true;
+    for (int i = 0; i < 7 && legacy_theme; i++) {
+        uint32_t current = 0;
+        switch (i) {
+            case 0: current = settings.color1_255; break;
+            case 1: current = settings.color2_255; break;
+            case 2: current = settings.color3_255; break;
+            case 3: current = settings.color4_255; break;
+            case 4: current = settings.color5_255; break;
+            case 5: current = settings.color6_255; break;
+            case 6: current = settings.color7_255; break;
+        }
+        if (current != legacy_defaults[i]) legacy_theme = false;
+    }
+    if (legacy_theme) {
+        const uint32_t neo[7] = {
+            CFG_DEFAULT_COLOR1, CFG_DEFAULT_COLOR2, CFG_DEFAULT_COLOR3,
+            CFG_DEFAULT_COLOR4, CFG_DEFAULT_COLOR5, CFG_DEFAULT_COLOR6, CFG_DEFAULT_COLOR7
+        };
+        for (int i = 0; i < 7; i++) CFG_setColor(i + 1, neo[i]);
+        setPaletteNameRaw("Neo");
+    }
+    // Older cards shipped with soft 20px art corners and a 45% art column.
+    // The Neo layout uses a hard square frame and a tighter column.
+    if (settings.thumbRadius == 20) CFG_setThumbnailRadius(0);
+    if (settings.gameArtWidth > 0.44 && settings.gameArtWidth < 0.46) CFG_setGameArtWidth(CFG_DEFAULT_GAMEARTWIDTH);
+
     // load gfx related stuff until we drop the indirection
     CFG_setColor(1, CFG_getColor(COLOR_MAIN));
     CFG_setColor(2, CFG_getColor(COLOR_ACCENT));

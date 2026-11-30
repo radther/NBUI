@@ -11,6 +11,7 @@
 #include "api.h"
 #include "utils.h"
 #include "config.h"
+#include "neo.h"
 #include <sys/resource.h>
 #include <pthread.h>
 #include <assert.h>
@@ -1673,8 +1674,6 @@ static void Menu_quit(void) {
 ///////////////////////////////////////
 
 static int dirty = 1;
-static int previous_row = 0;
-static int previous_depth = 0;
 
 ///////////////////////////////////////
 
@@ -1762,46 +1761,264 @@ static SDL_atomic_t workerThreadsShutdown; // Flag to signal threads to exit (at
 static SDL_Surface* folderbgbmp = NULL;
 static SDL_Surface* thumbbmp = NULL;
 static SDL_Surface* screen = NULL; // Must be assigned externally
+static SDL_Surface* neo_bg = NULL;
 static SDL_Surface* globalpill = NULL;
-static SDL_Surface* globalText = NULL;
 
 static int had_thumb = 0;
+static int neo_thumb_x = 0, neo_thumb_y = 0, neo_thumb_w = 0, neo_thumb_h = 0;
 static int ox;
 static int oy;
 static SDL_atomic_t animationDrawAtomic;
 static SDL_atomic_t needDrawAtomic;
 
 static inline void setAnimationDraw(int v) { SDL_AtomicSet(&animationDrawAtomic, v); }
-static inline int getAnimationDraw(void) { return SDL_AtomicGet(&animationDrawAtomic); }
 static inline void setNeedDraw(int v) { SDL_AtomicSet(&needDrawAtomic, v); }
 static inline int getNeedDraw(void) { return SDL_AtomicGet(&needDrawAtomic); }
 
-static void updatePillTextSurface(const char* entry_name, int move_w, SDL_Color text_color) {
-	int crop_w = move_w - SCALE1(BUTTON_PADDING * 2);
-	if (crop_w <= 0) return;
+///////////////////////////////////////
+// Neo-brutalist chrome
 
-	SDL_LockMutex(fontMutex);
-	SDL_Surface* tmp = TTF_RenderUTF8_Blended(font.large, entry_name, text_color);
-	SDL_UnlockMutex(fontMutex);
-	if (!tmp) return;
+static int Neo_border(void) { return MAX(3, SCALE1(1)); }
+static int Neo_shadow(void) { return MAX(5, SCALE1(2)); }
 
-	SDL_Surface* converted = SDL_ConvertSurfaceFormat(tmp, screen->format->format, 0);
-	SDL_FreeSurface(tmp);
-	if (!converted) return;
+static uint32_t Neo_ink(void) { return NEO_color(NEO_INK); }
+static uint32_t Neo_paper(void) { return NEO_color(NEO_PAPER); }
 
-	SDL_Rect crop_rect = { 0, 0, crop_w, converted->h };
-	SDL_Surface* cropped = SDL_CreateRGBSurfaceWithFormat(
-		0, crop_rect.w, crop_rect.h, screen->format->BitsPerPixel, screen->format->format
-	);
-	if (cropped) {
-		SDL_BlitSurface(converted, &crop_rect, cropped, NULL);
+static int Neo_blitHardwareGroup(SDL_Surface* dst, int show_setting) {
+	return NEO_blitHardwareGroup(dst, show_setting);
+}
+
+static void Neo_blitHardwareHints(SDL_Surface* dst, int show_setting) {
+	NEO_blitHardwareHints(dst, show_setting);
+}
+
+static int Neo_blitButtonGroup(char** pairs, int primary, SDL_Surface* dst, int align_right) {
+	return NEO_blitButtonGroup(pairs, primary, dst, align_right);
+}
+
+static void Neo_header(SDL_Surface* dst, const char* kicker, const char* title, int max_right) {
+	NEO_header(dst, kicker, title, max_right);
+}
+
+static void Neo_art_frame(SDL_Surface* dst, SDL_Rect art) {
+	int b = Neo_border();
+	int gap = SCALE1(4);
+	int shadow = Neo_shadow();
+	SDL_Rect frame = {art.x - b - gap, art.y - b - gap, art.w + (b + gap) * 2, art.h + (b + gap) * 2};
+	NEO_round_shadow(dst, frame, NEO_RADIUS, shadow, shadow, Neo_ink());
+	NEO_card_flat(dst, frame, Neo_paper(), b);
+}
+
+static void Neo_fit_text(TTF_Font* font, const char* in, char* out, int maxw);
+
+static void Neo_wrap_title(TTF_Font* font, const char* title, int maxw, char* out, int out_size) {
+	char work[256];
+	snprintf(work, sizeof(work), "%s", title);
+	char* words[32];
+	int word_count = 0;
+	char* save = NULL;
+	for (char* w = strtok_r(work, " ", &save); w && word_count < 32; w = strtok_r(NULL, " ", &save))
+		words[word_count++] = w;
+
+	out[0] = '\0';
+	char line[256] = "";
+	int line_count = 0;
+	for (int i = 0; i < word_count; i++) {
+		char candidate[256];
+		if (line[0]) snprintf(candidate, sizeof(candidate), "%s %s", line, words[i]);
+		else snprintf(candidate, sizeof(candidate), "%s", words[i]);
+		if (NEO_text_width(font, candidate) <= maxw || !line[0]) {
+			snprintf(line, sizeof(line), "%s", candidate);
+		} else {
+			strncat(out, line, out_size - strlen(out) - 1);
+			strncat(out, "\n", out_size - strlen(out) - 1);
+			line_count++;
+			snprintf(line, sizeof(line), "%s", words[i]);
+			if (line_count >= 2) {
+				// Last line: fit what remains and stop.
+				if (NEO_text_width(font, line) > maxw) Neo_fit_text(font, line, line, maxw);
+				strncat(out, line, out_size - strlen(out) - 1);
+				return;
+			}
+		}
 	}
-	SDL_FreeSurface(converted);
-	if (!cropped) return;
+	if (line[0]) {
+		if (NEO_text_width(font, line) > maxw) Neo_fit_text(font, line, line, maxw);
+		strncat(out, line, out_size - strlen(out) - 1);
+	}
+}
 
+static void Neo_poster(SDL_Surface* dst, SDL_Rect r, const char* kicker, const char* title, const char* meta, int accent_role, int index) {
+	int b = Neo_border();
+	int pad = SCALE1(6);
+	NEO_card(dst, r, NEO_color(accent_role), b, Neo_shadow());
+
+	char num[8];
+	snprintf(num, sizeof(num), "%02d", index + 1);
+	int num_w = NEO_text_width(font.display, num);
+	NEO_text(dst, font.display, num, r.x + r.w - pad - num_w, r.y + pad - SCALE1(2), num_w, Neo_ink(), 1);
+	NEO_text(dst, font.label, kicker, r.x + pad, r.y + pad, r.w - pad * 2 - num_w - SCALE1(2), Neo_ink(), -1);
+
+	char title_buf[256];
+	Neo_wrap_title(font.poster, title, r.w - pad * 2, title_buf, sizeof(title_buf));
+	char* lines[3] = {title_buf, NULL, NULL};
+	int line_count = 1;
+	char* nl = strchr(title_buf, '\n');
+	while (nl && line_count < 3) {
+		*nl = '\0';
+		lines[line_count++] = nl + 1;
+		nl = strchr(lines[line_count - 1], '\n');
+	}
+	int line_h = TTF_FontHeight(font.poster) + SCALE1(2);
+	int title_y = r.y + SCALE1(24);
+	for (int i = 0; i < line_count; i++)
+		NEO_text(dst, font.poster, lines[i], r.x + pad, title_y + i * line_h, r.w - pad * 2, Neo_ink(), -1);
+
+	// A monogram sticker gives the cover a focal point instead of a blank middle.
+	int sticker = SCALE1(34);
+	int sx = r.x + (r.w - sticker) / 2;
+	int sy = r.y + (int)(r.h * 0.60f) - sticker / 2;
+	NEO_round_card(dst, (SDL_Rect){sx, sy, sticker, sticker}, Neo_paper(), b, Neo_shadow(), sticker / 2);
+	char letter[2] = { (char)toupper((unsigned char)title[0]), 0 };
+	NEO_text(dst, font.display, letter, sx, sy + (sticker - TTF_FontHeight(font.display)) / 2, sticker, Neo_ink(), 0);
+
+	int bottom = r.y + r.h - pad - SCALE1(9);
+	NEO_text(dst, font.label, "NEXTUI", r.x, bottom - SCALE1(24), r.w, Neo_ink(), 0);
+	NEO_fill(dst, (SDL_Rect){r.x + pad, bottom - SCALE1(4), r.w - pad * 2, MAX(2, SCALE1(1))}, Neo_ink());
+
+	SDL_Rect chip = {r.x + pad, bottom, NEO_text_width(font.label, meta) + SCALE1(7), SCALE1(9)};
+	NEO_card_flat(dst, chip, Neo_paper(), MAX(2, SCALE1(1)));
+	NEO_text(dst, font.label, meta, chip.x, chip.y + (chip.h - TTF_FontHeight(font.label)) / 2, chip.w, Neo_ink(), 0);
+
+	int arrow = SCALE1(9);
+	SDL_Rect ar = {r.x + r.w - pad - arrow, bottom, arrow, SCALE1(9)};
+	NEO_round_card_flat(dst, ar, Neo_ink(), 0, SCALE1(2));
+	NEO_text(dst, font.label, ">", ar.x, ar.y + (ar.h - TTF_FontHeight(font.label)) / 2, ar.w, Neo_paper(), 0);
+}
+
+static void Neo_message(SDL_Surface* dst, const char* msg, SDL_Rect area) {
+	int w = MIN(area.w - SCALE1(80), SCALE1(520));
+	int h = SCALE1(40);
+	SDL_Rect card = {area.x + (area.w - w) / 2, area.y + (area.h - h) / 2, w, h};
+	NEO_card(dst, card, Neo_paper(), Neo_border(), Neo_shadow());
+	NEO_text(dst, font.neoBold, msg, card.x, card.y + (card.h - TTF_FontHeight(font.neoBold)) / 2, card.w, Neo_ink(), 0);
+}
+
+static uint32_t Neo_accent_for(const char* name, int index) {
+	if (!strcmp(name, "Recents")) return NEO_color(NEO_YELLOW);
+	if (!strcmp(name, "Games")) return NEO_color(NEO_LILAC);
+	if (!strcmp(name, "Tools")) return NEO_color(NEO_ORANGE);
+	if (!strcmp(name, "Settings")) return NEO_color(NEO_YELLOW);
+	if (!strcmp(name, "Wifi") || !strcmp(name, "Bluetooth")) return NEO_color(NEO_BLUE);
+	if (!strcmp(name, "Sleep")) return NEO_color(NEO_LILAC);
+	if (!strcmp(name, "Reboot")) return NEO_color(NEO_ORANGE);
+	if (!strcmp(name, "Poweroff")) return NEO_color(NEO_RED);
+	if (!strcmp(name, "Pak Store")) return NEO_color(NEO_GREEN);
+	static const int fallback[] = {NEO_YELLOW, NEO_CYAN, NEO_LILAC, NEO_ORANGE, NEO_GREEN, NEO_BLUE};
+	return NEO_color(fallback[index % 6]);
+}
+
+static const char* Neo_short_action(const char* name) {
+	if (!strcmp(name, "Bluetooth")) return "BT";
+	if (!strcmp(name, "Settings")) return "SET";
+	if (!strcmp(name, "Reboot")) return "RBT";
+	if (!strcmp(name, "Poweroff")) return "PWR";
+	if (!strcmp(name, "Pak Store")) return "STORE";
+	if (!strcmp(name, "Wifi")) return "WIFI";
+	if (!strcmp(name, "Sleep")) return "SLEEP";
+	return name;
+}
+
+static void Neo_fit_text(TTF_Font* font, const char* in, char* out, int maxw) {
+	if (!in) { out[0] = '\0'; return; }
+	if (NEO_text_width(font, in) <= maxw) {
+		snprintf(out, 256, "%s", in);
+		return;
+	}
+	char tmp[256];
+	snprintf(tmp, sizeof(tmp), "%s", in);
+	int ell = NEO_text_width(font, "...");
+	int len = strlen(tmp);
+	while (len > 0) {
+		tmp[len] = '\0';
+		if (NEO_text_width(font, tmp) + ell <= maxw) break;
+		len--;
+	}
+	strncat(tmp, "...", sizeof(tmp) - strlen(tmp) - 1);
+	snprintf(out, 256, "%s", tmp);
+}
+
+typedef struct { char name[64]; SDL_Surface* surf; } NeoIcon;
+static NeoIcon neo_icons[8];
+static int neo_icon_count = 0;
+
+static SDL_Surface* Neo_get_icon(const char* name) {
+	for (int i = 0; i < neo_icon_count; i++) {
+		if (!strcmp(neo_icons[i].name, name)) return neo_icons[i].surf;
+	}
+	if (neo_icon_count >= 8) return NULL;
+	char path[MAX_PATH];
+	snprintf(path, sizeof(path), SDCARD_PATH "/.system/res/%s@%ix.png", name, FIXED_SCALE);
+	SDL_Surface* bmp = IMG_Load(path);
+	if (!bmp) return NULL;
+	SDL_Surface* converted = SDL_ConvertSurfaceFormat(bmp, screen->format->format, 0);
+	SDL_FreeSurface(bmp);
+	if (!converted) return NULL;
+	snprintf(neo_icons[neo_icon_count].name, sizeof(neo_icons[neo_icon_count].name), "%s", name);
+	neo_icons[neo_icon_count].surf = converted;
+	neo_icon_count++;
+	return converted;
+}
+
+static Uint32 neo_qm_anim_start = 0;
+static int neo_qm_anim_row = -1;
+static int neo_qm_anim_col = -1;
+
+
+static Uint32 neo_pill_anim_start = 0;
+static int neo_pill_from_y = 0;
+static int neo_pill_to_y = 0;
+static int neo_pill_animating = 0;
+static int neo_pill_last_row = -1;
+static int neo_pill_last_start = -1;
+static int neo_pill_last_depth = -1;
+static int neo_pill_last_w = 0;
+static char neo_pill_last_name[256] = "";
+
+static int Neo_pill_current_y(void) {
+	if (!neo_pill_animating) return neo_pill_to_y;
+	Uint32 now = SDL_GetTicks();
+	float t = (float)(now - neo_pill_anim_start) / 130.0f;
+	if (t >= 1.0f) {
+		t = 1.0f;
+		neo_pill_animating = 0;
+	}
+	float e = NEO_ease_out_back(t);
+	return neo_pill_from_y + (int)((neo_pill_to_y - neo_pill_from_y) * e);
+}
+
+static void Neo_render_pill(const char* entry_name, int card_w, int card_h) {
+	int sh = Neo_shadow();
 	SDL_LockMutex(animMutex);
-	if (globalText) SDL_FreeSurface(globalText);
-	globalText = cropped;
+	if (globalpill) {
+		SDL_FreeSurface(globalpill);
+		globalpill = NULL;
+	}
+	globalpill = SDL_CreateRGBSurfaceWithFormat(0, card_w + sh, card_h + sh, 32, SDL_PIXELFORMAT_ARGB8888);
+	if (globalpill) {
+		SDL_FillRect(globalpill, NULL, SDL_MapRGBA(globalpill->format, 0, 0, 0, 0));
+		NEO_card(globalpill, (SDL_Rect){0, 0, card_w, card_h}, NEO_color(NEO_ROLE_SELECT), Neo_border(), sh);
+
+		int text_w = card_w - SCALE1(8) * 2 - SCALE1(10);
+		char fitted[256];
+		Neo_fit_text(font.neoBold, entry_name, fitted, text_w);
+		int ty = (card_h - TTF_FontHeight(font.neoBold)) / 2;
+		NEO_text(globalpill, font.neoBold, fitted, SCALE1(8), ty, text_w, Neo_ink(), -1);
+
+		const char* chevron = ">";
+		int cw = NEO_text_width(font.neoSmall, chevron);
+		NEO_text(globalpill, font.neoSmall, chevron, card_w - SCALE1(BUTTON_PADDING) - cw, (card_h - TTF_FontHeight(font.neoSmall)) / 2, cw, Neo_ink(), -1);
+	}
 	SDL_UnlockMutex(animMutex);
 }
 int folderbgchanged=0;
@@ -1985,6 +2202,7 @@ void onBackgroundLoaded(SDL_Surface* surface) {
 		return;
 	}
     folderbgbmp = surface;
+	NEO_tint_background(folderbgbmp, NEO_color(NEO_BG), 165);
 	setNeedDraw(1);
 	SDL_UnlockMutex(bgMutex);
 }
@@ -2029,12 +2247,12 @@ void onThumbLoaded(SDL_Surface* surface) {
 		SCALE1((float)CFG_getThumbnailRadius() * ((float)img_w / (float)new_w))
 	);
 	setNeedDraw(1);
+	dirty = 1;
 	SDL_UnlockMutex(thumbMutex);
 }
 
 SDL_Rect pillRect;
 int pilltargetY =0;
-int pilltargetTextY =0;
 void animcallback(finishedTask *task) {
 	SDL_LockMutex(animMutex);
 	pillRect = task->dst;
@@ -2042,7 +2260,6 @@ void animcallback(finishedTask *task) {
 		pilltargetY = +screen->w; // move offscreen
 		if(task->done) {
 			pilltargetY = task->targetY;
-			pilltargetTextY = task->targetTextY;
 		}
 		setNeedDraw(1);
 	}
@@ -2076,6 +2293,7 @@ int animWorker(void* unused) {
 
 			float t = (float)frame / total_frames;
 			if (t > 1.0f) t = 1.0f;
+			t = NEO_ease_out_back(t);
 
 			int current_x = task->startX + (int)((task->targetX - task->startX) * t);
 			int current_y = task->startY + (int)(( task->targetY -  task->startY) * t);
@@ -2257,7 +2475,10 @@ int main (int argc, char *argv[]) {
 	LOG_info("NextUI\n");
 	InitSettings();
 
+	GFX_UI_NEO = 1;
 	screen = GFX_init(MODE_MAIN);
+	GFX_setClearColor(0xfff2ebddU);
+	neo_bg = NEO_make_background(screen->w, screen->h);
 // LOG_info("- graphics init: %lu\n", SDL_GetTicks() - main_begin);
 
 	PAD_init();
@@ -2306,9 +2527,6 @@ int main (int argc, char *argv[]) {
 	int had_sink = GetAudioSink();
 
 	int selected_row = top->selected - top->start;
-	float targetY;
-	float previousY;
-	int is_scrolling = 0;
 	bool list_show_entry_names = true;
 
 	char folderBgPath[1024];
@@ -2319,14 +2537,15 @@ int main (int argc, char *argv[]) {
 
 	SDL_LockMutex(animMutex);
 	globalpill = SDL_CreateRGBSurfaceWithFormat(SDL_SWSURFACE, screen->w, SCALE1(PILL_SIZE), FIXED_DEPTH, screen->format->format);
-	globalText = SDL_CreateRGBSurfaceWithFormat(SDL_SWSURFACE, screen->w, SCALE1(PILL_SIZE), FIXED_DEPTH, screen->format->format);
-	static int globallpillW = 0;
 	SDL_UnlockMutex(animMutex);
 
 	//LOG_info("Start time time %ims\n",SDL_GetTicks());
 	while (!quit) {
 		GFX_startFrame();
 		unsigned long now = SDL_GetTicks();
+
+		if (thumbchanged || folderbgchanged) dirty = 1;
+		if (currentScreen == SCREEN_QUICKMENU && neo_qm_anim_start && (Uint32)(now - neo_qm_anim_start) < 160) dirty = 1;
 
 		PAD_poll();
 
@@ -2659,14 +2878,24 @@ int main (int argc, char *argv[]) {
 				GFX_clearLayers(LAYER_IDK2);
 			}
 			GFX_clear(screen);
+			SDL_LockMutex(bgMutex);
+			int neo_has_bg = folderbgbmp != NULL;
+			SDL_UnlockMutex(bgMutex);
+			if (!neo_has_bg || currentScreen == SCREEN_GAMESWITCHER || currentScreen == SCREEN_QUICKMENU) NEO_fill(screen, (SDL_Rect){0, 0, screen->w, screen->h}, NEO_color(NEO_BG));
+			NEO_blit_background(screen, neo_bg);
 
 			if(CFG_getGameSwitcherCurtain() > 0 && currentScreen == SCREEN_GAMESWITCHER) {
 				GFX_blitTopCurtain(screen);
 				GFX_blitBottomCurtain(screen);
 			}
 
-			int ow = GFX_blitHardwareGroup(screen, show_setting);
+			int ow = Neo_blitHardwareGroup(screen, show_setting);
 			if (currentScreen == SCREEN_QUICKMENU) {
+				SDL_LockMutex(bgMutex);
+				if (folderbgbmp) SDL_BlitSurface(folderbgbmp, NULL, screen, NULL);
+				SDL_UnlockMutex(bgMutex);
+				NEO_blit_background(screen, neo_bg);
+				Neo_header(screen, "SYSTEM", "QUICK MENU", screen->w - SCALE1(PADDING) - ow - SCALE1(12));
 				if(lastScreen != SCREEN_QUICKMENU) {
 					GFX_clearLayers(LAYER_BACKGROUND);
 					GFX_clearLayers(LAYER_THUMBNAIL);
@@ -2691,131 +2920,89 @@ int main (int argc, char *argv[]) {
 				}
 
 				// buttons (duped and trimmed from below)
-				if (show_setting && !GetHDMI()) GFX_blitHardwareHints(screen, show_setting);
-				else GFX_blitButtonGroup((char*[]){ BTN_SLEEP==BTN_POWER?"POWER":"MENU","SLEEP",  NULL }, 0, screen, 0);
+				if (show_setting && !GetHDMI()) Neo_blitHardwareHints(screen, show_setting);
+				else Neo_blitButtonGroup((char*[]){ BTN_SLEEP==BTN_POWER?"POWER":"MENU","SLEEP",  NULL }, 0, screen, 0);
 
-				GFX_blitButtonGroup((char*[]){ "B","BACK", "A","OPEN", NULL }, 1, screen, 1);
+				Neo_blitButtonGroup((char*[]){ "B","BACK", "A","OPEN", NULL }, 1, screen, 1);
 
 				if(CFG_getShowQuickswitcherUI()) {
-					#define MENU_ITEM_SIZE 72 // item size, top line
-					#define MENU_MARGIN_Y 32 // space between main UI elements and quick menu
-					#define MENU_MARGIN_X 40 // space between main UI elements and quick menu
-					#define MENU_ITEM_MARGIN 18 // space between items, top line
-					#define MENU_TOGGLE_MARGIN 8 // space between items, bottom line
-					#define MENU_LINE_MARGIN 8 // space between top and bottom line
+					int pad = SCALE1(PADDING);
+					int border = Neo_border();
+					int shadow = Neo_shadow();
+					int top_size = SCALE1(78);
+					int top_gap = SCALE1(12);
+					int top_total = qm_slots * top_size + (qm_slots - 1) * top_gap;
+					int top_x = (screen->w - top_total) / 2 - qm_shift * (top_size + top_gap);
+					int top_y = SCALE1(PILL_SIZE + PADDING + BUTTON_MARGIN + 14);
 
-					// this is flexible, not sure I like it at smaller scales than 3 though
-					//int item_size = screen->h - SCALE1(PADDING + PILL_SIZE + BUTTON_MARGIN + // top pill area
-					//	MENU_MARGIN_Y + MENU_LINE_MARGIN + PILL_SIZE + MENU_MARGIN_Y + // our own area
-					//	BUTTON_MARGIN + PILL_SIZE + PADDING); // bottom pill area
+					if (qm_row != neo_qm_anim_row || qm_col != neo_qm_anim_col) {
+						neo_qm_anim_row = qm_row;
+						neo_qm_anim_col = qm_col;
+						neo_qm_anim_start = now;
+					}
+					float qm_t = 1.0f;
+					if (neo_qm_anim_start) {
+						qm_t = (float)(now - neo_qm_anim_start) / 140.0f;
+						if (qm_t > 1.0f) qm_t = 1.0f;
+					}
+					float qm_pop = NEO_ease_out_back(qm_t);
+					int qm_lift = (int)(SCALE1(9) * (1.0f - qm_pop));
 
-					int item_space_y = screen->h - SCALE1(PADDING + PILL_SIZE + BUTTON_MARGIN + // top pill area
-						MENU_MARGIN_Y + MENU_LINE_MARGIN + PILL_SIZE + MENU_MARGIN_Y + // our own area
-						BUTTON_MARGIN + PILL_SIZE + PADDING);
-					int item_size = SCALE1(MENU_ITEM_SIZE);
-					int item_extra_y = item_space_y - item_size;
-					int item_space_x = screen->w - SCALE1(PADDING + MENU_MARGIN_X + MENU_MARGIN_X + PADDING);
-					// extra left margin for the first item in order to properly center all of them in the
-					// available space
-					int item_inset_x = (item_space_x - SCALE1(qm_slots * MENU_ITEM_SIZE + (qm_slots - 1) * MENU_ITEM_MARGIN)) / 2;
-
-					// primary
-					ox = SCALE1(PADDING + MENU_MARGIN_X) + item_inset_x;
-					oy = SCALE1(PADDING + PILL_SIZE + BUTTON_MARGIN + MENU_MARGIN_Y) + item_extra_y / 2;
-					// just to keep selection visible.
-					// every display should be able to fit three items, we shift horizontally to accomodate.
-					ox -= qm_shift * (item_size + SCALE1(MENU_ITEM_MARGIN));
-					for (int c = 0; c < quick->count; c++)
-					{
-						SDL_Rect item_rect = {ox, oy, item_size, item_size};
+					for (int c = 0; c < quick->count; c++) {
 						Entry *item = quick->items[c];
-
-						SDL_Color text_color = uintToColour(THEME_COLOR4_255);
-						uint32_t item_color = THEME_COLOR3;
-						uint32_t icon_color = THEME_COLOR4;
-
-						if(qm_row == 0 && qm_col == c) {
-							text_color = uintToColour(THEME_COLOR5_255);
-							item_color = THEME_COLOR1;
-							icon_color = THEME_COLOR5;
+						int selected = (qm_row == 0 && qm_col == c);
+						int lift = selected ? qm_lift : 0;
+						int x = top_x + c * (top_size + top_gap);
+						int y = top_y - lift;
+						uint32_t accent = Neo_accent_for(item->name, c);
+						uint32_t fill = selected ? accent : Neo_paper();
+						NEO_card(screen, (SDL_Rect){x, y, top_size, top_size}, fill, border, shadow + (selected ? lift + SCALE1(2) : 0));
+						if (!selected) {
+							int inset = border + SCALE1(3);
+							NEO_round_fill(screen, (SDL_Rect){x + inset, y + inset, top_size - inset * 2, SCALE1(2)}, SCALE1(1), accent);
 						}
-
-						GFX_blitRectColor(ASSET_STATE_BG, screen, &item_rect, item_color);
-
-						char icon_path[MAX_PATH];
-						sprintf(icon_path, SDCARD_PATH "/.system/res/%s@%ix.png", item->name, FIXED_SCALE);
-						SDL_Surface* bmp = IMG_Load(icon_path);
-						if(bmp) {
-							SDL_Surface* converted = SDL_ConvertSurfaceFormat(bmp, screen->format->format, 0);
-							if (converted) {
-								SDL_FreeSurface(bmp);
-								bmp = converted;
-							}
+						SDL_Surface* bmp = Neo_get_icon(item->name);
+						if (bmp) {
+							int icon_y = y + (top_size - SCALE1(FONT_TINY + BUTTON_MARGIN) - bmp->h) / 2;
+							GFX_blitSurfaceColor(bmp, NULL, screen, &(SDL_Rect){x + (top_size - bmp->w) / 2, icon_y}, Neo_ink());
 						}
-						if(bmp) {
-							// Calculate the position to center the source surface
-							int x = (item_rect.w - bmp->w) / 2;
-							int y = (item_rect.h - SCALE1(FONT_TINY + BUTTON_MARGIN) - bmp->h) / 2;
-							SDL_Rect destRect = { ox+x, oy+y, 0, 0 };  // width/height not required
-							//SDL_BlitSurface(bmp, NULL, screen, &destRect);
-
-							GFX_blitSurfaceColor(bmp, NULL, screen, &destRect, icon_color);
-						}
-
-						int w, h;
-						GFX_sizeText(font.tiny, item->name, SCALE1(FONT_TINY), &w, &h);
-						SDL_Rect text_rect = {item_rect.x + (item_size - w) / 2, item_rect.y + item_size - h - SCALE1(BUTTON_MARGIN), w, h};
-						GFX_blitText(font.tiny, item->name, SCALE1(FONT_TINY), text_color, screen, &text_rect);
-
-						ox += item_rect.w + SCALE1(MENU_ITEM_MARGIN);
+						int label_y = y + top_size - TTF_FontHeight(font.neoSmall) - SCALE1(7);
+						NEO_text(screen, font.neoSmall, item->name, x, label_y, top_size, Neo_ink(), 0);
 					}
 
-					// secondary
-					ox = SCALE1(PADDING + MENU_MARGIN_X);
-					ox += (screen->w - SCALE1(PADDING + MENU_MARGIN_X + MENU_MARGIN_X + PADDING) - SCALE1(quickActions->count * PILL_SIZE) - SCALE1((quickActions->count - 1) * MENU_TOGGLE_MARGIN))/2;
-					oy = SCALE1(PADDING + PILL_SIZE + BUTTON_MARGIN + MENU_MARGIN_Y + MENU_LINE_MARGIN) + item_size + item_extra_y / 2;
+					int action_size = SCALE1(32);
+					int action_gap = SCALE1(10);
+					int action_total = quickActions->count * action_size + (quickActions->count - 1) * action_gap;
+					if (action_total > screen->w - pad * 2 - SCALE1(20)) {
+						action_size = (screen->w - pad * 2 - SCALE1(20) - (quickActions->count - 1) * action_gap) / quickActions->count;
+						action_total = quickActions->count * action_size + (quickActions->count - 1) * action_gap;
+					}
+					int action_x = (screen->w - action_total) / 2;
+					int action_y = top_y + top_size + SCALE1(30);
+					NEO_text(screen, font.label, "ACTIONS", action_x, action_y - TTF_FontHeight(font.label) - SCALE1(4), action_total, Neo_ink(), -1);
+
 					for (int c = 0; c < quickActions->count; c++) {
-						SDL_Rect item_rect = {ox, oy, SCALE1(PILL_SIZE), SCALE1(PILL_SIZE)};
 						Entry *item = quickActions->items[c];
+						int selected = (qm_row == 1 && qm_col == c);
+						int lift = selected ? qm_lift : 0;
+						int x = action_x + c * (action_size + action_gap);
+						int y = action_y - lift;
+						uint32_t accent = Neo_accent_for(item->name, c);
+						uint32_t fill = selected ? accent : Neo_paper();
+						NEO_card(screen, (SDL_Rect){x, y, action_size, action_size}, fill, border, shadow + (selected ? lift + SCALE1(2) : 0));
 
-						SDL_Color text_color = uintToColour(THEME_COLOR4_255);
-						uint32_t item_color = THEME_COLOR3;
-						uint32_t icon_color = THEME_COLOR4;
-
-						if(qm_row == 1 && qm_col == c) {
-							text_color = uintToColour(THEME_COLOR5_255);
-							item_color = THEME_COLOR1;
-							icon_color = THEME_COLOR5;
-						}
-
-						GFX_blitPillColor(ASSET_WHITE_PILL, screen, &item_rect, item_color, RGB_WHITE);
-
-						int asset = ASSET_WIFI_OFF;
-						if (!strcmp(item->name,"Wifi"))
-							asset = CFG_getWifi() ? ASSET_WIFI : ASSET_WIFI_OFF;
-						else if (!strcmp(item->name,"Bluetooth"))
-							asset = CFG_getBluetooth() ? ASSET_BLUETOOTH : ASSET_BLUETOOTH_OFF;
-						else if (!strcmp(item->name,"Sleep"))
-							asset = ASSET_SUSPEND;
-						else if (!strcmp(item->name,"Reboot"))
-							asset = ASSET_RESTART;
-						else if (!strcmp(item->name,"Poweroff"))
-							asset = ASSET_POWEROFF;
-						else if (!strcmp(item->name,"Settings"))
-							asset = ASSET_SETTINGS;
-						else if (!strcmp(item->name,"Pak Store"))
-							asset = ASSET_STORE;
-
-						SDL_Rect rect;
-						GFX_assetRect(asset, &rect);
-						int x = item_rect.x;
-						int y = item_rect.y;
-						x += (SCALE1(PILL_SIZE) - rect.w) / 2;
-						y += (SCALE1(PILL_SIZE) - rect.h) / 2;
-
-						GFX_blitAssetColor(asset, NULL, screen, &(SDL_Rect){x,y}, icon_color);
-
-						ox += item_rect.w + SCALE1(MENU_TOGGLE_MARGIN);
+						int asset = ASSET_SETTINGS;
+						if (!strcmp(item->name, "Wifi")) asset = CFG_getWifi() ? ASSET_WIFI : ASSET_WIFI_OFF;
+						else if (!strcmp(item->name, "Bluetooth")) asset = CFG_getBluetooth() ? ASSET_BLUETOOTH : ASSET_BLUETOOTH_OFF;
+						else if (!strcmp(item->name, "Sleep")) asset = ASSET_SUSPEND;
+						else if (!strcmp(item->name, "Reboot")) asset = ASSET_RESTART;
+						else if (!strcmp(item->name, "Poweroff")) asset = ASSET_POWEROFF;
+						else if (!strcmp(item->name, "Settings")) asset = ASSET_SETTINGS;
+						else if (!strcmp(item->name, "Pak Store")) asset = ASSET_STORE;
+						SDL_Rect ar;
+						GFX_assetRect(asset, &ar);
+						GFX_blitAssetColor(asset, NULL, screen, &(SDL_Rect){x + (action_size - ar.w) / 2, y + (action_size - ar.h) / 2 - SCALE1(5)}, Neo_ink());
+						NEO_text(screen, font.label, Neo_short_action(item->name), x, y + action_size - TTF_FontHeight(font.label) - SCALE1(4), action_size, Neo_ink(), 0);
 					}
 				}
 				lastScreen = SCREEN_QUICKMENU;
@@ -2832,134 +3019,91 @@ int main (int argc, char *argv[]) {
 				GFX_clearLayers(LAYER_ALL);
 				ox = 0;
 				oy = 0;
+				int sw_pad = SCALE1(PADDING);
+				int sw_top = NEO_LIST_TOP + SCALE1(6);
+				int sw_bottom = screen->h - SCALE1(PADDING + PILL_SIZE) - SCALE1(30);
+				int sw_side = SCALE1(30);
+				int sw_art_x = sw_pad + sw_side + SCALE1(16);
+				int sw_art_w = screen->w - (sw_pad + sw_side + SCALE1(16)) * 2;
+				int sw_art_y = sw_top;
+				int sw_art_h = sw_bottom - sw_top;
 
-				// For all recents with resumable state (i.e. has savegame), show game switcher carousel
 				if(recents->count > 0) {
 					Entry *selectedEntry = entryFromRecent(recents->items[switcher_selected]);
 					readyResume(selectedEntry);
-					// title pill
-					{
-						int max_width = screen->w - SCALE1(PADDING * 2) - ow;
+					char kicker[64];
+					snprintf(kicker, sizeof(kicker), "RECENT %d/%d", switcher_selected + 1, recents->count);
+					Neo_header(screen, kicker, selectedEntry->name, screen->w - SCALE1(PADDING) - ow - SCALE1(12));
 
-						char display_name[256];
-						int text_width = GFX_truncateText(font.large, selectedEntry->name, display_name, max_width, SCALE1(BUTTON_PADDING*2));
-						max_width = MIN(max_width, text_width);
-
-						SDL_Surface* text;
-						SDL_Color textColor = uintToColour(THEME_COLOR6_255);
-						SDL_LockMutex(fontMutex);
-						text = TTF_RenderUTF8_Blended(font.large, display_name, textColor);
-						SDL_UnlockMutex(fontMutex);
-						const int text_offset_y = (SCALE1(PILL_SIZE) - text->h + 1) >> 1;
-						GFX_blitPillLight(ASSET_WHITE_PILL, screen, &(SDL_Rect){
-							SCALE1(PADDING),
-							SCALE1(PADDING),
-							max_width,
-							SCALE1(PILL_SIZE)
-						});
-						SDL_BlitSurface(text, &(SDL_Rect){
-							0,
-							0,
-							max_width-SCALE1(BUTTON_PADDING*2),
-							text->h
-						}, screen, &(SDL_Rect){
-							SCALE1(PADDING+BUTTON_PADDING),
-							SCALE1(PADDING) + text_offset_y,
-						});
-						SDL_FreeSurface(text);
+					if(recents->count > 1) {
+						SDL_Rect lb = {sw_pad, screen->h / 2 - sw_side / 2, sw_side, sw_side};
+						SDL_Rect rb = {screen->w - sw_pad - sw_side, lb.y, sw_side, sw_side};
+						NEO_badge(screen, font.neoBold, lb, "<", NEO_color(NEO_LILAC), Neo_ink(), Neo_border(), Neo_shadow());
+						NEO_badge(screen, font.neoBold, rb, ">", NEO_color(NEO_LILAC), Neo_ink(), Neo_border(), Neo_shadow());
 					}
 
-					GFX_blitButtonGroup((char*[]){ "B","BACK",  NULL }, 0, screen, 0);
+					Neo_blitButtonGroup((char*[]){ "B","BACK", NULL }, 0, screen, 0);
+					if(can_resume) Neo_blitButtonGroup((char*[]){ "Y", "REMOVE", "A","RESUME", NULL }, 1, screen, 1);
+					else Neo_blitButtonGroup((char*[]){ "A","OPEN", NULL }, 1, screen, 1);
 
-					if(can_resume) GFX_blitButtonGroup((char*[]){ "Y", "REMOVE", "A","RESUME", NULL }, 1, screen, 1);
-					else GFX_blitButtonGroup((char*[]){ "A","OPEN", NULL }, 1, screen, 1);
-
+					int drew_preview = 0;
 					if(has_preview) {
-						// lotta memory churn here
-
 						SDL_Surface* bmp = IMG_Load(preview_path);
-						SDL_Surface* raw_preview = SDL_ConvertSurfaceFormat(bmp, screen->format->format, 0);
-						if (raw_preview) {
-							SDL_FreeSurface(bmp);
-							bmp = raw_preview;
+						if(bmp) {
+							SDL_Surface* raw_preview = SDL_ConvertSurfaceFormat(bmp, screen->format->format, 0);
+							if(raw_preview) { SDL_FreeSurface(bmp); bmp = raw_preview; }
 						}
 						if(bmp) {
-							int aw = screen->w;
-							int ah = screen->h;
-							int ax = 0;
-							int ay = 0;
+							int max_w = sw_art_w - SCALE1(14);
+							int max_h = sw_art_h - SCALE1(14);
+							float ar = (float)bmp->w / (float)bmp->h;
+							int aw = max_w;
+							int ah = (int)(aw / ar);
+							if(ah > max_h) { ah = max_h; aw = (int)(ah * ar); }
+							int ax = sw_art_x + (sw_art_w - aw) / 2;
+							int ay = sw_art_y + (sw_art_h - ah) / 2;
+							Neo_art_frame(screen, (SDL_Rect){ax, ay, aw, ah});
 
-							float aspectRatio = (float)bmp->w / (float)bmp->h;
-							float screenRatio = (float)screen->w / (float)screen->h;
-
-							if (screenRatio > aspectRatio) {
-								aw = (int)(screen->h * aspectRatio);
-								ah = screen->h;
-							} else {
-								aw = screen->w;
-								ah = (int)(screen->w / aspectRatio);
-							}
-							ax = (screen->w - aw) / 2;
-							ay = (screen->h - ah) / 2;
-
-							if(lastScreen == SCREEN_GAME) {
-								// need to flip once so streaming_texture1 is updated
+							if(lastScreen == SCREEN_GAMESWITCHER && gsanimdir != ANIM_NONE) {
 								GFX_flipHidden();
-								GFX_animateSurfaceOpacity(bmp,0,0,screen->w,screen->h,0,255,CFG_getMenuTransitions() ? 150:20,LAYER_ALL);
-							} else if(lastScreen == SCREEN_GAMELIST) {
-
-								GFX_drawOnLayer(blackBG,0,0,screen->w,screen->h,1.0f,0,LAYER_BACKGROUND);
-								GFX_drawOnLayer(bmp,ax,ay,aw, ah,1.0f,0,LAYER_BACKGROUND);
-								GFX_flipHidden();
-								SDL_Surface *tmpNewScreen = GFX_captureRendererToSurface();
-								GFX_clearLayers(LAYER_ALL);
-								folderbgchanged=1;
-								GFX_drawOnLayer(tmpOldScreen,0,0,screen->w, screen->h,1.0f,0,LAYER_ALL);
-								GFX_animateSurface(tmpNewScreen,0,0-screen->h,0,0,screen->w,screen->h,CFG_getMenuTransitions() ? 100:20,255,255,LAYER_BACKGROUND);
-								SDL_FreeSurface(tmpNewScreen);
-
-							} else if(lastScreen == SCREEN_GAMESWITCHER) {
-								GFX_flipHidden();
-								GFX_drawOnLayer(blackBG,0,0,screen->w, screen->h,1.0f,0,LAYER_BACKGROUND);
+								GFX_clearLayers(LAYER_THUMBNAIL);
 								if(gsanimdir == SLIDE_LEFT)
-									GFX_animateSurface(bmp,ax+screen->w,ay,ax,ay,aw,ah,CFG_getMenuTransitions() ? 80:20,0,255,LAYER_ALL);
-								else if(gsanimdir == SLIDE_RIGHT)
-									GFX_animateSurface(bmp,ax-screen->w,ay,ax,ay,aw,ah,CFG_getMenuTransitions() ? 80:20,0,255,LAYER_ALL);
-
-								GFX_drawOnLayer(bmp,ax,ay,aw,ah,1.0f,0,LAYER_BACKGROUND);
-							} else if(lastScreen == SCREEN_QUICKMENU) {
-								GFX_flipHidden();
-								GFX_drawOnLayer(blackBG,0,0,screen->w, screen->h,1.0f,0,LAYER_BACKGROUND);
-								GFX_drawOnLayer(bmp,ax,ay,aw,ah,1.0f,0,LAYER_BACKGROUND);
+									GFX_animateSurface(bmp, ax + screen->w, ay, ax, ay, aw, ah, CFG_getMenuTransitions() ? 90 : 20, 0, 255, LAYER_THUMBNAIL);
+								else
+									GFX_animateSurface(bmp, ax - screen->w, ay, ax, ay, aw, ah, CFG_getMenuTransitions() ? 90 : 20, 0, 255, LAYER_THUMBNAIL);
 							}
-							SDL_FreeSurface(bmp);  // Free after rendering
+							else if(lastScreen != SCREEN_GAMESWITCHER) {
+								GFX_flipHidden();
+								GFX_animateSurfaceOpacity(bmp, ax, ay, aw, ah, 0, 255, CFG_getMenuTransitions() ? 120 : 20, LAYER_THUMBNAIL);
+							}
+							GFX_clearLayers(LAYER_THUMBNAIL);
+							GFX_drawOnLayer(bmp, ax, ay, aw, ah, 1.0f, 0, LAYER_THUMBNAIL);
+							drew_preview = 1;
+							SDL_FreeSurface(bmp);
 						}
 					}
-					else {
-						SDL_Rect preview_rect = {ox,oy,screen->w,screen->h};
-						SDL_Surface * tmpsur = SDL_CreateRGBSurfaceWithFormat(0,screen->w,screen->h,screen->format->BitsPerPixel,screen->format->format);
-						SDL_FillRect(tmpsur, &preview_rect, THEME_COLOR7);
-						if(lastScreen == SCREEN_GAME) {
-							GFX_animateSurfaceOpacity(tmpsur,0,0,screen->w,screen->h,255,0,CFG_getMenuTransitions() ? 150:20,LAYER_BACKGROUND);
-						} else if(lastScreen == SCREEN_GAMELIST) {
-							GFX_animateSurface(tmpsur,0,0-screen->h,0,0,screen->w,screen->h,CFG_getMenuTransitions() ? 100:20,255,255,LAYER_ALL);
-						} else if(lastScreen == SCREEN_GAMESWITCHER) {
-							GFX_flipHidden();
-							if(gsanimdir == SLIDE_LEFT)
-								GFX_animateSurface(tmpsur,0+screen->w,0,0,0,screen->w,screen->h,CFG_getMenuTransitions() ? 80:20,0,255,LAYER_ALL);
-							else if(gsanimdir == SLIDE_RIGHT)
-								GFX_animateSurface(tmpsur,0-screen->w,0,0,0,screen->w,screen->h,CFG_getMenuTransitions() ? 80:20,0,255,LAYER_ALL);
-						}
-						SDL_FreeSurface(tmpsur);
-						GFX_blitMessage(font.large, "No Preview", screen, &preview_rect);
+					if(!drew_preview) {
+						Neo_poster(screen, (SDL_Rect){sw_art_x, sw_art_y, sw_art_w, sw_art_h}, "RECENT", selectedEntry->name, "NO PREVIEW", NEO_LILAC, switcher_selected);
 					}
 					Entry_free(selectedEntry);
 				}
 				else {
-					SDL_Rect preview_rect = {ox,oy,screen->w,screen->h};
-					SDL_FillRect(screen, &preview_rect, 0);
-					GFX_blitMessage(font.large, "No Recents", screen, &preview_rect);
-					GFX_blitButtonGroup((char*[]){ "B","BACK", NULL }, 1, screen, 1);
+					Neo_header(screen, "RECENT", "NO RECENTS", screen->w - SCALE1(PADDING) - ow - SCALE1(12));
+					Neo_poster(screen, (SDL_Rect){sw_art_x, sw_art_y, sw_art_w, sw_art_h}, "LIBRARY", "NO RECENTS", "PRESS B", NEO_BLUE, 0);
+					Neo_blitButtonGroup((char*[]){ "B","BACK", NULL }, 1, screen, 1);
+				}
+
+				if (recents->count > 0) {
+					int dot = SCALE1(6);
+					int gap = SCALE1(5);
+					int total = recents->count * dot + (recents->count - 1) * gap;
+					int dx = (screen->w - total) / 2;
+					int dy = sw_bottom + SCALE1(4);
+					for (int i = 0; i < recents->count; i++) {
+						int active = (i == switcher_selected);
+						SDL_Rect dr = {dx + i * (dot + gap), dy - (active ? SCALE1(2) : 0), dot, dot};
+						NEO_round_card(screen, dr, active ? NEO_color(NEO_YELLOW) : Neo_paper(), MAX(2, SCALE1(1)), active ? SCALE1(2) : 0, dot / 2);
+					}
 				}
 
 				GFX_flipHidden();
@@ -2969,28 +3113,14 @@ int main (int argc, char *argv[]) {
 				lastScreen = SCREEN_GAMESWITCHER;
 			}
 			else { // if currentscreen == SCREEN_GAMELIST
+				Neo_header(screen, stack->count > 1 ? "COLLECTION" : "POCKET LIBRARY", stack->count > 1 ? top->name : "NEXTUI", screen->w - SCALE1(PADDING) - ow - SCALE1(12));
 				// background and game art file path stuff
 				Entry* entry = top->entries->items[top->selected];
 				assert(entry);
-				char tmp_path[MAX_PATH];
-				strncpy(tmp_path, entry->path, sizeof(tmp_path) - 1);
-				tmp_path[sizeof(tmp_path) - 1] = '\0';
-
-				char* res_name = strrchr(tmp_path, '/');
-				if (res_name) res_name++;
-
 				char path_copy[1024];
 				strncpy(path_copy, entry->path, sizeof(path_copy) - 1);
 				path_copy[sizeof(path_copy) - 1] = '\0';
-
 				char* rompath = dirname(path_copy);
-
-				char res_copy[1024];
-				strncpy(res_copy, res_name, sizeof(res_copy) - 1);
-				res_copy[sizeof(res_copy) - 1] = '\0';
-
-				char* dot = strrchr(res_copy, '.');
-				if (dot) *dot = '\0';
 
 				static int lastType = -1;
 
@@ -3027,124 +3157,92 @@ int main (int argc, char *argv[]) {
 					// Safeguard: If no background is available, still render the text to leave the user a way out
 					list_show_entry_names = true;
 				}
-				// load game thumbnails
-				if (total > 0) {
-					if(CFG_getShowGameArt()) {
-						char thumbpath[1024];
-						snprintf(thumbpath, sizeof(thumbpath), "%s/.media/%s.png", rompath, res_copy);
-						had_thumb = 0;
-						startLoadThumb(thumbpath, onThumbLoaded, NULL);
-						int max_w = (int)(screen->w - (screen->w * CFG_getGameArtWidth()));
-						int max_h = (int)(screen->h * 0.6);
-						int new_w = max_w;
-						int new_h = max_h;
-						if(exists(thumbpath)) {
-							ox = (int)(max_w) - SCALE1(BUTTON_MARGIN*5);
-							had_thumb = 1;
-						}
-						else
-							ox = screen->w;
-					}
-				}
+				// Full-width list: no right-hand poster or art column.
+				int neo_pad = SCALE1(PADDING);
+				int neo_list_w = screen->w - neo_pad * 2;
 
 				// buttons
-				if (show_setting && !GetHDMI()) GFX_blitHardwareHints(screen, show_setting);
-				else if (can_resume) GFX_blitButtonGroup((char*[]){ "X","RESUME",  NULL }, 0, screen, 0);
-				else GFX_blitButtonGroup((char*[]){
+				if (show_setting && !GetHDMI()) Neo_blitHardwareHints(screen, show_setting);
+				else if (can_resume) Neo_blitButtonGroup((char*[]){ "X","RESUME",  NULL }, 0, screen, 0);
+				else Neo_blitButtonGroup((char*[]){
 					BTN_SLEEP==BTN_POWER?"POWER":"MENU",
 					BTN_SLEEP==BTN_POWER||simple_mode?"SLEEP":"INFO",
 					NULL }, 0, screen, 0);
 
 				if (total==0) {
 					if (stack->count>1) {
-						GFX_blitButtonGroup((char*[]){ "B","BACK",  NULL }, 0, screen, 1);
+						Neo_blitButtonGroup((char*[]){ "B","BACK",  NULL }, 0, screen, 1);
 					}
 				}
 				else {
 					if (stack->count>1) {
-						GFX_blitButtonGroup((char*[]){ "B","BACK", "A","OPEN", NULL }, 1, screen, 1);
+						Neo_blitButtonGroup((char*[]){ "B","BACK", "A","OPEN", NULL }, 1, screen, 1);
 					}
 					else {
-						GFX_blitButtonGroup((char*[]){ "A","OPEN", NULL }, 0, screen, 1);
+						Neo_blitButtonGroup((char*[]){ "A","OPEN", NULL }, 0, screen, 1);
 					}
 				}
 
 				// list
 				if (total > 0) {
 					selected_row = top->selected - top->start;
-					previousY = previous_row * PILL_SIZE;
-					targetY = selected_row * PILL_SIZE;
-					SDL_Color text_color = uintToColour(THEME_COLOR4_255); // list text color
 					for (int i = top->start, j = 0; i < top->end; i++, j++) {
-						Entry* entry = top->entries->items[i];
-						char* entry_name = entry->name;
-						char* entry_unique = entry->unique;
-						int available_width = MAX(0,(had_thumb ? ox + SCALE1(BUTTON_MARGIN) : screen->w - SCALE1(BUTTON_MARGIN)) - SCALE1(PADDING * 2));
+						Entry* row_entry = top->entries->items[i];
+						char* entry_name = row_entry->name;
+						char* entry_unique = row_entry->unique;
 						bool row_is_selected = (j == selected_row);
-						bool row_is_top = (i == top->start);
-						bool row_has_moved = (previous_row != selected_row || previous_depth != stack->count);
-						if (row_is_top && !(had_thumb))
-							available_width -= ow;
 
 						trimSortingMeta(&entry_name);
-						if (entry_unique) // Only render if a unique name exists
-							trimSortingMeta(&entry_unique);
+						if (entry_unique) trimSortingMeta(&entry_unique);
+						char* name = entry_unique ? entry_unique : entry_name;
 
-						char display_name[256];
-						int text_width = GFX_getTextWidth(font.large, entry_unique ? entry_unique : entry_name, display_name, available_width, SCALE1(BUTTON_PADDING * 2));
-						int max_width = MIN(available_width, text_width);
-
-						// This spaghetti is preventing white text on white pill when volume/color temp is shown,
-						// dont ask me why. This all needs to get tossed out and redone properly later.
-						SDL_Color text_color = uintToColour(THEME_COLOR4_255);
-						int notext = 0;
-						if(!row_has_moved && row_is_selected) {
-							text_color = uintToColour(THEME_COLOR5_255);
-							notext = 1;
-						}
-
-						SDL_LockMutex(fontMutex);
-						SDL_Surface* text = TTF_RenderUTF8_Blended(font.large, entry_name, text_color);
-						SDL_Surface* text_unique = TTF_RenderUTF8_Blended(font.large, display_name, COLOR_DARK_TEXT);
-						SDL_UnlockMutex(fontMutex);
-						// TODO: Use actual font metrics to center, this only works in simple cases
-						const int text_offset_y = (SCALE1(PILL_SIZE) - text->h + 1) >> 1;
 						if (row_is_selected) {
-							is_scrolling = list_show_entry_names && GFX_textShouldScroll(font.large,display_name, max_width - SCALE1(BUTTON_PADDING*2), fontMutex);
-							GFX_resetScrollText();
-							bool should_animate = previous_depth == stack->count;
-							SDL_LockMutex(animMutex);
-							if(globalpill) {
-								SDL_FreeSurface(globalpill);
-								globalpill=NULL;
+							int card_w = neo_list_w;
+							int card_h = NEO_ROW_H;
+							bool selection_changed = (selected_row != neo_pill_last_row) ||
+								(top->start != neo_pill_last_start) ||
+								(stack->count != neo_pill_last_depth);
+							bool content_changed = (card_w != neo_pill_last_w) || strcmp(name, neo_pill_last_name);
+							if (selection_changed || content_changed) {
+								int target_y = NEO_LIST_TOP + selected_row * NEO_ROW_H;
+								int from_y = target_y;
+								if (selection_changed && neo_pill_animating) {
+									from_y = Neo_pill_current_y();
+								}
+								else if (selection_changed && neo_pill_last_row >= 0 &&
+									neo_pill_last_start == top->start &&
+									neo_pill_last_depth == stack->count) {
+									from_y = NEO_LIST_TOP + neo_pill_last_row * NEO_ROW_H;
+								}
+								neo_pill_from_y = from_y;
+								neo_pill_to_y = target_y;
+								neo_pill_anim_start = SDL_GetTicks();
+								neo_pill_animating = selection_changed && CFG_getMenuAnimations() && from_y != target_y;
+								Neo_render_pill(name, card_w, card_h);
+								neo_pill_last_row = selected_row;
+								neo_pill_last_start = top->start;
+								neo_pill_last_depth = stack->count;
+								neo_pill_last_w = card_w;
+								snprintf(neo_pill_last_name, sizeof(neo_pill_last_name), "%s", name);
 							}
-							globalpill = SDL_CreateRGBSurfaceWithFormat(SDL_SWSURFACE, max_width, SCALE1(PILL_SIZE), FIXED_DEPTH, screen->format->format);
-							GFX_blitPillDark(ASSET_WHITE_PILL, globalpill, &(SDL_Rect){0,0, max_width, SCALE1(PILL_SIZE)});
-							globallpillW =  max_width;
-							SDL_UnlockMutex(animMutex);
-							updatePillTextSurface(entry_name, max_width, uintToColour(THEME_COLOR5_255));
-							AnimTask* task = malloc(sizeof(AnimTask));
-							task->startX = SCALE1(BUTTON_MARGIN);
-							task->startY = SCALE1(previousY+PADDING);
-							task->targetX = SCALE1(BUTTON_MARGIN);
-							task->targetY = SCALE1(targetY+PADDING);
-							task->targetTextY = SCALE1(PADDING + targetY) + text_offset_y;
-							pilltargetTextY = task->targetTextY;
-							task->move_w = max_width;
-							task->move_h = SCALE1(PILL_SIZE);
-							task->frames = should_animate && CFG_getMenuAnimations() ? 3:1;
-							task->entry_name = strdup(notext ? " " : entry_name);
-							animPill(task);
 						}
-						SDL_Rect text_rect = { 0, 0, max_width - SCALE1(BUTTON_PADDING*2), text->h };
-						SDL_Rect dest_rect = { SCALE1(BUTTON_MARGIN + BUTTON_PADDING), SCALE1(PADDING + (j * PILL_SIZE)) + text_offset_y };
-
-						if(list_show_entry_names) {
-							SDL_BlitSurface(text_unique, &text_rect, screen, &dest_rect);
-							SDL_BlitSurface(text, &text_rect, screen, &dest_rect);
+						else if (list_show_entry_names) {
+							int row_y = NEO_LIST_TOP + j * NEO_ROW_H;
+							int text_x = SCALE1(PADDING + 8);
+							int text_w = neo_list_w - SCALE1(8);
+							char fitted[256];
+							Neo_fit_text(font.neo, name, fitted, text_w);
+							SDL_LockMutex(fontMutex);
+							SDL_Surface* text = TTF_RenderUTF8_Blended(font.neo, fitted, NEO_sdl_color(NEO_INK));
+							SDL_UnlockMutex(fontMutex);
+							if (text) {
+								int offset = (NEO_ROW_H - text->h + 1) >> 1;
+								SDL_Rect dst = {text_x, row_y + offset};
+								SDL_BlitSurface(text, NULL, screen, &dst);
+								SDL_FreeSurface(text);
+							}
+							NEO_fill(screen, (SDL_Rect){text_x, row_y + NEO_ROW_H - MAX(2, SCALE1(1)), neo_list_w - SCALE1(8), MAX(2, SCALE1(1))}, NEO_color(NEO_MUTED));
 						}
-						SDL_FreeSurface(text_unique); // Free after use
-						SDL_FreeSurface(text); // Free after use
 					}
 					if(lastScreen==SCREEN_GAMESWITCHER) {
 						if(switcherSur) {
@@ -3161,12 +3259,10 @@ int main (int argc, char *argv[]) {
 						GFX_animateSurfaceOpacity(blackBG,0,0,screen->w,screen->h,255,0,CFG_getMenuTransitions() ? 200:20,LAYER_THUMBNAIL);
 					}
 
-					previous_row = selected_row;
-					previous_depth = stack->count;
 				}
 				else {
 					// TODO: for some reason screen's dimensions end up being 0x0 in GFX_blitMessage...
-					GFX_blitMessage(font.large, "Empty folder", screen, &(SDL_Rect){0,0,screen->w,screen->h}); //, NULL);
+					Neo_message(screen, "Empty folder", (SDL_Rect){0,0,screen->w,screen->h});
 				}
 
 				lastScreen = SCREEN_GAMELIST;
@@ -3188,10 +3284,7 @@ int main (int argc, char *argv[]) {
 					// blinking in after the transition animation ends.
 					if (currentScreen == SCREEN_GAMELIST && total > 0 && globalpill && list_show_entry_names) {
 						SDL_LockMutex(animMutex);
-						GFX_drawOnLayer(globalpill, SCALE1(BUTTON_MARGIN), (int)SCALE1(targetY + PADDING), globallpillW, globalpill->h, 1.0f, 0, LAYER_TRANSITION);
-						if (globalText) {
-							GFX_drawOnLayer(globalText, SCALE1(BUTTON_MARGIN + BUTTON_PADDING), pilltargetTextY, globalText->w, globalText->h, 1.0f, 0, LAYER_SCROLLTEXT);
-						}
+						GFX_drawOnLayer(globalpill, SCALE1(PADDING), neo_pill_to_y, globalpill->w, globalpill->h, 1.0f, 0, LAYER_SCROLLTEXT);
 						SDL_UnlockMutex(animMutex);
 					}
 					GFX_flipHidden();
@@ -3238,22 +3331,22 @@ int main (int argc, char *argv[]) {
 				SDL_UnlockMutex(bgMutex);
 				SDL_LockMutex(thumbMutex);
 				if(thumbbmp && thumbchanged) {
-					int img_w = thumbbmp->w;
-					int img_h = thumbbmp->h;
-					double aspect_ratio = (double)img_h / img_w;
-					int max_w = (int)(screen->w * CFG_getGameArtWidth());
-					int max_h = (int)(screen->h * 0.6);
-					int new_w = max_w;
-					int new_h = (int)(new_w * aspect_ratio);
-
-					if (new_h > max_h) {
-						new_h = max_h;
-						new_w = (int)(new_h / aspect_ratio);
+					int new_w = neo_thumb_w;
+					int new_h = neo_thumb_h;
+					int target_x = neo_thumb_x;
+					int center_y = neo_thumb_y;
+					if (new_w <= 0 || new_h <= 0) {
+						double aspect_ratio = (double)thumbbmp->h / thumbbmp->w;
+						double art_frac = CFG_getGameArtWidth();
+						if (art_frac > 0.38) art_frac = 0.38;
+						int max_w = (int)(screen->w * art_frac);
+						int max_h = (int)(screen->h * 0.60);
+						new_w = max_w;
+						new_h = (int)(new_w * aspect_ratio);
+						if (new_h > max_h) { new_h = max_h; new_w = (int)(new_h / aspect_ratio); }
+						target_x = screen->w - (new_w + SCALE1(BUTTON_MARGIN * 3));
+						center_y = (int)(screen->h * 0.50) - new_h / 2;
 					}
-
-					int target_x = screen->w-(new_w + SCALE1(BUTTON_MARGIN*3));
-					int target_y = (int)(screen->h * 0.50);
-					int center_y = target_y - (new_h / 2); // FIX: use new_h instead of thumbbmp->h
 					GFX_clearLayers(LAYER_THUMBNAIL);
 					GFX_drawOnLayer(thumbbmp,target_x,center_y,new_w,new_h,1.0f,0,LAYER_THUMBNAIL);
 				} else if(thumbchanged) {
@@ -3265,21 +3358,16 @@ int main (int argc, char *argv[]) {
 				GFX_clearLayers(LAYER_SCROLLTEXT);
 
 				SDL_LockMutex(animMutex);
-				if (list_show_entry_names) {
-					GFX_drawOnLayer(globalpill, pillRect.x, pillRect.y, globallpillW, globalpill->h, 1.0f, 0, LAYER_TRANSITION);
-					GFX_drawOnLayer(globalText, SCALE1(BUTTON_MARGIN + BUTTON_PADDING), pilltargetTextY, globalText->w, globalText->h, 1.0f, 0, LAYER_SCROLLTEXT);
-				}
+				if (list_show_entry_names && globalpill)
+					GFX_drawOnLayer(globalpill, SCALE1(PADDING), Neo_pill_current_y(), globalpill->w, globalpill->h, 1.0f, 0, LAYER_SCROLLTEXT);
 				SDL_UnlockMutex(animMutex);
 			}
 			if(!startgame) // dont flip if game gonna start
 				GFX_flip(screen);
 
 			dirty = 0;
-		} else if(getAnimationDraw() || folderbgchanged || thumbchanged || is_scrolling) {
-			// honestly this whole thing is here only for the scrolling text, I set it now to run this at 30fps which is enough for scrolling text, should move this to seperate animation function eventually
-			Uint32 now = SDL_GetTicks();
-			Uint32 frame_start = now;
-			static char cached_display_name[256] = "";
+		} else if(neo_pill_animating || folderbgchanged || thumbchanged) {
+			// Selection card and background updates.
 			SDL_LockMutex(bgMutex);
 			if(folderbgchanged) {
 				if(folderbgbmp)
@@ -3296,20 +3384,22 @@ int main (int argc, char *argv[]) {
 				int img_h = thumbbmp->h;
 				double aspect_ratio = (double)img_h / img_w;
 
-				int max_w = (int)(screen->w * CFG_getGameArtWidth());
-				int max_h = (int)(screen->h * 0.6);
-
-				int new_w = max_w;
-				int new_h = (int)(new_w * aspect_ratio);
-
-				if (new_h > max_h) {
-					new_h = max_h;
-					new_w = (int)(new_h / aspect_ratio);
+				int new_w = neo_thumb_w;
+				int new_h = neo_thumb_h;
+				int target_x = neo_thumb_x;
+				int center_y = neo_thumb_y;
+				if (new_w <= 0 || new_h <= 0) {
+					double ar = (double)thumbbmp->h / thumbbmp->w;
+					double art_frac = CFG_getGameArtWidth();
+					if (art_frac > 0.38) art_frac = 0.38;
+					int max_w = (int)(screen->w * art_frac);
+					int max_h = (int)(screen->h * 0.60);
+					new_w = max_w;
+					new_h = (int)(new_w * ar);
+					if (new_h > max_h) { new_h = max_h; new_w = (int)(new_h / ar); }
+					target_x = screen->w - (new_w + SCALE1(BUTTON_MARGIN * 3));
+					center_y = (int)(screen->h * 0.50) - new_h / 2;
 				}
-
-				int target_x = screen->w-(new_w + SCALE1(BUTTON_MARGIN*3));
-				int target_y = (int)(screen->h * 0.50);
-				int center_y = target_y - (new_h / 2); // FIX: use new_h instead of thumbbmp->h
 				GFX_clearLayers(LAYER_THUMBNAIL);
 				GFX_drawOnLayer(thumbbmp,target_x,center_y,new_w,new_h,1.0f,0,LAYER_THUMBNAIL);
 				thumbchanged = 0;
@@ -3318,59 +3408,14 @@ int main (int argc, char *argv[]) {
 				thumbchanged = 0;
 			}
 			SDL_UnlockMutex(thumbMutex);
-			SDL_LockMutex(animMutex);
-			if (getAnimationDraw()) {
-				GFX_clearLayers(LAYER_TRANSITION);
-				if (list_show_entry_names)
-					GFX_drawOnLayer(globalpill, pillRect.x, pillRect.y, globallpillW, globalpill->h, 1.0f, 0, LAYER_TRANSITION);
-				setAnimationDraw(0);
-			}
-			SDL_UnlockMutex(animMutex);
 			if (currentScreen != SCREEN_GAMESWITCHER && currentScreen != SCREEN_QUICKMENU) {
-				if(is_scrolling && pillanimdone && currentAnimQueueSize < 1) {
-					int ow = GFX_blitHardwareGroup(screen, show_setting);
-					Entry* entry = top->entries->items[top->selected];
-					trimSortingMeta(&entry->name);
-					char* entry_text = entry->name;
-					if (entry->unique) {
-						trimSortingMeta(&entry->unique);
-						entry_text = entry->unique;
-					}
-
-					int available_width = (had_thumb ? ox + SCALE1(BUTTON_MARGIN) : screen->w - SCALE1(BUTTON_MARGIN)) - SCALE1(PADDING * 2);
-					if (top->selected == top->start && !had_thumb) available_width -= ow;
-
-					SDL_Color text_color = uintToColour(THEME_COLOR5_255);
-
-					int text_width = GFX_getTextWidth(font.large, entry_text, cached_display_name, available_width, SCALE1(BUTTON_PADDING * 2));
-					int max_width = MIN(available_width, text_width);
-					int text_offset_y = (SCALE1(PILL_SIZE) - TTF_FontHeight(font.large) + 1) >> 1;
-
-					GFX_clearLayers(LAYER_SCROLLTEXT);
-					if (list_show_entry_names) {
-						GFX_scrollTextTexture(
-							font.large,
-							entry_text,
-							SCALE1(BUTTON_MARGIN + BUTTON_PADDING), SCALE1(PADDING + previous_row * PILL_SIZE) + text_offset_y,
-							max_width - SCALE1(BUTTON_PADDING * 2),
-							0,
-							text_color,
-							1,
-							fontMutex  // Thread-safe font access
-						);
-					}
-				}
-				else {
-					GFX_clearLayers(LAYER_TRANSITION);
-					GFX_clearLayers(LAYER_SCROLLTEXT);
-					SDL_LockMutex(animMutex);
-					if (list_show_entry_names) {
-						GFX_drawOnLayer(globalpill, pillRect.x, pillRect.y, globallpillW, globalpill->h, 1.0f, 0, LAYER_TRANSITION);
-						GFX_drawOnLayer(globalText, SCALE1(BUTTON_MARGIN + BUTTON_PADDING),pilltargetTextY, globalText->w, globalText->h, 1.0f, 0, LAYER_SCROLLTEXT);
-					}
-					SDL_UnlockMutex(animMutex);
-					PLAT_GPU_Flip();
-				}
+				GFX_clearLayers(LAYER_TRANSITION);
+				GFX_clearLayers(LAYER_SCROLLTEXT);
+				SDL_LockMutex(animMutex);
+				if (list_show_entry_names && globalpill)
+					GFX_drawOnLayer(globalpill, SCALE1(PADDING), Neo_pill_current_y(), globalpill->w, globalpill->h, 1.0f, 0, LAYER_SCROLLTEXT);
+				SDL_UnlockMutex(animMutex);
+				PLAT_GPU_Flip();
 			}
 			else {
 				GFX_sync();
@@ -3423,6 +3468,9 @@ int main (int argc, char *argv[]) {
 
 	// Cleanup worker threads and their synchronization primitives
 	cleanupImageLoaderPool();
+
+	if (neo_bg) SDL_FreeSurface(neo_bg);
+	neo_bg = NULL;
 
 	GFX_quit(); // Cleanup video subsystem first to stop GPU threads
 

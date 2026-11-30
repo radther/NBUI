@@ -1133,7 +1133,7 @@ void PLAT_drawOnLayer(SDL_Surface *inputSurface, int x, int y, int w, int h, flo
 
     SDL_Texture* tempTexture = SDL_CreateTexture(vid.renderer,
                                                  SDL_PIXELFORMAT_ARGB8888,
-                                                 SDL_TEXTUREACCESS_TARGET,
+                                                 SDL_TEXTUREACCESS_STATIC,
                                                  inputSurface->w, inputSurface->h);
 
     if (!tempTexture) {
@@ -1142,6 +1142,7 @@ void PLAT_drawOnLayer(SDL_Surface *inputSurface, int x, int y, int w, int h, flo
     }
 
     SDL_UpdateTexture(tempTexture, NULL, inputSurface->pixels, inputSurface->pitch);
+    SDL_SetTextureBlendMode(tempTexture, SDL_BLENDMODE_BLEND);
     switch (layer)
 	{
 	case 1:
@@ -1301,7 +1302,7 @@ void PLAT_scrollTextTexture(
     SDL_Surface* text_surface = SDL_CreateRGBSurfaceWithFormat(0,
         single_width * 2 + padding, single_height, 32, SDL_PIXELFORMAT_ARGB8888);
 
-    SDL_FillRect(text_surface, NULL, THEME_COLOR1);
+    SDL_FillRect(text_surface, NULL, SDL_MapRGBA(text_surface->format, 0, 0, 0, 0));
     SDL_BlitSurface(singleSur, NULL, text_surface, NULL);
 
     SDL_Rect second = { single_width + padding, 0, single_width, single_height };

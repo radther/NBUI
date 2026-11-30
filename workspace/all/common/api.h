@@ -218,6 +218,12 @@ enum {
 };
 
 typedef struct GFX_Fonts {
+	TTF_Font* display; 	// neo headings
+	TTF_Font* poster; 	// neo poster/cover titles
+	TTF_Font* neo; 		// neo UI body
+	TTF_Font* neoBold; 	// neo UI selected/emphasis
+	TTF_Font* neoSmall; // neo UI secondary
+	TTF_Font* label; 	// neo mono labels/kickers
 	TTF_Font* large; 	// menu
 	TTF_Font* medium; 	// single char button label
 	TTF_Font* small; 	// button hint
@@ -225,6 +231,7 @@ typedef struct GFX_Fonts {
 	TTF_Font* micro; 	// icon overlay text
 } GFX_Fonts;
 extern GFX_Fonts font;
+extern int GFX_UI_NEO; // opted-in Neo cream canvas (launcher/settings)
 
 enum {
 	SHARPNESS_SHARP,

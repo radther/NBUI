@@ -1,0 +1,95 @@
+# Neo UI notes
+
+The launcher and Settings share one Neo-brutalist design language: cream paper,
+near-black ink, flat saturated accents, 3px outlines, hard 6px shadows, and
+rounded cards. The goal is a printed-paper feel rather than a generic dark
+launcher.
+
+## Source of truth
+
+- Palette, geometry, rounded primitives: `workspace/all/common/neo.h` / `neo.c`
+- Shared chrome: `NEO_header`, `NEO_blitHardwareGroup`, `NEO_blitButtonGroup`,
+  `NEO_message`
+- Main menu composition: `workspace/all/nextui/nextui.c`
+- Settings composition: `workspace/all/settings/menu.cpp`,
+  `settings.cpp`, `wifimenu.cpp`, `btmenu.cpp`
+- Built-in colour preset: `skeleton/SYSTEM/res/palettes/Neo.txt`
+
+## Type system
+
+- Display / cover titles: **Archivo Black** (`font-display.ttf`, OFL).
+- UI body and list rows: **Space Grotesk Medium** (`font-neo.ttf`, OFL).
+- Selected rows and emphasis: **Space Grotesk Bold** (`font-neo-bold.ttf`).
+- Kickers, labels, hardware clock: **Space Mono Bold** (`font-label.ttf`, OFL).
+- The legacy Tools paks keep the user-selectable body font so existing
+  hard-coded layouts and non-Latin text continue to work.
+
+The Neo fonts are loaded once in `GFX_loadSystemFont` as `font.neo`,
+`font.neoBold`, `font.neoSmall`, `font.label`, `font.poster`, and
+`font.display`. They fall back to the active system font if an asset is missing.
+
+## Geometry
+
+- Cards: 12px radius, 3px ink border, 6px hard shadow.
+- Chips/badges: 6px radius.
+- Header: 90px tall; hardware pill: 60px tall; hints: 72px tall.
+- List row: 78px tall. Unselected rows are ruled with a low-contrast separator
+  and no floating accent bar; the selected row is the only card.
+- List screens are full width. There is no right-hand poster/art column and no
+  outer screen frame or corner registration marks; the paper + halftone dots
+  run edge to edge.
+
+`GFX_UI_NEO` opts an app into the cream Neo canvas. NextUI and Settings set it;
+legacy Tools keep their original dark canvas so existing hard-coded white text
+and graphs stay readable.
+
+## Animations
+
+- Main-menu selected row: 130ms ease-out-back card movement driven by
+  `SDL_GetTicks()` in the main loop, not a worker thread. The card is rebuilt
+  only when the selection/content changes, so unrelated dirty redraws no longer
+  snap it to the target. The title is baked into the moving card.
+- Settings lists: selected card moves between rows with the same ease-out-back
+  curve (~120ms). The main loop redraws only while `MenuList::animating()`.
+- Quick menu: 140ms lift/pop on selection, driven by `neo_qm_anim_start`;
+  redraws only while the animation is active.
+- Folder navigation and game-switcher art use the existing short slide/fade
+  transitions, retimed to 90–120ms.
+- No blur passes, no per-frame scaled surfaces; only opaque rects, rounded
+  scanline fills, hard shadows and cached icons.
+
+## Fast visual iteration
+
+`scripts/lima-ui.sh root|gba|quick|switcher` builds the desktop UI inside the
+ARM64 Lima VM, runs it under Xvfb and writes `/tmp/neo-ui-<state>.png` in the
+VM. Pull it with `limactl shell cartridge -- cat ...` or use the helper output.
+
+This loop is intentionally separate from the device build; a desktop rebuild is
+about a second once the VM is warm.
+
+## Device build / deploy
+
+```sh
+make setup
+make common PLATFORM=tg5040 TOOLCHAIN_FILE=makefile.native-cross
+make special package
+scripts/install-neo-tg5040.sh
+```
+
+Cores are reused from `workspace/tg5040/cores/output`; a UI-only rebuild does
+not need `COMPILE_CORES=true`.
+
+`scripts/install-neo-tg5040.sh` reads the expected version from the built
+`MinUI.zip`, backs up ROM/save inventories, pushes the zip, reboots, and verifies
+that the ROM/save lists and save hashes are unchanged. If the version string is
+unchanged (same date/build), the script exits early; push `build/BASE/MinUI.zip`
+manually in that case.
+
+## Capturing the Brick framebuffer
+
+`/mnt/SDCARD/fbscreenshot` writes PNGs with red and blue swapped on the Brick.
+For true colours:
+
+```sh
+convert raw.png -separate -swap 0,2 -combine corrected.png
+```

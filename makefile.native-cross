@@ -1,0 +1,59 @@
+# Native (no Docker) cross toolchain for Linux ARM64 hosts, eg. a Lima VM.
+# The official TrimUI toolchain and sysroot are installed under /opt/tg5040 by
+# scripts/setup-tg5040-toolchain.sh.
+#
+#   make -f makefile.native-cross build PLATFORM=tg5040
+#   make common PLATFORM=tg5040 TOOLCHAIN_FILE=makefile.native-cross COMPILE_CORES=true
+#
+# For a full release on macOS, use scripts/lima-build.sh.
+
+CROSS_TRIPLE = aarch64-nextui-linux-gnu
+TOOLCHAIN_ROOT ?= /opt/tg5040/toolchain
+SYSROOT = $(TOOLCHAIN_ROOT)/$(CROSS_TRIPLE)/libc
+
+CROSS_COMPILE = $(TOOLCHAIN_ROOT)/bin/$(CROSS_TRIPLE)-
+CROSS_ROOT = $(TOOLCHAIN_ROOT)
+PREFIX = $(SYSROOT)/usr
+PREFIX_LOCAL = /opt/tg5040/nextui
+NO_LTO ?= 0
+PKG_CONFIG_SYSROOT_DIR := $(SYSROOT)
+PKG_CONFIG_PATH := $(SYSROOT)/usr/lib/pkgconfig:$(SYSROOT)/usr/share/pkgconfig
+ARCH := aarch64
+CMAKE_TOOLCHAIN_FILE := $(TOOLCHAIN_ROOT)/Toolchain.cmake
+UNAME_S := Linux
+PATH := $(TOOLCHAIN_ROOT)/bin:$(PATH)
+
+AS = $(CROSS_COMPILE)as
+AR = $(CROSS_COMPILE)ar
+CC = $(CROSS_COMPILE)gcc
+CPP = $(CROSS_COMPILE)cpp
+CXX = $(CROSS_COMPILE)g++
+LD = $(CROSS_COMPILE)ld
+
+.EXPORT_ALL_VARIABLES:
+
+.PHONY: build build-cores build-core clean
+
+# Pass PLATFORM/UNION_PLATFORM through the environment, never as make
+# arguments: a command-line PLATFORM overrides each core's own
+# `PLATFORM = libretro` (pcsx_rearmed, picodrive, ...).
+define run_workspace
+	cd workspace && env -u MAKEFLAGS -u MAKEOVERRIDES \
+		PLATFORM="$(PLATFORM)" UNION_PLATFORM="$(PLATFORM)" \
+		COMPILE_CORES="$(COMPILE_CORES)" $(MAKE) $(1)
+endef
+
+build:
+	$(call run_workspace,)
+
+build-cores:
+	$(call run_workspace,cores)
+
+build-core:
+ifndef CORE
+	$(error CORE is not set)
+endif
+	$(call run_workspace,core)
+
+clean:
+	$(call run_workspace,clean)

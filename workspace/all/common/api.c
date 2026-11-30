@@ -220,6 +220,7 @@ static int _;
 static double current_fps = 60.0;
 static int fps_counter = 0;
 PerfProfile perf = {0};
+int GFX_UI_NEO = 0;
 
 int currentshaderpass = 0;
 int currentshadersrcw = 0;
@@ -368,11 +369,41 @@ int GFX_loadSystemFont(const char *fontPath)
 	if (!TTF_WasInit())
 		TTF_Init();
 
+	TTF_CloseFont(font.display);
+	TTF_CloseFont(font.poster);
+	TTF_CloseFont(font.neo);
+	TTF_CloseFont(font.neoBold);
+	TTF_CloseFont(font.neoSmall);
+	TTF_CloseFont(font.label);
 	TTF_CloseFont(font.large);
 	TTF_CloseFont(font.medium);
 	TTF_CloseFont(font.small);
 	TTF_CloseFont(font.tiny);
 	TTF_CloseFont(font.micro);
+
+	char display_path[MAX_PATH];
+	snprintf(display_path, sizeof(display_path), "%s/font-display.ttf", RES_PATH);
+	font.display = TTF_OpenFont(display_path, SCALE1(14));
+	if (!font.display) font.display = TTF_OpenFont(fontPath, SCALE1(14));
+	font.poster = TTF_OpenFont(display_path, SCALE1(12));
+	if (!font.poster) font.poster = TTF_OpenFont(fontPath, SCALE1(12));
+
+	char neo_path[MAX_PATH];
+	snprintf(neo_path, sizeof(neo_path), "%s/font-neo.ttf", RES_PATH);
+	font.neo = TTF_OpenFont(neo_path, SCALE1(12));
+	if (!font.neo) font.neo = TTF_OpenFont(fontPath, SCALE1(12));
+	font.neoSmall = TTF_OpenFont(neo_path, SCALE1(9));
+	if (!font.neoSmall) font.neoSmall = TTF_OpenFont(fontPath, SCALE1(9));
+
+	char neo_bold_path[MAX_PATH];
+	snprintf(neo_bold_path, sizeof(neo_bold_path), "%s/font-neo-bold.ttf", RES_PATH);
+	font.neoBold = TTF_OpenFont(neo_bold_path, SCALE1(12));
+	if (!font.neoBold) font.neoBold = TTF_OpenFont(fontPath, SCALE1(12));
+
+	char label_path[MAX_PATH];
+	snprintf(label_path, sizeof(label_path), "%s/font-label.ttf", RES_PATH);
+	font.label = TTF_OpenFont(label_path, SCALE1(7));
+	if (!font.label) font.label = TTF_OpenFont(fontPath, SCALE1(7));
 
 	font.large = TTF_OpenFont(fontPath, SCALE1(FONT_LARGE));
 	font.medium = TTF_OpenFont(fontPath, SCALE1(FONT_MEDIUM));
@@ -380,6 +411,12 @@ int GFX_loadSystemFont(const char *fontPath)
 	font.tiny = TTF_OpenFont(fontPath, SCALE1(FONT_TINY));
 	font.micro = TTF_OpenFont(fontPath, SCALE1(FONT_MICRO));
 
+	TTF_SetFontStyle(font.display, 0);
+	TTF_SetFontStyle(font.poster, 0);
+	TTF_SetFontStyle(font.neo, 0);
+	TTF_SetFontStyle(font.neoBold, 0);
+	TTF_SetFontStyle(font.neoSmall, 0);
+	TTF_SetFontStyle(font.label, 0);
 	TTF_SetFontStyle(font.large, CFG_getFontStyle());
 	TTF_SetFontStyle(font.medium, CFG_getFontStyle());
 	TTF_SetFontStyle(font.small, CFG_getFontStyle());
@@ -431,7 +468,7 @@ SDL_Surface *GFX_init(int mode)
 	// by default, we will clear with whatever background color the user prefers
 	// if MODE_MENU /e.g. minarch, clear with default black)
 	if(mode == MODE_MAIN)
-		GFX_setClearColor(mapUint(CFG_getColor(COLOR_BACKGROUND)));
+		GFX_setClearColor(GFX_UI_NEO ? 0xfff2ebddU : 0xff000000U);
 
 	// We always have to symlink, does not depend on NTP being enabled
 	PLAT_initTimezones();
@@ -575,6 +612,12 @@ SDL_Surface *GFX_init(int mode)
 void GFX_quit(void)
 {
 
+	TTF_CloseFont(font.display);
+	TTF_CloseFont(font.poster);
+	TTF_CloseFont(font.neo);
+	TTF_CloseFont(font.neoBold);
+	TTF_CloseFont(font.neoSmall);
+	TTF_CloseFont(font.label);
 	TTF_CloseFont(font.large);
 	TTF_CloseFont(font.medium);
 	TTF_CloseFont(font.small);

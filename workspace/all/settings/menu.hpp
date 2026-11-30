@@ -5,6 +5,7 @@ extern "C"
 #include "sdl.h"
 #include "defines.h"
 #include "api.h"
+#include "neo.h"
 }
 
 #include <cassert>
@@ -31,6 +32,17 @@ inline SDL_Rect *rectOrNull(const SDL_Rect &rect)
     if (rectIsNull(rect))
         return nullptr;
     return const_cast<SDL_Rect *>(&rect);
+}
+
+inline void neoRow(SDL_Surface* surface, const SDL_Rect& dst, bool selected, int accentRole) {
+    int border = MAX(3, SCALE1(1));
+    int shadow = MAX(5, SCALE1(2));
+    if (selected) {
+        NEO_card(surface, dst, NEO_color(NEO_YELLOW), border, shadow);
+    } else {
+        int line = MAX(2, SCALE1(1));
+        NEO_fill(surface, (SDL_Rect){dst.x + SCALE1(OPTION_PADDING), dst.y + dst.h - line, dst.w - SCALE1(OPTION_PADDING * 2), line}, NEO_color(NEO_MUTED));
+    }
 }
 
 inline void GFX_blitAssetCPP(int asset, const SDL_Rect &src_rect, SDL_Surface *dst, const SDL_Rect &dst_rect)
@@ -320,6 +332,12 @@ protected:
     MenuListCallback on_change;
     MenuListCallback on_confirm;
 
+    int anim_last_selected{-1};
+    int anim_last_start{0};
+    int anim_from_row{0};
+    int anim_to_row{0};
+    Uint32 anim_start{0};
+
     std::shared_mutex itemLock;
 
 public:
@@ -335,8 +353,10 @@ public:
     bool selectNext();
     bool selectPrev();
     std::string getSelectedItemName() const;
+    std::string getActiveTitle() const;
     bool selectByName(const std::string &name);
     void resetAllItems();
+    bool animating() const;
 
     // returns true if the input was handled
     virtual InputReactionHint handleInput(int &dirty, int &quit);
@@ -352,6 +372,8 @@ public:
     void drawInputItem(SDL_Surface *surface, const SDL_Rect &dst, const AbstractMenuItem &item, bool selected);
     void drawMain(SDL_Surface *surface, const SDL_Rect &dst, const SDL_Rect &dstTitle);
     void drawMainItem(SDL_Surface *surface, const SDL_Rect &dst, const AbstractMenuItem &item, bool selected);
+    void prepareSelectionAnim(int selected_row, int visible);
+    float selectionAnimRow(int selected_row);
     virtual void drawCustom(SDL_Surface *surface, const SDL_Rect &dst, const SDL_Rect &dstTitle) {};
 };
 

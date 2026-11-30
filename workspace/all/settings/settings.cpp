@@ -8,6 +8,7 @@ extern "C"
 #include "displaycal.h"
 #include "ra_auth.h"
 #include "ra_sync.h"
+#include "neo.h"
 }
 
 #include <csignal>
@@ -410,7 +411,10 @@ int main(int argc, char *argv[])
         Context ctx = {0};
         ctx.dirty = 1;
         ctx.show_setting = 0;
+        GFX_UI_NEO = 1;
         ctx.screen = GFX_init(MODE_MAIN);
+        GFX_setClearColor(0xfff2ebddU);
+        SDL_Surface* neo_bg = NEO_make_background(ctx.screen->w, ctx.screen->h);
         PAD_init();
         PWR_init();
         TIME_init();
@@ -1173,11 +1177,8 @@ int main(int argc, char *argv[])
 
         // main content (list)
         // PADDING all around
-        SDL_Rect listRect = {SCALE1(PADDING), SCALE1(PADDING), ctx.screen->w - SCALE1(PADDING * 2), ctx.screen->h - SCALE1(PADDING * 2)};
+        SDL_Rect listRect = {SCALE1(PADDING), NEO_LIST_TOP, ctx.screen->w - SCALE1(PADDING * 2), ctx.screen->h - NEO_LIST_TOP - SCALE1(PADDING + PILL_SIZE) - SCALE1(8)};
         SDL_Rect titleRect = {0, 0, 0, 0};
-        // PILL_SIZE above (if showing title)
-        if (ctx.appManagesTitle || ctx.appManagesIndicator)
-            listRect = dy(listRect, SCALE1(PILL_SIZE));
         // BUTTON_SIZE below (if showing hints)
         if (ctx.appManagesHints)
             listRect.h -= SCALE1(BUTTON_SIZE);
@@ -1205,54 +1206,30 @@ int main(int argc, char *argv[])
             if (ctx.dirty)
             {
                 GFX_clear(ctx.screen);
-                if(bgbmp) {
-                    SDL_Rect image_rect = {0, 0, ctx.screen->w, ctx.screen->h};
-                    SDL_BlitSurface(bgbmp, NULL, ctx.screen, &image_rect);
-                } else {
-                    uint32_t bgc = CFG_getColor(COLOR_BACKGROUND);
-                    SDL_FillRect(ctx.screen, NULL, SDL_MapRGBA(ctx.screen->format, (bgc >> 24) & 0xFF, (bgc >> 16) & 0xFF, (bgc >> 8) & 0xFF, bgc & 0xFF));
-                }
+                NEO_fill(ctx.screen, (SDL_Rect){0, 0, ctx.screen->w, ctx.screen->h}, NEO_color(NEO_BG));
+                NEO_blit_background(ctx.screen, neo_bg);
 
                 int ow = 0;
-
-                // indicator area top right
                 if (ctx.appManagesIndicator)
-                {
-                    ow = GFX_blitHardwareGroup(ctx.screen, ctx.show_setting);
-                }
+                    ow = NEO_blitHardwareGroup(ctx.screen, ctx.show_setting);
                 int max_width = ctx.screen->w - SCALE1(PADDING * 2) - ow;
 
-                // title pill
-                if (ctx.appManagesTitle)
-                {
-                    char display_name[256];
-                    int text_width = GFX_truncateText(font.large, "Some title", display_name, max_width, SCALE1(BUTTON_PADDING * 2));
-                    max_width = MIN(max_width, text_width);
+                std::string active_title = ctx.menu->getActiveTitle();
+                if (active_title == "Main") active_title = "SETTINGS";
+                NEO_header(ctx.screen, "NEXTUI / SETTINGS", active_title.c_str(), ctx.screen->w - SCALE1(PADDING) - ow - SCALE1(12));
+                titleRect = {SCALE1(PADDING), SCALE1(PADDING), max_width, SCALE1(PILL_SIZE)};
 
-                    SDL_Surface *text;
-                    text = TTF_RenderUTF8_Blended(font.large, display_name, COLOR_WHITE);
-                    SDL_Rect target = {SCALE1(PADDING), SCALE1(PADDING), max_width, SCALE1(PILL_SIZE)};
-                    GFX_blitPillLight(ASSET_WHITE_PILL, ctx.screen, &target);
-                    SDL_BlitSurfaceCPP(text, {0, 0, max_width - SCALE1(BUTTON_PADDING * 2), text->h}, ctx.screen, {SCALE1(PADDING + BUTTON_PADDING), SCALE1(PADDING + 4)});
-                    SDL_FreeSurface(text);
-                }
-                else {
-                    // just set the titleRect and we will pass it on to the list to populate as needed
-                    titleRect = {SCALE1(PADDING), SCALE1(PADDING), max_width, SCALE1(PILL_SIZE)};
-                }
-
-                // bottom area, button hints
                 if (ctx.appManagesHints)
                 {
                     if (ctx.show_setting && !GetHDMI())
-                        GFX_blitHardwareHints(ctx.screen, ctx.show_setting);
+                        NEO_blitHardwareHints(ctx.screen, ctx.show_setting);
                     else
                     {
                         char *hints[] = {(char *)("MENU"), (char *)("SLEEP"), NULL};
-                        GFX_blitButtonGroup(hints, 0, ctx.screen, 0);
+                        NEO_blitButtonGroup(hints, 0, ctx.screen, 0);
                     }
                     char *hints[] = {(char *)("B"), (char *)("BACK"), (char *)("A"), (char *)("OKAY"), NULL};
-                    GFX_blitButtonGroup(hints, 1, ctx.screen, 1);
+                    NEO_blitButtonGroup(hints, 1, ctx.screen, 1);
                 }
 
                 ctx.menu->draw(ctx.screen, listRect, titleRect);
@@ -1260,6 +1237,7 @@ int main(int argc, char *argv[])
                 // present
                 GFX_flip(ctx.screen);
                 ctx.dirty = false;
+                if (ctx.menu->animating()) ctx.dirty = 1;
             }
             else
                 GFX_sync();
@@ -1281,6 +1259,7 @@ int main(int argc, char *argv[])
         PWR_quit();
         PAD_quit();
         BT_quit();
+        if (neo_bg) SDL_FreeSurface(neo_bg);
         GFX_quit();
 
         return EXIT_SUCCESS;
