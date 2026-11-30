@@ -3308,7 +3308,7 @@ int main (int argc, char *argv[]) {
 						int direction = (animationdirection == SLIDE_LEFT) ? 1 : -1;
 						int duration = (CFG_getMenuTransitions() == TRANSITION_COMFY) ? 240 : 170;
 						GFX_animateSpringSurface(tmpOldScreen, tmpNewScreen, direction, duration, LAYER_THUMBNAIL,
-							NEO_color(NEO_BG), NEO_color(NEO_INK), NEO_color(NEO_ORANGE));
+							NEO_color(NEO_BG));
 					}
 					GFX_clearLayers(LAYER_THUMBNAIL);
 					SDL_FreeSurface(tmpNewScreen);

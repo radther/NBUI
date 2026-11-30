@@ -1526,7 +1526,7 @@ void PLAT_animateSpringSurface(
 	int direction,
 	int duration_ms,
 	int layer,
-	uint32_t bg, uint32_t ink, uint32_t accent
+	uint32_t bg
 ) {
 	if (!oldSurface || !newSurface || !vid.renderer) return;
 
@@ -1579,41 +1579,13 @@ void PLAT_animateSpringSurface(
 		int old_alpha = 255 - (int)(220.0f * t);
 		if (old_alpha < 0) old_alpha = 0;
 		SDL_SetTextureAlphaMod(oldTex, (Uint8)old_alpha);
-		int old_y = -direction * (int)(SCALE1(8) * e);
-		SDL_Rect oldDst = {0, old_y, oldSurface->w, oldSurface->h};
+		int old_x = -direction * (int)(SCALE1(8) * e);
+		SDL_Rect oldDst = {old_x, 0, oldSurface->w, oldSurface->h};
 		SDL_RenderCopy(vid.renderer, oldTex, NULL, &oldDst);
 
-		int new_y = direction * (int)((1.0f - e) * (newSurface->h + SCALE1(10)));
-		SDL_Rect newDst = {0, new_y, newSurface->w, newSurface->h};
+		int new_x = direction * (int)((1.0f - e) * (newSurface->w + SCALE1(10)));
+		SDL_Rect newDst = {new_x, 0, newSurface->w, newSurface->h};
 		SDL_RenderCopy(vid.renderer, newTex, NULL, &newDst);
-
-		// A heavy printed edge on the leading side, shrinking away as it settles.
-		float bar_t = 1.0f - (t - 0.70f) / 0.30f;
-		if (bar_t < 0) bar_t = 0;
-		if (bar_t > 1) bar_t = 1;
-		int edge = (int)(MAX(3, SCALE1(2)) * bar_t);
-		int trim = (int)(MAX(2, SCALE1(1)) * bar_t);
-		if (edge > 0) {
-			if (direction > 0) {
-				render_color(vid.renderer, ink);
-				SDL_Rect shadow = {0, new_y - edge, newSurface->w, edge};
-				SDL_RenderFillRect(vid.renderer, &shadow);
-				SDL_Rect bar = {0, new_y, newSurface->w, edge};
-				SDL_RenderFillRect(vid.renderer, &bar);
-				render_color(vid.renderer, accent);
-				SDL_Rect accent_bar = {0, new_y + edge, newSurface->w, trim};
-				SDL_RenderFillRect(vid.renderer, &accent_bar);
-			} else {
-				render_color(vid.renderer, ink);
-				SDL_Rect shadow = {0, new_y + newSurface->h, newSurface->w, edge};
-				SDL_RenderFillRect(vid.renderer, &shadow);
-				SDL_Rect bar = {0, new_y + newSurface->h - edge, newSurface->w, edge};
-				SDL_RenderFillRect(vid.renderer, &bar);
-				render_color(vid.renderer, accent);
-				SDL_Rect accent_bar = {0, new_y + newSurface->h - edge - trim, newSurface->w, trim};
-				SDL_RenderFillRect(vid.renderer, &accent_bar);
-			}
-		}
 
 		SDL_SetRenderTarget(vid.renderer, NULL);
 		PLAT_GPU_Flip();

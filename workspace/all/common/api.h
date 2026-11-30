@@ -330,7 +330,7 @@ SDL_Surface* GFX_init(int mode);
 #define GFX_animateSurface PLAT_animateSurface //(SDL_Surface *inputSurface,int x, int y)
 #define GFX_animateSurfaceOpacity PLAT_animateSurfaceOpacity //(SDL_Surface *inputSurface,int x, int y)
 #define GFX_animateAndFadeSurface PLAT_animateAndFadeSurface //(SDL_Surface *inputSurface,int x, int y)
-#define GFX_animateSpringSurface PLAT_animateSpringSurface //(SDL_Surface *old, SDL_Surface *new, direction, duration, layer, bg, ink, accent)
+#define GFX_animateSpringSurface PLAT_animateSpringSurface //(SDL_Surface *old, SDL_Surface *new, direction, duration, layer, bg)
 #define GFX_textShouldScroll PLAT_textShouldScroll // (TTF_Font* font, const char* in_name,int max_width, SDL_mutex* fontMutex);
 #define GFX_resetScrollText PLAT_resetScrollText // (void);
 #define GFX_scrollTextTexture PLAT_scrollTextTexture // (TTF_Font* font, const char* in_name,int x, int y, int w, int h, SDL_Color color, float transparency, SDL_mutex* fontMutex);
@@ -720,7 +720,7 @@ void PLAT_animateSpringSurface(
 	int direction,
 	int duration_ms,
 	int layer,
-	uint32_t bg, uint32_t ink, uint32_t accent
+	uint32_t bg
 );
 
 void PLAT_animateSurfaceOpacity(SDL_Surface *inputSurface, int x, int y, int w, int h,
