@@ -3156,7 +3156,7 @@ int main (int argc, char *argv[]) {
 				lastScreen = SCREEN_GAMESWITCHER;
 			}
 			else { // if currentscreen == SCREEN_GAMELIST
-				Neo_header(screen, stack->count > 1 ? "COLLECTION" : "POCKET LIBRARY", stack->count > 1 ? top->name : "NEXTUI", screen->w - SCALE1(PADDING) - ow - SCALE1(12));
+				Neo_header(screen, stack->count > 1 ? "COLLECTION" : "POCKET LIBRARY", stack->count > 1 ? top->name : "SYSTEMS", screen->w - SCALE1(PADDING) - ow - SCALE1(12));
 				// background and game art file path stuff
 				Entry* entry = top->entries->items[top->selected];
 				assert(entry);

@@ -17,6 +17,7 @@ static const uint32_t neo_palette[NEO_COUNT] = {
 	[NEO_LILAC]    = 0xc9a8ffff,
 	[NEO_CYAN]     = 0x4de0d0ff,
 	[NEO_MUTED]    = 0xd8cfc0ff,
+	[NEO_DOT]      = 0xb9a78fff,
 	[NEO_WHITE]    = 0xffffffff,
 	[NEO_BLACK]    = 0x000000ff,
 };
@@ -207,9 +208,9 @@ SDL_Surface* NEO_make_background(int w, int h) {
 	if (!bg) return NULL;
 	SDL_FillRect(bg, NULL, SDL_MapRGBA(bg->format, 0, 0, 0, 0));
 
-	// Sparse halftone dots, deliberately low contrast so text stays dominant.
-	uint32_t dot = NEO_color(NEO_MUTED);
-	dot = (dot & 0xffffff00) | 0x70;
+	// Sparse halftone dots in a warm grey that sits with the cream paper.
+	uint32_t dot = NEO_color(NEO_DOT);
+	dot = (dot & 0xffffff00) | 0x90;
 	int step = SCALE1(18);
 	int dot_size = MAX(2, SCALE1(1));
 	for (int y = step; y < h; y += step) {
@@ -384,11 +385,16 @@ int NEO_blitHardwareGroup(SDL_Surface* dst, int show_setting) {
 	return w;
 }
 
-static int neo_chip_width(const char* hint, const char* button) {
+static int neo_badge_width(const char* button, int h) {
+	int pad = SCALE1(3);
+	int badge_h = h - pad * 2;
+	return MAX(badge_h, NEO_text_width(font.neoBold, button) + SCALE1(8));
+}
+
+static int neo_chip_width(const char* hint, const char* button, int h) {
 	int pad = SCALE1(3);
 	int gap = SCALE1(5);
-	int badge = MAX(SCALE1(16), NEO_text_width(font.neoBold, button) + SCALE1(8));
-	return pad * 2 + badge + gap + NEO_text_width(font.neoSmall, hint);
+	return pad + neo_badge_width(button, h) + gap + NEO_text_width(font.neoSmall, hint) + gap;
 }
 
 static void neo_chip(SDL_Surface* dst, int x, int y, int w, int h, const char* hint, const char* button) {
@@ -396,7 +402,7 @@ static void neo_chip(SDL_Surface* dst, int x, int y, int w, int h, const char* h
 	int pad = SCALE1(3);
 	int gap = SCALE1(5);
 	NEO_card(dst, (SDL_Rect){x, y, w, h}, neo_paper(), border, neo_shadow());
-	int badge_w = MAX(SCALE1(16), NEO_text_width(font.neoBold, button) + SCALE1(8));
+	int badge_w = neo_badge_width(button, h);
 	int badge_h = h - pad * 2;
 	int bx = x + pad;
 	int by = y + pad;
@@ -409,7 +415,7 @@ static void neo_chip(SDL_Surface* dst, int x, int y, int w, int h, const char* h
 	NEO_card_flat(dst, (SDL_Rect){bx, by, badge_w, badge_h}, accent, MAX(2, SCALE1(1)));
 	NEO_text(dst, font.neoBold, button, bx, by + (badge_h - TTF_FontHeight(font.neoBold)) / 2, badge_w, neo_ink(), 0);
 	int tx = bx + badge_w + gap;
-	NEO_text(dst, font.neoSmall, hint, tx, y + (h - TTF_FontHeight(font.neoSmall)) / 2, w - (tx - x) - pad, neo_ink(), 0);
+	NEO_text(dst, font.neoSmall, hint, tx, y + (h - TTF_FontHeight(font.neoSmall)) / 2, w - (tx - x) - gap, neo_ink(), 0);
 }
 
 int NEO_blitButtonGroup(char** pairs, int primary, SDL_Surface* dst, int align_right) {
@@ -421,7 +427,7 @@ int NEO_blitButtonGroup(char** pairs, int primary, SDL_Surface* dst, int align_r
 	int total = 0;
 	for (int i = 0; i < 3; i++) {
 		if (!pairs[i * 2]) break;
-		widths[count] = neo_chip_width(pairs[i * 2 + 1], pairs[i * 2]);
+		widths[count] = neo_chip_width(pairs[i * 2 + 1], pairs[i * 2], h);
 		total += widths[count];
 		if (count) total += gap;
 		count++;
@@ -468,7 +474,7 @@ void NEO_header(SDL_Surface* dst, const char* kicker, const char* title, int max
 	// A small bordered sticker, not a full-height stripe.
 	int tab = SCALE1(7);
 	SDL_Rect sticker = {x + w - tab - SCALE1(3), pad + SCALE1(3), tab, tab};
-	NEO_round_card_flat(dst, sticker, NEO_color(NEO_ORANGE), MAX(2, SCALE1(1)), SCALE1(1));
+	NEO_round_card_flat(dst, sticker, NEO_color(NEO_ORANGE), MAX(2, SCALE1(1)), tab / 2);
 }
 
 void NEO_message(SDL_Surface* dst, const char* msg, SDL_Rect area) {
