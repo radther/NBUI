@@ -635,17 +635,24 @@ void MenuList::prepareSelectionAnim(int selected_row, int visible)
     {
         anim_last_selected = scope.selected;
         anim_last_start = scope.start;
-        anim_from_row = selected_row;
-        anim_to_row = selected_row;
+        return;
     }
-    else if (scope.selected != anim_last_selected || scope.start != anim_last_start)
+    if (scope.selected != anim_last_selected || scope.start != anim_last_start)
     {
         int prev_row = anim_last_selected - anim_last_start;
         if (prev_row < 0 || prev_row >= visible)
             prev_row = selected_row;
-        anim_from_row = prev_row;
-        anim_to_row = selected_row;
-        anim_start = SDL_GetTicks();
+        int dir = 0;
+        if (selected_row > prev_row) dir = 1;
+        else if (selected_row < prev_row) dir = -1;
+        else if (scope.start > anim_last_start) dir = 1;
+        else if (scope.start < anim_last_start) dir = -1;
+        if (dir != 0)
+        {
+            bump_start = SDL_GetTicks();
+            bump_dir = dir;
+            bump_active = 1;
+        }
         anim_last_selected = scope.selected;
         anim_last_start = scope.start;
     }
@@ -653,15 +660,20 @@ void MenuList::prepareSelectionAnim(int selected_row, int visible)
 
 float MenuList::selectionAnimRow(int selected_row)
 {
-    if (!anim_start)
-        return (float)selected_row;
-    float t = (float)(SDL_GetTicks() - anim_start) / 120.0f;
+    return (float)selected_row;
+}
+
+int MenuList::selectionBumpOffset()
+{
+    if (!bump_active) return 0;
+    float t = (float)(SDL_GetTicks() - bump_start) / 160.0f;
     if (t >= 1.0f)
     {
         t = 1.0f;
-        anim_start = 0;
+        bump_active = 0;
+        return 0;
     }
-    return anim_from_row + (anim_to_row - anim_from_row) * NEO_ease_out_back(t);
+    return bump_dir * (int)(SCALE1(4) * sinf(t * 3.14159265f));
 }
 
 void MenuList::drawList(SDL_Surface *surface, const SDL_Rect &dst, const SDL_Rect &dstTitle)
@@ -699,7 +711,7 @@ void MenuList::drawList(SDL_Surface *surface, const SDL_Rect &dst, const SDL_Rec
 
     if (selected_row >= 0 && selected_row < visible)
     {
-        SDL_Rect sel = {rect.x, rect.y + (int)(anim_row * row_h), rect.w, row_h};
+        SDL_Rect sel = {rect.x, rect.y + (int)(anim_row * row_h) + selectionBumpOffset(), rect.w, row_h};
         drawListItem(surface, sel, *items[scope.selected], true);
     }
 }
@@ -739,7 +751,7 @@ void MenuList::drawFixed(SDL_Surface *surface, const SDL_Rect &dst, const SDL_Re
     }
     if (selected_row >= 0 && selected_row < visible)
     {
-        SDL_Rect sel = {rect.x, rect.y + (int)(anim_row * row_h), rect.w, row_h};
+        SDL_Rect sel = {rect.x, rect.y + (int)(anim_row * row_h) + selectionBumpOffset(), rect.w, row_h};
         drawFixedItem(surface, sel, *items[scope.selected], true);
     }
 }
@@ -836,7 +848,7 @@ void MenuList::drawInput(SDL_Surface *surface, const SDL_Rect &dst, const SDL_Re
     }
     if (selected_row >= 0 && selected_row < visible)
     {
-        SDL_Rect sel = {rect.x, rect.y + (int)(anim_row * row_h), max_width, row_h};
+        SDL_Rect sel = {rect.x, rect.y + (int)(anim_row * row_h) + selectionBumpOffset(), max_width, row_h};
         drawInputItem(surface, sel, *items[scope.selected], true);
     }
 }
@@ -886,7 +898,7 @@ void MenuList::drawMain(SDL_Surface *surface, const SDL_Rect &dst, const SDL_Rec
         }
         if (selected_row >= 0 && selected_row < visible)
         {
-            SDL_Rect sel = {dst.x, dst.y + (int)(anim_row * row_h), dst.w, row_h};
+            SDL_Rect sel = {dst.x, dst.y + (int)(anim_row * row_h) + selectionBumpOffset(), dst.w, row_h};
             drawMainItem(surface, sel, *items[scope.selected], true);
         }
     }
@@ -927,7 +939,7 @@ void MenuList::resetAllItems()
 
 bool MenuList::animating() const
 {
-    return anim_start != 0 && SDL_GetTicks() - anim_start < 140;
+    return bump_active != 0;
 }
 
 void MenuList::showOverlay(const std::string& message, OverlayDismissMode dismissMode)

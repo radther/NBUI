@@ -46,18 +46,19 @@ and graphs stay readable.
 
 ## Animations
 
-- Main-menu selected row: 130ms ease-out-back card movement driven by
-  `SDL_GetTicks()` in the main loop, not a worker thread. The card is rebuilt
-  only when the selection/content changes, so unrelated dirty redraws no longer
-  snap it to the target.
+- Main-menu selection snaps to the new row immediately, then plays a 160ms
+  direction-aware spring: down press = dip down/return, up press = dip
+  up/return. The list rows themselves stay still; only the card + text shake.
 - The list keeps one row of context above and below the cursor when possible.
-  When the window scrolls under a cursor that is already at the margin, the rows
-  scroll 120ms and the cursor does a small 160ms down/up spring as feedback.
-- Selected title text crossfades over 70ms. The card and text are separate ARGB
-  surfaces; `PLAT_drawOnLayer` now respects `SDL_SetSurfaceAlphaMod` so the text
-  can fade without an opaque background.
-- Settings lists: selected card moves between rows with the same ease-out-back
-  curve (~120ms). The main loop redraws only while `MenuList::animating()`.
+  When the window shifts under a cursor already at the margin, the rows snap
+  instantly and the cursor still does its spring, so the feedback stays on the
+  card rather than the whole list.
+- Selected title text fades in over 70ms from the new row. The card and text are
+  separate ARGB surfaces; `PLAT_drawOnLayer` respects
+  `SDL_SetSurfaceAlphaMod` so the text can fade without an opaque background.
+- Settings lists: the selected row also snaps instantly and plays the same
+  direction-aware 160ms spring. The main loop redraws only while
+  `MenuList::animating()`.
 - Quick menu: 140ms lift/pop on selection, driven by `neo_qm_anim_start`;
   redraws only while the animation is active.
 - Folder navigation and game-switcher art use the existing short slide/fade

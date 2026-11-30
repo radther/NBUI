@@ -334,9 +334,9 @@ protected:
 
     int anim_last_selected{-1};
     int anim_last_start{0};
-    int anim_from_row{0};
-    int anim_to_row{0};
-    Uint32 anim_start{0};
+    Uint32 bump_start{0};
+    int bump_dir{0};
+    int bump_active{0};
 
     std::shared_mutex itemLock;
 
@@ -374,6 +374,7 @@ public:
     void drawMainItem(SDL_Surface *surface, const SDL_Rect &dst, const AbstractMenuItem &item, bool selected);
     void prepareSelectionAnim(int selected_row, int visible);
     float selectionAnimRow(int selected_row);
+    int selectionBumpOffset();
     virtual void drawCustom(SDL_Surface *surface, const SDL_Rect &dst, const SDL_Rect &dstTitle) {};
 };
 
