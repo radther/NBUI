@@ -1576,16 +1576,30 @@ void PLAT_animateSpringSurface(
 		render_color(vid.renderer, bg);
 		SDL_RenderFillRect(vid.renderer, NULL);
 
-		int old_alpha = 255 - (int)(220.0f * t);
-		if (old_alpha < 0) old_alpha = 0;
-		SDL_SetTextureAlphaMod(oldTex, (Uint8)old_alpha);
-		int old_x = -direction * (int)(SCALE1(8) * e);
-		SDL_Rect oldDst = {old_x, 0, oldSurface->w, oldSurface->h};
-		SDL_RenderCopy(vid.renderer, oldTex, NULL, &oldDst);
+		if (direction > 0) {
+			// Forward: the incoming page rides in on top of the outgoing page.
+			int old_alpha = 255 - (int)(220.0f * t);
+			if (old_alpha < 0) old_alpha = 0;
+			SDL_SetTextureAlphaMod(oldTex, (Uint8)old_alpha);
+			int old_x = -(int)(SCALE1(8) * e);
+			SDL_Rect oldDst = {old_x, 0, oldSurface->w, oldSurface->h};
+			SDL_RenderCopy(vid.renderer, oldTex, NULL, &oldDst);
 
-		int new_x = direction * (int)((1.0f - e) * (newSurface->w + SCALE1(10)));
-		SDL_Rect newDst = {new_x, 0, newSurface->w, newSurface->h};
-		SDL_RenderCopy(vid.renderer, newTex, NULL, &newDst);
+			int new_x = (int)((1.0f - e) * (newSurface->w + SCALE1(10)));
+			SDL_Rect newDst = {new_x, 0, newSurface->w, newSurface->h};
+			SDL_RenderCopy(vid.renderer, newTex, NULL, &newDst);
+		}
+		else {
+			// Back: the outgoing page sits on top and slides off to the right,
+			// revealing the incoming page underneath.
+			SDL_SetTextureAlphaMod(oldTex, 255);
+			SDL_Rect newDst = {0, 0, newSurface->w, newSurface->h};
+			SDL_RenderCopy(vid.renderer, newTex, NULL, &newDst);
+
+			int old_x = (int)(e * (oldSurface->w + SCALE1(10)));
+			SDL_Rect oldDst = {old_x, 0, oldSurface->w, oldSurface->h};
+			SDL_RenderCopy(vid.renderer, oldTex, NULL, &oldDst);
+		}
 
 		SDL_SetRenderTarget(vid.renderer, NULL);
 		PLAT_GPU_Flip();

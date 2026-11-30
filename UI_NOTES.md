@@ -62,10 +62,10 @@ and graphs stay readable.
 - Quick menu: 140ms lift/pop on selection, driven by `neo_qm_anim_start`;
   redraws only while the animation is active.
 - Entering a system uses a horizontal Neo card transition: the new list springs
-  in from the right, the old screen drifts left and fades behind it, and the
-  spring overshoots slightly before settling. Back mirrors it from the left.
-  Snappy is 170ms, comfy 240ms; frames are paced at 60fps so the spring reads
-  on-device.
+  in from the right on top of the old screen, which drifts left and fades.
+  Back is a stack reveal: the outgoing page stays on top and slides fully off to
+  the right, uncovering the incoming page underneath. Snappy is 170ms, comfy
+  240ms; frames are paced at 60fps so the spring reads on-device.
 - Game-switcher art keeps its short slide/fade transition.
 - No blur passes, no per-frame scaled surfaces; only opaque rects, rounded
   scanline fills, hard shadows and cached icons.
