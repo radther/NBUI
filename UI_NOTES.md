@@ -75,6 +75,8 @@ and graphs stay readable.
   panned directly. There is no `glReadPixels` readback or per-pixel alpha pass,
   so the spring starts immediately instead of after a full-frame capture. On
   the Brick this cuts first-frame latency from roughly 170-290ms to 30-60ms.
+  The selection pill is baked into the incoming page before composition, so it
+  travels with the page instead of sitting at its final screen position.
 - Game-switcher art keeps its short slide/fade transition.
 - No blur passes, no per-frame scaled surfaces; only opaque rects, rounded
   scanline fills, hard shadows and cached icons.
