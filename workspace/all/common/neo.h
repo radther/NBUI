@@ -19,7 +19,6 @@ enum {
 	NEO_LILAC,
 	NEO_CYAN,
 	NEO_MUTED,
-	NEO_DOT,
 	NEO_WHITE,
 	NEO_BLACK,
 	NEO_COUNT
@@ -71,7 +70,8 @@ void NEO_text_shadow(SDL_Surface* dst, TTF_Font* font, const char* text,
 void NEO_badge(SDL_Surface* dst, TTF_Font* font, SDL_Rect r,
 	const char* label, uint32_t fill, uint32_t text, int border, int shadow);
 
-// Cached paper/dot overlay. Build once after GFX_init, blit every frame.
+// Optional cached background overlay. Currently disabled and returns NULL;
+// callers already skip the blit when there is no background.
 SDL_Surface* NEO_make_background(int w, int h);
 void NEO_blit_background(SDL_Surface* dst, SDL_Surface* background);
 

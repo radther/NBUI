@@ -17,7 +17,6 @@ static const uint32_t neo_palette[NEO_COUNT] = {
 	[NEO_LILAC]    = 0xc9a8ffff,
 	[NEO_CYAN]     = 0x4de0d0ff,
 	[NEO_MUTED]    = 0xd8cfc0ff,
-	[NEO_DOT]      = 0xb9a78fff,
 	[NEO_WHITE]    = 0xffffffff,
 	[NEO_BLACK]    = 0x000000ff,
 };
@@ -204,26 +203,11 @@ int NEO_lerp(int a, int b, float t) {
 }
 
 SDL_Surface* NEO_make_background(int w, int h) {
-	SDL_Surface* bg = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_ARGB8888);
-	if (!bg) return NULL;
-	SDL_FillRect(bg, NULL, SDL_MapRGBA(bg->format, 0, 0, 0, 0));
-
-	// Sparse halftone dots in a warm grey that sits with the cream paper.
-	// Rows are offset by half a step to form an isometric dot lattice.
-	uint32_t dot = NEO_color(NEO_DOT);
-	dot = (dot & 0xffffff00) | 0x90;
-	int step_x = SCALE1(18);
-	int step_y = SCALE1(16);
-	int dot_size = MAX(2, SCALE1(1));
-	int row = 0;
-	for (int y = step_y; y < h; y += step_y, row++) {
-		int offset = (row & 1) ? step_x / 2 : 0;
-		for (int x = step_x + offset; x < w; x += step_x) {
-			NEO_fill(bg, (SDL_Rect){x, y, dot_size, dot_size}, dot);
-		}
-	}
-
-	return bg;
+	(void)w;
+	(void)h;
+	// Background dots are disabled for now. Returning NULL lets callers skip
+	// the full-screen blit; re-enable the pattern here when it returns.
+	return NULL;
 }
 
 void NEO_blit_background(SDL_Surface* dst, SDL_Surface* background) {
@@ -274,7 +258,8 @@ static void neo_battery(SDL_Surface* dst, int x, int y) {
 	SDL_Rect fill = {x + b + SCALE1(1), y + b + SCALE1(1), (bw - (b + SCALE1(1)) * 2) * level / 100, bh - (b + SCALE1(1)) * 2};
 	if (fill.w > 0 && fill.h > 0) {
 		uint32_t c = PWR_isOnline() ? NEO_color(NEO_CYAN) : (level <= 15 ? NEO_color(NEO_RED) : (level <= 40 ? NEO_color(NEO_YELLOW) : NEO_color(NEO_GREEN)));
-		NEO_round_fill(dst, fill, SCALE1(2), c);
+		// Follow the inner rounded edge, not the outer body radius.
+		NEO_round_fill(dst, fill, SCALE1(1), c);
 	}
 	if (CFG_getShowBatteryPercent()) {
 		char pct[8];
