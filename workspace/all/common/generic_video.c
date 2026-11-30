@@ -1576,41 +1576,17 @@ void PLAT_animateSpringSurface(
 		render_color(vid.renderer, bg);
 		SDL_RenderFillRect(vid.renderer, NULL);
 
-		if (direction > 0) {
-			// Forward: the incoming page rides in on top of the outgoing page.
-			int old_alpha = 255 - (int)(220.0f * t);
-			if (old_alpha < 0) old_alpha = 0;
-			SDL_SetTextureAlphaMod(oldTex, (Uint8)old_alpha);
-			int old_x = -(int)(SCALE1(8) * e);
-			SDL_Rect oldDst = {old_x, 0, oldSurface->w, oldSurface->h};
-			SDL_RenderCopy(vid.renderer, oldTex, NULL, &oldDst);
+		// One wide strip: the old and new screens stay adjacent and move
+		// together. direction +1 pans the camera right; -1 pans it left.
+		int offset = (int)(-direction * e * newSurface->w);
+		SDL_SetTextureAlphaMod(oldTex, 255);
+		SDL_SetTextureAlphaMod(newTex, 255);
 
-			int new_x = (int)((1.0f - e) * (newSurface->w + SCALE1(10)));
-			SDL_Rect newDst = {new_x, 0, newSurface->w, newSurface->h};
-			SDL_RenderCopy(vid.renderer, newTex, NULL, &newDst);
-		}
-		else {
-			// Back: the outgoing page sits on top. It bounces right while still
-			// visible, then accelerates off the edge to reveal the page below.
-			SDL_SetTextureAlphaMod(oldTex, 255);
-			SDL_Rect newDst = {0, 0, newSurface->w, newSurface->h};
-			SDL_RenderCopy(vid.renderer, newTex, NULL, &newDst);
+		SDL_Rect oldDst = {offset, 0, oldSurface->w, oldSurface->h};
+		SDL_RenderCopy(vid.renderer, oldTex, NULL, &oldDst);
 
-			float phase = 0.72f;
-			int old_x;
-			if (t <= phase) {
-				float st = t / phase;
-				float se = spring_ease(st);
-				old_x = (int)(se * (oldSurface->w * 0.28f));
-			}
-			else {
-				float st = (t - phase) / (1.0f - phase);
-				float se = st * st;
-				old_x = (int)(oldSurface->w * 0.28f + se * (oldSurface->w * 0.72f + SCALE1(10)));
-			}
-			SDL_Rect oldDst = {old_x, 0, oldSurface->w, oldSurface->h};
-			SDL_RenderCopy(vid.renderer, oldTex, NULL, &oldDst);
-		}
+		SDL_Rect newDst = {offset + direction * newSurface->w, 0, newSurface->w, newSurface->h};
+		SDL_RenderCopy(vid.renderer, newTex, NULL, &newDst);
 
 		SDL_SetRenderTarget(vid.renderer, NULL);
 		PLAT_GPU_Flip();

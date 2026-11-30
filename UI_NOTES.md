@@ -61,11 +61,11 @@ and graphs stay readable.
   `MenuList::animating()`.
 - Quick menu: 140ms lift/pop on selection, driven by `neo_qm_anim_start`;
   redraws only while the animation is active.
-- Entering a system uses a horizontal Neo card transition: the new list springs
-  in from the right on top of the old screen, which drifts left and fades.
-  Back is a stack reveal: the outgoing page stays on top, bounces right, then
-  accelerates fully off, uncovering the incoming page underneath. Snappy is
-  170ms, comfy 240ms; frames are paced at 60fps so the spring reads on-device.
+- System navigation is a camera pan across a two-page strip: the old and new
+  screens stay adjacent and move together. Forward pans the camera right (the
+  new page comes from the right); back pans left. One spring overshoots and
+  whips back; there is no stack, fade or cross-dissolve. Snappy is 170ms, comfy
+  240ms; frames are paced at 60fps so the spring reads on-device.
 - Game-switcher art keeps its short slide/fade transition.
 - No blur passes, no per-frame scaled surfaces; only opaque rects, rounded
   scanline fills, hard shadows and cached icons.
