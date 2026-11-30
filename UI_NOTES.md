@@ -32,13 +32,16 @@ The Neo fonts are loaded once in `GFX_loadSystemFont` as `font.neo`,
 
 - Cards: 12px radius, 3px ink border, 6px hard shadow.
 - Chips/badges: 6px radius.
-- Header: 90px tall; hardware pill: 60px tall; hints: 72px tall.
+- Header: 90px tall; hardware pill: 72px tall; hints: 72px tall.
 - List row: 78px tall; six rows are visible on the Brick. Unselected rows are
-  ruled with a low-contrast separator and no floating accent bar; the selected
-  row is the only card and has no trailing chevron.
+  flat text with no separators or floating accent bar; the selected row is the
+  only card and has no trailing chevron.
 - List screens are full width. There is no right-hand poster/art column and no
-  outer screen frame or corner registration marks; the paper + halftone dots
-  run edge to edge.
+  outer screen frame or corner registration marks; the cream paper runs edge
+  to edge with no background pattern.
+- In-game pause screens reuse the same header, hardware pill, list cards and
+  prompt cards on the cream canvas: main pause menu, options/submenus, messages,
+  achievements, and the save/load preview card.
 
 `GFX_UI_NEO` opts an app into the cream Neo canvas. NextUI and Settings set it;
 legacy Tools keep their original dark canvas so existing hard-coded white text

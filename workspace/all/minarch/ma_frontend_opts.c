@@ -3,6 +3,7 @@
 #include "ma_cheats.h"
 #include "ra_integration.h"
 #include "notification.h"
+#include "neo.h"
 
 #include <string.h>
 #include <stdlib.h>
@@ -10,6 +11,7 @@
 #include <libgen.h>
 
 int Menu_messageWithFont(char* message, char** pairs, TTF_Font* f) {
+	(void)f;
 	GFX_setMode(MODE_MAIN);
 	int dirty = 1;
 	while (1) {
@@ -20,20 +22,62 @@ int Menu_messageWithFont(char* message, char** pairs, TTF_Font* f) {
 
 		PWR_update(&dirty, NULL, Menu_beforeSleep, Menu_afterSleep);
 
-
 		GFX_clear(screen);
-		GFX_blitMessage(f, message, screen, &(SDL_Rect){SCALE1(PADDING),SCALE1(PADDING),screen->w-SCALE1(2*PADDING),screen->h-SCALE1(PILL_SIZE+PADDING)});
-		GFX_blitButtonGroup(pairs, 0, screen, 1);
+		NEO_fill(screen, (SDL_Rect){0, 0, screen->w, screen->h}, NEO_color(NEO_BG));
+		int ow = NEO_blitHardwareGroup(screen, 0);
+		NEO_header(screen, "PAUSED", "MESSAGE", screen->w - SCALE1(PADDING) - ow - SCALE1(12));
+
+		int pad = SCALE1(20);
+		int max_text_w = screen->w - SCALE1(PADDING * 2) - pad * 2;
+		if (max_text_w > SCALE1(720)) max_text_w = SCALE1(720);
+		SDL_Surface* lines[16];
+		int line_count = 0;
+		int text_h = 0;
+		int text_w = 0;
+
+		char* copy = strdup(message);
+		char* save = NULL;
+		for (char* line = strtok_r(copy, "\n", &save);
+		     line && line_count < 16;
+		     line = strtok_r(NULL, "\n", &save)) {
+			SDL_Surface* surface = TTF_RenderUTF8_Blended_Wrapped(
+				font.neo, line, NEO_sdl_color(NEO_INK), max_text_w);
+			if (!surface) continue;
+			lines[line_count++] = surface;
+			text_h += surface->h;
+			if (surface->w > text_w) text_w = surface->w;
+		}
+		free(copy);
+
+		int card_w = MAX(SCALE1(320), text_w + pad * 2);
+		int card_h = text_h + pad * 2;
+		int content_top = NEO_LIST_TOP;
+		int content_bottom = screen->h - NEO_HINT_H - SCALE1(PADDING);
+		int card_x = (screen->w - card_w) / 2;
+		int card_y = content_top + (content_bottom - content_top - card_h) / 2;
+		if (card_y < content_top) card_y = content_top;
+		NEO_card(screen, (SDL_Rect){card_x, card_y, card_w, card_h},
+			NEO_color(NEO_PAPER), MAX(3, SCALE1(1)), MAX(5, SCALE1(2)));
+
+		int y = card_y + pad;
+		for (int i = 0; i < line_count; i++) {
+			SDL_Surface* surface = lines[i];
+			SDL_BlitSurface(surface, NULL, screen, &(SDL_Rect){
+				card_x + (card_w - surface->w) / 2, y
+			});
+			y += surface->h;
+			SDL_FreeSurface(surface);
+		}
+
+		NEO_blitButtonGroup(pairs, 0, screen, 1);
 		GFX_flip(screen);
 		dirty = 0;
-
 
 		hdmimon();
 	}
 	GFX_setMode(MODE_MENU);
 	return MENU_CALLBACK_NOP; // TODO: this should probably be an arg
 }
-
 int Menu_message(char* message, char** pairs) {
 	return Menu_messageWithFont(message, pairs, font.medium);
 }

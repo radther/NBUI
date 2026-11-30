@@ -22,6 +22,7 @@
 #include "ma_video.h"
 #include "ma_frontend_opts.h"
 #include "ma_menu.h"
+#include "neo.h"
 
 ///////////////////////////////
 
@@ -232,6 +233,99 @@ void Menu_afterSleep() {
 	setOverclock(overclock);
 }
 
+///////////////////////////////////////
+// Neo chrome helpers for the in-game menus
+
+static void Neo_menu_fill(SDL_Surface* dst) {
+	NEO_fill(dst, (SDL_Rect){0, 0, dst->w, dst->h}, NEO_color(NEO_BG));
+}
+
+static int Neo_status_header(SDL_Surface* dst, const char* kicker, const char* title, int show_setting) {
+	int ow = NEO_blitHardwareGroup(dst, show_setting);
+	NEO_header(dst, kicker, title, dst->w - SCALE1(PADDING) - ow - SCALE1(12));
+	return ow;
+}
+
+static void Neo_menu_row(SDL_Surface* dst, SDL_Rect r, const char* label, const char* value, bool selected) {
+	int border = MAX(3, SCALE1(1));
+	int shadow = MAX(5, SCALE1(2));
+	int pad = SCALE1(12);
+	if (selected) NEO_card(dst, r, NEO_color(NEO_ROLE_SELECT), border, shadow);
+
+	TTF_Font* label_font = selected ? font.neoBold : font.neo;
+	int value_w = 0;
+	char value_fit[256];
+	value_fit[0] = '\0';
+	if (value && value[0]) {
+		int max_value_w = r.w - pad * 2 - SCALE1(80);
+		if (max_value_w < SCALE1(40)) max_value_w = SCALE1(40);
+		value_w = MIN(NEO_text_width(font.neoSmall, value) + SCALE1(6), max_value_w);
+		GFX_truncateText(font.neoSmall, value, value_fit, value_w, 0);
+	}
+	int label_w = r.w - pad * 2 - value_w;
+	if (label_w < SCALE1(40)) label_w = SCALE1(40);
+
+	char fitted[256];
+	GFX_truncateText(label_font, label, fitted, label_w, 0);
+	NEO_text(dst, label_font, fitted, r.x + pad,
+		r.y + (r.h - TTF_FontHeight(label_font)) / 2, label_w, NEO_color(NEO_INK), -1);
+
+	if (value_w) {
+		NEO_text(dst, font.neoSmall, value_fit,
+			r.x + r.w - pad - value_w,
+			r.y + (r.h - TTF_FontHeight(font.neoSmall)) / 2,
+			value_w, NEO_color(selected ? NEO_INK : NEO_INK_SOFT), 1);
+	}
+}
+
+static void Neo_center_text(SDL_Surface* dst, TTF_Font* f, const char* text, int y, uint32_t color) {
+	int w = NEO_text_width(f, text);
+	NEO_text(dst, f, text, (dst->w - w) / 2, y, w, color, 0);
+}
+
+static void Neo_slot_preview(SDL_Surface* dst, SDL_Rect card) {
+	int border = MAX(3, SCALE1(1));
+	int shadow = MAX(5, SCALE1(2));
+	int inset = border + SCALE1(2);
+	int pagination_h = SCALE1(9);
+	NEO_card(dst, card, NEO_color(NEO_PAPER), border, shadow);
+
+	SDL_Rect image = {card.x + inset, card.y + inset,
+		card.w - inset * 2, card.h - inset * 2 - pagination_h};
+	if (menu.preview_exists) {
+		SDL_Surface* bmp = IMG_Load(menu.bmp_path);
+		if (bmp) {
+			SDL_Surface* converted = SDL_ConvertSurfaceFormat(bmp, dst->format->format, 0);
+			if (converted) {
+				SDL_FreeSurface(bmp);
+				bmp = converted;
+			}
+			SDL_BlitScaled(bmp, NULL, dst, &image);
+			SDL_FreeSurface(bmp);
+		}
+		else {
+			NEO_fill(dst, image, NEO_color(NEO_BG));
+		}
+	}
+	else {
+		NEO_fill(dst, image, NEO_color(NEO_BG));
+		const char* label = menu.save_exists ? "NO PREVIEW" : "EMPTY SLOT";
+		NEO_text(dst, font.neoBold, label, image.x,
+			image.y + (image.h - TTF_FontHeight(font.neoBold)) / 2,
+			image.w, NEO_color(NEO_INK), 0);
+	}
+
+	int dot = SCALE1(4);
+	int gap = SCALE1(4);
+	int total = MENU_SLOT_COUNT * dot + (MENU_SLOT_COUNT - 1) * gap;
+	int x = card.x + (card.w - total) / 2;
+	int y = card.y + card.h - pagination_h / 2 - dot / 2;
+	for (int i = 0; i < MENU_SLOT_COUNT; i++) {
+		uint32_t color = (i == menu.slot) ? NEO_color(NEO_ORANGE) : NEO_color(NEO_MUTED);
+		NEO_round_fill(dst, (SDL_Rect){x + i * (dot + gap), y, dot, dot}, dot / 2, color);
+	}
+}
+
 
 // Achievement menu state (stored so on_confirm handler can access achievement data)
 static const rc_client_achievement_list_t* ach_menu_list = NULL;
@@ -367,150 +461,86 @@ static int OptionAchievements_showDetail(MenuList* list, int i) {
 		if (dirty) {
 			bool is_muted = RA_isAchievementMuted(ach->id);
 			bool is_offline_pending = RA_isAchievementOfflinePending(ach->id);
-			
+
 			GFX_clear(screen);
-			
-			// Layout: badge icon centered at top, then title, then details
-			int badge_size = SCALE1(64);  // 64px badge
-			int content_y = SCALE1(PADDING) + SCALE1(6);  // Extra padding above icon
-			int center_x = screen->w / 2;
-			
-			// Badge icon centered at top
+			Neo_menu_fill(screen);
+			Neo_status_header(screen, "PAUSED", "ACHIEVEMENT", 0);
+
+			int card_x = SCALE1(PADDING);
+			int card_y = NEO_LIST_TOP;
+			int card_w = screen->w - SCALE1(PADDING * 2);
+			int card_h = screen->h - card_y - NEO_HINT_H - SCALE1(PADDING * 2);
+			int pad = SCALE1(14);
+			NEO_card(screen, (SDL_Rect){card_x, card_y, card_w, card_h},
+				NEO_color(NEO_PAPER), MAX(3, SCALE1(1)), MAX(5, SCALE1(2)));
+
+			int y = card_y + pad;
+			int badge_size = SCALE1(22);
 			SDL_Surface* badge = RA_Badges_get(ach->badge_name, !ach->unlocked);
 			if (badge) {
-				SDL_Rect badge_src = {0, 0, badge->w, badge->h};
-				SDL_Rect badge_dst = {
-					center_x - badge_size / 2,
-					content_y,
-					badge_size, badge_size
-				};
-				SDL_BlitScaled(badge, &badge_src, screen, &badge_dst);
-				content_y += badge_size + SCALE1(6);
+				SDL_Rect src = {0, 0, badge->w, badge->h};
+				SDL_Rect dst = {(screen->w - badge_size) / 2, y, badge_size, badge_size};
+				SDL_BlitScaled(badge, &src, screen, &dst);
+				y += badge_size + SCALE1(8);
 			}
-			
-			// Title centered - wrap to max 2 lines with ellipsis if needed
-			int max_text_width = screen->w - SCALE1(PADDING * 2);
-			content_y = GFX_blitWrappedText(font.medium, ach->title, max_text_width, 2, COLOR_WHITE, screen, content_y);
-			content_y += SCALE1(2);  // Spacing after title
-			
-			// Description - unlimited lines
-			content_y = GFX_blitWrappedText(font.small, ach->description, max_text_width, 0, COLOR_WHITE, screen, content_y);
-			content_y += SCALE1(4);  // Spacing after description
-			
-			// Points (singular/plural) - use tiny font like other metadata
-			char points_str[32];
-			if (ach->points == 1) {
-				snprintf(points_str, sizeof(points_str), "1 point");
-			} else {
-				snprintf(points_str, sizeof(points_str), "%u points", ach->points);
-			}
-			SDL_Surface* points_text = TTF_RenderUTF8_Blended(font.tiny, points_str, COLOR_LIGHT_TEXT);
-			SDL_BlitSurface(points_text, NULL, screen, &(SDL_Rect){
-				center_x - points_text->w / 2, content_y
-			});
-			content_y += points_text->h + SCALE1(2);
-			SDL_FreeSurface(points_text);
-			
-			// Unlock time or progress (smaller font, gray)
+
+			y = GFX_blitWrappedText(font.neoBold, ach->title, card_w - pad * 2, 2,
+				NEO_sdl_color(NEO_INK), screen, y);
+			y += SCALE1(4);
+			y = GFX_blitWrappedText(font.neoSmall, ach->description, card_w - pad * 2, 4,
+				NEO_sdl_color(NEO_INK_SOFT), screen, y);
+			y += SCALE1(8);
+
+			char meta[128];
+			snprintf(meta, sizeof(meta), "%u %s", ach->points, ach->points == 1 ? "point" : "points");
+			Neo_center_text(screen, font.label, meta, y, NEO_color(NEO_INK_SOFT));
+			y += TTF_FontHeight(font.label) + SCALE1(2);
+
 			if (ach->unlocked && ach->unlock_time > 0) {
 				struct tm* tm_info = localtime(&ach->unlock_time);
 				char time_buf[64];
 				strftime(time_buf, sizeof(time_buf), "Unlocked %B %d %Y, %I:%M%p", tm_info);
-				SDL_Surface* time_text = TTF_RenderUTF8_Blended(font.tiny, time_buf, COLOR_LIGHT_TEXT);
-				SDL_BlitSurface(time_text, NULL, screen, &(SDL_Rect){
-					center_x - time_text->w / 2, content_y
-				});
-				content_y += time_text->h + SCALE1(2);
-				SDL_FreeSurface(time_text);
-			} else if (ach->measured_progress[0]) {
-				char progress_buf[64];
-				snprintf(progress_buf, sizeof(progress_buf), "Progress: %s", ach->measured_progress);
-				SDL_Surface* progress_text = TTF_RenderUTF8_Blended(font.tiny, progress_buf, COLOR_LIGHT_TEXT);
-				SDL_BlitSurface(progress_text, NULL, screen, &(SDL_Rect){
-					center_x - progress_text->w / 2, content_y
-				});
-				content_y += progress_text->h + SCALE1(2);
-				SDL_FreeSurface(progress_text);
+				Neo_center_text(screen, font.label, time_buf, y, NEO_color(NEO_INK_SOFT));
+				y += TTF_FontHeight(font.label) + SCALE1(2);
 			}
-			
-			// Offline pending indicator
-			if (is_offline_pending) {
-				SDL_Surface* offline_text = TTF_RenderUTF8_Blended(font.tiny, "Unlocked offline - pending sync", COLOR_LIGHT_TEXT);
-				int wifi_size = SCALE1(12);
-				int total_w = wifi_size + SCALE1(4) + offline_text->w;
-				int icon_x = center_x - total_w / 2;
-				int text_x = icon_x + wifi_size + SCALE1(4);
-				int wifi_y = content_y + (offline_text->h - wifi_size) / 2;
-				GFX_blitAssetColor(ASSET_WIFI_OFF, NULL, screen,
-				                   &(SDL_Rect){icon_x, wifi_y}, 0xCCCCCC);
-				SDL_BlitSurface(offline_text, NULL, screen, &(SDL_Rect){
-					text_x, content_y
-				});
-				content_y += offline_text->h + SCALE1(2);
-				SDL_FreeSurface(offline_text);
+			else if (ach->measured_progress[0]) {
+				snprintf(meta, sizeof(meta), "Progress: %s", ach->measured_progress);
+				Neo_center_text(screen, font.label, meta, y, NEO_color(NEO_INK_SOFT));
+				y += TTF_FontHeight(font.label) + SCALE1(2);
 			}
-			
-			// Unlock rate/rarity (smaller font, gray)
+
 			if (ach->rarity > 0) {
-				char rarity_buf[32];
-				snprintf(rarity_buf, sizeof(rarity_buf), "%.2f%% unlock rate", ach->rarity);
-				SDL_Surface* rarity_text = TTF_RenderUTF8_Blended(font.tiny, rarity_buf, COLOR_LIGHT_TEXT);
-				SDL_BlitSurface(rarity_text, NULL, screen, &(SDL_Rect){
-					center_x - rarity_text->w / 2, content_y
-				});
-				content_y += rarity_text->h + SCALE1(2);
-				SDL_FreeSurface(rarity_text);
+				snprintf(meta, sizeof(meta), "%.2f%% unlock rate", ach->rarity);
+				Neo_center_text(screen, font.label, meta, y, NEO_color(NEO_INK_SOFT));
+				y += TTF_FontHeight(font.label) + SCALE1(2);
 			}
-			
-			// Type tag
+
 			const char* type_str = NULL;
 			switch (ach->type) {
-				case RC_CLIENT_ACHIEVEMENT_TYPE_MISSABLE:
-					type_str = "[Missable]";
-					break;
-				case RC_CLIENT_ACHIEVEMENT_TYPE_PROGRESSION:
-					type_str = "[Progression]";
-					break;
-				case RC_CLIENT_ACHIEVEMENT_TYPE_WIN:
-					type_str = "[Win Condition]";
-					break;
-				default:
-					break;
+				case RC_CLIENT_ACHIEVEMENT_TYPE_MISSABLE: type_str = "Missable"; break;
+				case RC_CLIENT_ACHIEVEMENT_TYPE_PROGRESSION: type_str = "Progression"; break;
+				case RC_CLIENT_ACHIEVEMENT_TYPE_WIN: type_str = "Win Condition"; break;
+				default: break;
 			}
 			if (type_str) {
-				SDL_Surface* type_text = TTF_RenderUTF8_Blended(font.tiny, type_str, COLOR_LIGHT_TEXT);
-				SDL_BlitSurface(type_text, NULL, screen, &(SDL_Rect){
-					center_x - type_text->w / 2, content_y
-				});
-				content_y += type_text->h + SCALE1(2);
-				SDL_FreeSurface(type_text);
+				Neo_center_text(screen, font.label, type_str, y, NEO_color(NEO_INK_SOFT));
+				y += TTF_FontHeight(font.label) + SCALE1(2);
 			}
-			
-			// Muted status below other info with gap before title
+
+			if (is_offline_pending) {
+				Neo_center_text(screen, font.label, "Unlocked offline - pending sync", y, NEO_color(NEO_INK_SOFT));
+				y += TTF_FontHeight(font.label) + SCALE1(2);
+			}
 			if (is_muted) {
-				SDL_Surface* mute_text = TTF_RenderUTF8_Blended(font.tiny, "Muted - progress notifications silenced", COLOR_LIGHT_TEXT);
-				int mute_icon_w = SCALE1(10);
-				int mute_icon_h = SCALE1(12);
-				int total_w = mute_icon_w + SCALE1(4) + mute_text->w;
-				int icon_x = center_x - total_w / 2;
-				int text_x = icon_x + mute_icon_w + SCALE1(4);
-				int icon_y = content_y + SCALE1(4) + (mute_text->h - mute_icon_h) / 2;
-				SDL_Rect mute_src = {0, SCALE1(4), SCALE1(10), SCALE1(12)};
-				GFX_blitAssetColor(ASSET_VOLUME_MUTE, &mute_src, screen,
-				                   &(SDL_Rect){icon_x, icon_y}, 0xCCCCCC);
-				SDL_BlitSurface(mute_text, NULL, screen, &(SDL_Rect){
-					text_x, content_y + SCALE1(4)
-				});
-				SDL_FreeSurface(mute_text);
+				Neo_center_text(screen, font.label, "Muted - progress notifications silenced", y, NEO_color(NEO_INK_SOFT));
 			}
-			
-			// Button hints - update based on current mute state
+
 			char* hints[] = {"X", is_muted ? "UNMUTE" : "MUTE", "B", "BACK", NULL};
-			GFX_blitButtonGroup(hints, 0, screen, 1);
+			NEO_blitButtonGroup(hints, 0, screen, 1);
 			GFX_flip(screen);
 			dirty = 0;
 		}
-		
+
 		hdmimon();
 	}
 	
@@ -607,7 +637,8 @@ static int OptionAchievements_openMenu(MenuList* list, int i) {
 	int show_menu = 1;
 	int selected = 0;
 	int start = 0;
-	int max_visible = (screen->h - ((SCALE1(PADDING + PILL_SIZE) * 2) + SCALE1(BUTTON_SIZE))) / SCALE1(BUTTON_SIZE);
+	int max_visible = (screen->h - NEO_LIST_TOP - NEO_HINT_H - SCALE1(PADDING) - SCALE1(24)) / NEO_ROW_H;
+	if (max_visible < 3) max_visible = 3;
 	
 	// Allocate filtered array once (max size = all achievements)
 	const rc_client_achievement_t** filtered = calloc(total_achievements, sizeof(rc_client_achievement_t*));
@@ -734,198 +765,80 @@ static int OptionAchievements_openMenu(MenuList* list, int i) {
 
 		if (dirty) {
 			end = MIN(start + max_visible, filtered_count);
-			
+
 			GFX_clear(screen);
-			GFX_blitHardwareGroup(screen, 0);
+			Neo_menu_fill(screen);
+			char kicker[64];
+			snprintf(kicker, sizeof(kicker), "%u/%u UNLOCKED", unlocked, total);
+			Neo_status_header(screen, kicker, "ACHIEVEMENTS", 0);
 
-			// Layout constants matching MENU_FIXED style
-			int mw = screen->w - SCALE1(PADDING * 2);
-			int ox = SCALE1(PADDING);
-			int row_height = SCALE1(BUTTON_SIZE);
+			int list_x = SCALE1(PADDING);
+			int list_w = screen->w - SCALE1(PADDING * 2);
+			int row_h = NEO_ROW_H;
 			int selected_row = selected - start;
-			int opt_pad = SCALE1(8);  // Local option padding since OPTION_PADDING defined later
+			int pad = SCALE1(10);
+			int badge_size = SCALE1(14);
+			int icon_gap = SCALE1(5);
 
-			// Status text at top, aligned with hardware pill (not part of centered content)
-			char status_text[64];
-			snprintf(status_text, sizeof(status_text), "%u/%u unlocked", unlocked, total);
-			SDL_Surface* status_surface = TTF_RenderUTF8_Blended(font.tiny, status_text, COLOR_WHITE);
-			SDL_BlitSurface(status_surface, NULL, screen, &(SDL_Rect){
-				(screen->w - status_surface->w) / 2,
-				SCALE1(PADDING) + (SCALE1(PILL_SIZE) - status_surface->h) / 2  // Vertically centered with pill
-			});
-			SDL_FreeSurface(status_surface);
-
-			// Calculate vertical centering for list only
-			int top_margin = SCALE1(PADDING + PILL_SIZE);  // Below hardware pill / status text
-			int bottom_margin = SCALE1(PADDING + PILL_SIZE);  // Above button hints
-			int available_height = screen->h - top_margin - bottom_margin;
-			
-			// Content: just the visible rows
-			int visible_rows = MIN(end - start, filtered_count);
-			int list_height = visible_rows * row_height;
-			
-			// Center list vertically in available space
-			int oy = top_margin + (available_height - list_height) / 2;
-
-			// Draw achievement list rows
 			for (int j = start, row = 0; j < end && j < filtered_count; j++, row++) {
 				const rc_client_achievement_t* ach = filtered[j];
 				bool is_muted = RA_isAchievementMuted(ach->id);
 				bool is_offline_pending = RA_isAchievementOfflinePending(ach->id);
 				bool is_challenge = ach->bucket == RC_CLIENT_ACHIEVEMENT_BUCKET_ACTIVE_CHALLENGE;
 				bool is_selected = (row == selected_row);
-				SDL_Color text_color = COLOR_WHITE;
-
+				SDL_Rect r = {list_x, NEO_LIST_TOP + row * row_h, list_w, row_h};
 				if (is_selected) {
-					// Gray pill background for full row width (like MENU_FIXED selected)
-					GFX_blitPillLight(ASSET_BUTTON, screen, &(SDL_Rect){
-						ox, oy + SCALE1(row * BUTTON_SIZE), mw, row_height
-					});
+					NEO_card(screen, r, NEO_color(NEO_ROLE_SELECT),
+						MAX(3, SCALE1(1)), MAX(5, SCALE1(2)));
 				}
 
-				// Draw ">" on the right side (always white)
-				SDL_Surface* arrow = TTF_RenderUTF8_Blended(font.small, ">", COLOR_WHITE);
-				SDL_BlitSurface(arrow, NULL, screen, &(SDL_Rect){
-					ox + mw - arrow->w - opt_pad,
-					oy + SCALE1((row * BUTTON_SIZE) + 3)
-				});
-				SDL_FreeSurface(arrow);
-
-				if (is_selected) {
-					// White pill for the text area with icon (like MENU_FIXED selected text pill)
-					// Calculate width needed for: badge + spacing + [mute icon] + [wifi icon] + title + padding
-					int badge_display_size = SCALE1(BUTTON_SIZE - 4);  // Badge sized to fit in row
-					int title_width = 0;
-					TTF_SizeUTF8(font.small, ach->title, &title_width, NULL);
-					int mute_width = 0;
-					if (is_muted) {
-						mute_width = SCALE1(10) + SCALE1(4);  // volume-mute icon + gap
-					}
-					int offline_width = 0;
-					if (is_offline_pending) {
-						offline_width = SCALE1(12) + SCALE1(4);  // wifi-off icon + gap
-					}
-					int challenge_width = 0;
-					if (is_challenge) {
-						challenge_width = SCALE1(10) + SCALE1(4);  // trophy icon + gap
-					}
-					int pill_width = opt_pad + badge_display_size + SCALE1(6) + mute_width + offline_width + challenge_width + title_width + opt_pad;
-					
-					GFX_blitPillDark(ASSET_BUTTON, screen, &(SDL_Rect){
-						ox, oy + SCALE1(row * BUTTON_SIZE), pill_width, row_height
-					});
-					text_color = uintToColour(THEME_COLOR5_255);
-
-					// Badge icon inside the white pill
-					SDL_Surface* badge = RA_Badges_get(ach->badge_name, !ach->unlocked);
-					if (badge) {
-						SDL_Rect badge_src = {0, 0, badge->w, badge->h};
-						SDL_Rect badge_dst = {
-							ox + opt_pad,
-							oy + SCALE1(row * BUTTON_SIZE) + (row_height - badge_display_size) / 2,
-							badge_display_size, badge_display_size
-						};
-						SDL_BlitScaled(badge, &badge_src, screen, &badge_dst);
-					}
-
-					int text_x = ox + opt_pad + badge_display_size + SCALE1(6);
-
-					// Mute icon prefix (volume-mute icon, cropped to match text height)
-					if (is_muted) {
-						int mute_icon_h = SCALE1(12);
-						int mute_y = oy + SCALE1(row * BUTTON_SIZE) + (row_height - mute_icon_h) / 2;
-						SDL_Rect mute_src = {0, SCALE1(4), SCALE1(10), SCALE1(12)};
-						GFX_blitAssetColor(ASSET_VOLUME_MUTE, &mute_src, screen,
-						                   &(SDL_Rect){text_x, mute_y}, THEME_COLOR5_255);
-						text_x += mute_width;
-					}
-
-					// Offline pending icon prefix (wifi-off icon before title)
-					if (is_offline_pending) {
-						int wifi_size = SCALE1(12);
-						int wifi_y = oy + SCALE1(row * BUTTON_SIZE) + (row_height - wifi_size) / 2;
-						GFX_blitAssetColor(ASSET_WIFI_OFF, NULL, screen,
-						                   &(SDL_Rect){text_x, wifi_y}, THEME_COLOR5_255);
-						text_x += offline_width;
-					}
-
-					// Active-challenge trophy prefix
-					if (is_challenge) {
-						int trophy_h = SCALE1(11);
-						int trophy_y = oy + SCALE1(row * BUTTON_SIZE) + (row_height - trophy_h) / 2;
-						GFX_blitAssetColor(ASSET_TROPHY, NULL, screen,
-						                   &(SDL_Rect){text_x, trophy_y}, THEME_COLOR5_255);
-						text_x += challenge_width;
-					}
-
-					// Title text
-					SDL_Surface* title_text = TTF_RenderUTF8_Blended(font.small, ach->title, text_color);
-					SDL_BlitSurface(title_text, NULL, screen, &(SDL_Rect){
-						text_x,
-						oy + SCALE1((row * BUTTON_SIZE) + 1)
-					});
-					SDL_FreeSurface(title_text);
-				} else {
-					// Unselected row - just badge + title + indicators, no pills
-					int badge_display_size = SCALE1(BUTTON_SIZE - 4);
-					
-					// Badge icon
-					SDL_Surface* badge = RA_Badges_get(ach->badge_name, !ach->unlocked);
-					if (badge) {
-						SDL_Rect badge_src = {0, 0, badge->w, badge->h};
-						SDL_Rect badge_dst = {
-							ox + opt_pad,
-							oy + SCALE1(row * BUTTON_SIZE) + (row_height - badge_display_size) / 2,
-							badge_display_size, badge_display_size
-						};
-						SDL_BlitScaled(badge, &badge_src, screen, &badge_dst);
-					}
-
-					int text_x = ox + opt_pad + badge_display_size + SCALE1(6);
-
-					// Mute icon prefix (volume-mute icon, cropped to match text height)
-					if (is_muted) {
-						int mute_icon_h = SCALE1(12);
-						int mute_y = oy + SCALE1(row * BUTTON_SIZE) + (row_height - mute_icon_h) / 2;
-						SDL_Rect mute_src = {0, SCALE1(4), SCALE1(10), SCALE1(12)};
-						GFX_blitAssetColor(ASSET_VOLUME_MUTE, &mute_src, screen,
-						                   &(SDL_Rect){text_x, mute_y}, RGB_WHITE);
-						text_x += SCALE1(10) + SCALE1(4);
-					}
-
-					// Offline pending icon prefix (wifi-off icon before title)
-					if (is_offline_pending) {
-						int wifi_size = SCALE1(12);
-						int wifi_y = oy + SCALE1(row * BUTTON_SIZE) + (row_height - wifi_size) / 2;
-						GFX_blitAssetColor(ASSET_WIFI_OFF, NULL, screen,
-						                   &(SDL_Rect){text_x, wifi_y}, RGB_WHITE);
-						text_x += wifi_size + SCALE1(4);
-					}
-
-					// Active-challenge trophy prefix
-					if (is_challenge) {
-						int trophy_h = SCALE1(11);
-						int trophy_y = oy + SCALE1(row * BUTTON_SIZE) + (row_height - trophy_h) / 2;
-						GFX_blitAssetColor(ASSET_TROPHY, NULL, screen,
-						                   &(SDL_Rect){text_x, trophy_y}, RGB_WHITE);
-						text_x += SCALE1(10) + SCALE1(4);
-					}
-
-					// Title text (white for unselected)
-					SDL_Surface* title_text = TTF_RenderUTF8_Blended(font.small, ach->title, COLOR_WHITE);
-					SDL_BlitSurface(title_text, NULL, screen, &(SDL_Rect){
-						text_x,
-						oy + SCALE1((row * BUTTON_SIZE) + 1)
-					});
-					SDL_FreeSurface(title_text);
+				uint32_t icon_color = NEO_color(is_selected ? NEO_INK : NEO_INK_SOFT);
+				int x = r.x + pad;
+				SDL_Surface* badge = RA_Badges_get(ach->badge_name, !ach->unlocked);
+				if (badge) {
+					SDL_Rect src = {0, 0, badge->w, badge->h};
+					SDL_Rect dst = {x, r.y + (r.h - badge_size) / 2, badge_size, badge_size};
+					SDL_BlitScaled(badge, &src, screen, &dst);
+					x += badge_size + SCALE1(6);
 				}
+
+				if (is_muted) {
+					SDL_Rect ir; GFX_assetRect(ASSET_VOLUME_MUTE, &ir);
+					GFX_blitAssetColor(ASSET_VOLUME_MUTE, NULL, screen,
+						&(SDL_Rect){x, r.y + (r.h - ir.h) / 2}, icon_color);
+					x += ir.w + icon_gap;
+				}
+				if (is_offline_pending) {
+					SDL_Rect ir; GFX_assetRect(ASSET_WIFI_OFF, &ir);
+					GFX_blitAssetColor(ASSET_WIFI_OFF, NULL, screen,
+						&(SDL_Rect){x, r.y + (r.h - ir.h) / 2}, icon_color);
+					x += ir.w + icon_gap;
+				}
+				if (is_challenge) {
+					SDL_Rect ir; GFX_assetRect(ASSET_TROPHY, &ir);
+					GFX_blitAssetColor(ASSET_TROPHY, NULL, screen,
+						&(SDL_Rect){x, r.y + (r.h - ir.h) / 2}, icon_color);
+					x += ir.w + icon_gap;
+				}
+
+				const char* arrow = ">";
+				int arrow_w = NEO_text_width(font.neoBold, arrow);
+				int title_w = r.x + r.w - pad - arrow_w - SCALE1(10) - x;
+				if (title_w < SCALE1(30)) title_w = SCALE1(30);
+				char fitted[256];
+				GFX_truncateText(font.neo, ach->title, fitted, title_w, 0);
+				NEO_text(screen, is_selected ? font.neoBold : font.neo, fitted,
+					x, r.y + (r.h - TTF_FontHeight(font.neo)) / 2, title_w,
+					NEO_color(NEO_INK), -1);
+				NEO_text(screen, font.neoBold, arrow,
+					r.x + r.w - pad - arrow_w,
+					r.y + (r.h - TTF_FontHeight(font.neoBold)) / 2,
+					arrow_w, NEO_color(is_selected ? NEO_INK : NEO_INK_SOFT), 1);
 			}
 
-			// Button hints at bottom with dynamic Y and X button text
 			int selected_muted = (filtered_count > 0) ? RA_isAchievementMuted(filtered[selected]->id) : 0;
-			char* hints[] = {"Y", ach_filter_locked_only ? "SHOW ALL" : "SHOW LOCKED", "X", selected_muted ? "UNMUTE" : "MUTE", NULL};
-			GFX_blitButtonGroup(hints, 0, screen, 1);
-
+			NEO_blitButtonGroup((char*[]){"Y", ach_filter_locked_only ? "SHOW ALL" : "SHOW LOCKED", NULL}, 0, screen, 0);
+			NEO_blitButtonGroup((char*[]){"X", selected_muted ? "UNMUTE" : "MUTE", "B", "BACK", NULL}, 1, screen, 1);
 			GFX_flip(screen);
 			dirty = 0;
 		}
@@ -1058,7 +971,8 @@ int Menu_options(MenuList* list) {
 	int await_input = 0;
 	
 	// dependent on option list offset top and bottom, eg. the gray triangles
-	int max_visible_options = (screen->h - ((SCALE1(PADDING + PILL_SIZE) * 2) + SCALE1(BUTTON_SIZE))) / SCALE1(BUTTON_SIZE); // 7 for 480, 10 for 720
+	int max_visible_options = (screen->h - NEO_LIST_TOP - NEO_HINT_H - SCALE1(PADDING) - SCALE1(24)) / NEO_ROW_H;
+	if (max_visible_options < 3) max_visible_options = 3;
 	
 	int count;
 	for (count=0; items[count].name; count++);
@@ -1212,241 +1126,48 @@ int Menu_options(MenuList* list) {
 		if (defer_menu && PAD_justReleased(BTN_MENU)) defer_menu = false;
 		
 		GFX_clear(screen);
-		GFX_blitHardwareGroup(screen, show_settings);
-		
+		Neo_menu_fill(screen);
+		const char* menu_title = (list->category && list->category[0]) ? list->category : "OPTIONS";
+		Neo_status_header(screen, "PAUSED", menu_title, show_settings);
+
+		if (show_settings && !GetHDMI()) NEO_blitHardwareHints(screen, show_settings);
+		else NEO_blitButtonGroup((char*[]){ BTN_SLEEP==BTN_POWER?"POWER":"MENU","SLEEP", NULL }, 0, screen, 0);
+		NEO_blitButtonGroup((char*[]){ "B","BACK", "A","SELECT", NULL }, 1, screen, 1);
+
 		char* desc = NULL;
-		SDL_Surface* text;
+		int list_x = SCALE1(PADDING);
+		int list_w = screen->w - SCALE1(PADDING * 2);
+		int row_h = NEO_ROW_H;
+		int selected_row = selected - start;
+		for (int i = start, j = 0; i < end; i++, j++) {
+			MenuItem* item = &items[i];
+			bool is_selected = (j == selected_row);
+			const char* value = NULL;
+			char value_buf[256];
+			if (await_input && is_selected) {
+				value = "PRESS BUTTON";
+			}
+			else if (item->values && item->value >= 0) {
+				int value_count = 0;
+				while (item->values[value_count]) value_count++;
+				if (item->value < value_count) value = item->values[item->value];
+			}
+			else if (item->submenu || item->on_confirm) {
+				value = ">";
+			}
+			Neo_menu_row(screen,
+				(SDL_Rect){list_x, NEO_LIST_TOP + j * row_h, list_w, row_h},
+				item->name, value, is_selected);
+			if (is_selected && item->desc) desc = item->desc;
+		}
 
-		if (type==MENU_LIST) {
-			int mw = list->max_width;
-			if (!mw) {
-				// get the width of the widest item
-				for (int i=0; i<count; i++) {
-					MenuItem* item = &items[i];
-					int w = 0;
-					TTF_SizeUTF8(font.small, item->name, &w, NULL);
-					w += SCALE1(OPTION_PADDING*2);
-					if (w>mw) mw = w;
-				}
-				// cache the result
-				list->max_width = mw = MIN(mw, screen->w - SCALE1(PADDING *2));
-			}
-			
-			int ox = (screen->w - mw) / 2;
-			int oy = SCALE1(PADDING + PILL_SIZE);
-			int selected_row = selected - start;
-			for (int i=start,j=0; i<end; i++,j++) {
-				MenuItem* item = &items[i];
-				SDL_Color text_color = COLOR_WHITE;
-				// int ox = (screen->w - w) / 2; // if we're centering these (but I don't think we should after seeing it)
-				if (j==selected_row) {
-					// move out of conditional if centering
-					int w = 0;
-					TTF_SizeUTF8(font.small, item->name, &w, NULL);
-					w += SCALE1(OPTION_PADDING*2);
-					
-					GFX_blitPillDark(ASSET_BUTTON, screen, &(SDL_Rect){
-						ox,
-						oy+SCALE1(j*BUTTON_SIZE),
-						w,
-						SCALE1(BUTTON_SIZE)
-					});
-					text_color = uintToColour(THEME_COLOR5_255);
-					
-					if (item->desc) desc = item->desc;
-				}
-				text = TTF_RenderUTF8_Blended(font.small, item->name, text_color);
-				SDL_BlitSurface(text, NULL, screen, &(SDL_Rect){
-					ox+SCALE1(OPTION_PADDING),
-					oy+SCALE1((j*BUTTON_SIZE)+1)
-				});
-				SDL_FreeSurface(text);
-			}
-		}
-		else if (type==MENU_FIXED) {
-			// NOTE: no need to calculate max width
-			int mw = screen->w - SCALE1(PADDING*2);
-			// int lw,rw;
-			// lw = rw = mw / 2;
-			int ox,oy;
-			ox = oy = SCALE1(PADDING);
-			oy += SCALE1(PILL_SIZE);
-			
-			int selected_row = selected - start;
-			for (int i=start,j=0; i<end; i++,j++) {
-				MenuItem* item = &items[i];
-				SDL_Color text_color = COLOR_WHITE;
-
-				if (j==selected_row) {
-					// gray pill
-					GFX_blitPillLight(ASSET_BUTTON, screen, &(SDL_Rect){
-						ox,
-						oy+SCALE1(j*BUTTON_SIZE),
-						mw,
-						SCALE1(BUTTON_SIZE)
-					});
-				}
-				
-				if (item->values == NULL) {
-					// This is a navigation item, used to displayed a specific category
-					text = TTF_RenderUTF8_Blended(font.small, ">", COLOR_WHITE); // always white
-					SDL_BlitSurface(text, NULL, screen, &(SDL_Rect){
-						ox + mw - text->w - SCALE1(OPTION_PADDING),
-						oy+SCALE1((j*BUTTON_SIZE)+3)
-					});
-					SDL_FreeSurface(text);
-				}
-				else {
-					if (item->value>=0) {
-						int count = 0;
-						while ( item->values && item->values[count]) count++;
-						if (item->value >= 0 && item->value < count) {
-							const char *str = item->values[item->value];
-							text = TTF_RenderUTF8_Blended(font.tiny, str ? str : "none", str ? COLOR_WHITE : COLOR_GRAY); // always white
-							if (text) {
-								SDL_BlitSurface(text, NULL, screen, &(SDL_Rect){
-									ox + mw - text->w - SCALE1(OPTION_PADDING),
-									oy+SCALE1((j*BUTTON_SIZE)+3)
-								});
-								SDL_FreeSurface(text);
-							}
-						}
-					}
-				}
-				
-				// TODO: blit a black pill on unselected rows (to cover longer item->values?) or truncate longer item->values?
-				if (j==selected_row) {
-					// white pill
-					int w = 0;
-					TTF_SizeUTF8(font.small, item->name, &w, NULL);
-					w += SCALE1(OPTION_PADDING*2);
-					GFX_blitPillDark(ASSET_BUTTON, screen, &(SDL_Rect){
-						ox,
-						oy+SCALE1(j*BUTTON_SIZE),
-						w,
-						SCALE1(BUTTON_SIZE)
-					});
-					text_color = uintToColour(THEME_COLOR5_255);
-					
-					if (item->desc) desc = item->desc;
-				}
-				text = TTF_RenderUTF8_Blended(font.small, item->name, text_color);
-				SDL_BlitSurface(text, NULL, screen, &(SDL_Rect){
-					ox+SCALE1(OPTION_PADDING),
-					oy+SCALE1((j*BUTTON_SIZE)+1)
-				});
-				SDL_FreeSurface(text);
-			}
-		}
-		else if (type==MENU_VAR || type==MENU_INPUT) {
-			int mw = list->max_width;
-			if (!mw) {
-				// get the width of the widest row
-				int mrw = 0;
-				for (int i=0; i<count; i++) {
-					MenuItem* item = &items[i];
-					int w = 0;
-					int lw = 0;
-					int rw = 0;
-					TTF_SizeUTF8(font.small, item->name, &lw, NULL);
-					// every value list in an input table is the same
-					// so only calculate rw for the first item...
-					if (!mrw || type!=MENU_INPUT) {
-						if(item->values) {
-							for (int j=0; item->values[j]; j++) {
-								TTF_SizeUTF8(font.tiny, item->values[j], &rw, NULL);
-								if (lw+rw>w) w = lw+rw;
-								if (rw>mrw) mrw = rw;
-							}
-						}
-					}
-					else {
-						w = lw + mrw;
-					}
-					w += SCALE1(OPTION_PADDING*4);
-					if (w>mw) mw = w;
-				}
-				fflush(stdout);
-				// cache the result
-				list->max_width = mw = MIN(mw, screen->w - SCALE1(PADDING *2));
-			}
-			int ox = (screen->w - mw) / 2;
-			int oy = SCALE1(PADDING + PILL_SIZE);
-			int selected_row = selected - start;
-			for (int i=start,j=0; i<end; i++,j++) {
-				MenuItem* item = &items[i];
-				SDL_Color text_color = COLOR_WHITE;
-				
-
-				if (j==selected_row) {
-					// gray pill
-					GFX_blitPillLight(ASSET_BUTTON, screen, &(SDL_Rect){
-						ox,
-						oy+SCALE1(j*BUTTON_SIZE),
-						mw,
-						SCALE1(BUTTON_SIZE)
-					});
-					
-					// white pill
-					int w = 0;
-					TTF_SizeUTF8(font.small, item->name, &w, NULL);
-					w += SCALE1(OPTION_PADDING*2);
-					GFX_blitPillDark(ASSET_BUTTON, screen, &(SDL_Rect){
-						ox,
-						oy+SCALE1(j*BUTTON_SIZE),
-						w,
-						SCALE1(BUTTON_SIZE)
-					});
-					text_color = uintToColour(THEME_COLOR5_255);
-					
-					if (item->desc) desc = item->desc;
-				}
-				text = TTF_RenderUTF8_Blended(font.small, item->name, text_color);
-				SDL_BlitSurface(text, NULL, screen, &(SDL_Rect){
-					ox+SCALE1(OPTION_PADDING),
-					oy+SCALE1((j*BUTTON_SIZE)+1)
-				});
-				SDL_FreeSurface(text);
-				
-				if (await_input && j==selected_row) {
-					// buh
-				}
-				else if (item->value>=0) {
-					int count = 0;
-					while ( item->values && item->values[count]) count++;
-					if (item->value >= 0 && item->value < count) {
-						text = TTF_RenderUTF8_Blended(font.tiny, item->values[item->value], COLOR_WHITE); // always white
-						SDL_BlitSurface(text, NULL, screen, &(SDL_Rect){
-							ox + mw - text->w - SCALE1(OPTION_PADDING),
-							oy+SCALE1((j*BUTTON_SIZE)+3)
-						});
-						SDL_FreeSurface(text);
-					}
-				}
-			}
-		}
-		
-		if (count>max_visible_options) {
-			#define SCROLL_WIDTH 24
-			#define SCROLL_HEIGHT 4
-			int ox = (screen->w - SCALE1(SCROLL_WIDTH))/2;
-			int oy = SCALE1((PILL_SIZE - SCROLL_HEIGHT) / 2);
-			if (start>0) GFX_blitAsset(ASSET_SCROLL_UP,   NULL, screen, &(SDL_Rect){ox, SCALE1(PADDING) + oy});
-			if (end<count) GFX_blitAsset(ASSET_SCROLL_DOWN, NULL, screen, &(SDL_Rect){ox, screen->h - SCALE1(PADDING + PILL_SIZE + BUTTON_SIZE) + oy});
-		}
-		
 		if (!desc && list->desc) desc = list->desc;
-		
 		if (desc) {
-			int w,h;
-			GFX_sizeText(font.tiny, desc, SCALE1(12), &w,&h);
-			GFX_blitText(font.tiny, desc, SCALE1(12), COLOR_WHITE, screen, &(SDL_Rect){
-				(screen->w - w) / 2,
-				screen->h - SCALE1(PADDING) - h,
-				w,h
-			});
+			int desc_y = screen->h - SCALE1(PADDING) - NEO_HINT_H - TTF_FontHeight(font.neoSmall) - SCALE1(8);
+			GFX_blitWrappedText(font.neoSmall, desc, screen->w - SCALE1(PADDING * 2), 1,
+				NEO_sdl_color(NEO_INK_SOFT), screen, desc_y);
 		}
-		
+
 		GFX_flip(screen);
 		dirty = 0;
 		
@@ -1825,7 +1546,6 @@ void Menu_loop(void) {
 	int dirty = 1;
 	int ignore_menu = 0;
 	int menu_start = 0;
-	SDL_Surface* preview = SDL_CreateRGBSurface(SDL_SWSURFACE,DEVICE_WIDTH/2,DEVICE_HEIGHT/2,32,RGBA_MASK_8888); // TODO: retain until changed?
 
 	//set vid.blit to null for menu drawing no need for blitrender drawing
 	GFX_clearShaders();
@@ -1943,135 +1663,36 @@ void Menu_loop(void) {
 		PWR_update(&dirty, &show_setting, Menu_beforeSleep, Menu_afterSleep);
 		if(dirty) {
 			GFX_clear(screen);
+			Neo_menu_fill(screen);
+			Neo_status_header(screen, "PAUSED", rom_name, show_setting);
 
-			GFX_drawOnLayer(menu.bitmap,0,0,DEVICE_WIDTH,DEVICE_HEIGHT,0.4f,1,0);
-			
+			if (show_setting && !GetHDMI()) NEO_blitHardwareHints(screen, show_setting);
+			else NEO_blitButtonGroup((char*[]){ BTN_SLEEP==BTN_POWER?"POWER":"MENU","SLEEP", NULL }, 0, screen, 0);
+			NEO_blitButtonGroup((char*[]){ "B","BACK", "A","OKAY", NULL }, 1, screen, 1);
 
-			int ox, oy;
-			int ow = GFX_blitHardwareGroup(screen, show_setting);
-			int max_width = screen->w - SCALE1(PADDING * 2) - ow;
-			
-			char display_name[256];
-			int text_width = GFX_truncateText(font.large, rom_name, display_name, max_width, SCALE1(BUTTON_PADDING*2));
-			max_width = MIN(max_width, text_width);
+			int list_x = SCALE1(PADDING);
+			int list_w = screen->w - SCALE1(PADDING * 2);
+			int row_h = NEO_ROW_H;
+			bool show_preview = (selected == ITEM_SAVE || selected == ITEM_LOAD);
 
-			SDL_Surface* text;
-			text = TTF_RenderUTF8_Blended(font.large, display_name, uintToColour(THEME_COLOR6_255));
-			GFX_blitPillLight(ASSET_WHITE_PILL, screen, &(SDL_Rect){
-				SCALE1(PADDING),
-				SCALE1(PADDING),
-				max_width,
-				SCALE1(PILL_SIZE)
-			});
-			SDL_BlitSurface(text, &(SDL_Rect){
-				0,
-				0,
-				max_width-SCALE1(BUTTON_PADDING*2),
-				text->h
-			}, screen, &(SDL_Rect){
-				SCALE1(PADDING+BUTTON_PADDING),
-				SCALE1(PADDING+4)
-			});
-			SDL_FreeSurface(text);
-			
-			if (show_setting && !GetHDMI()) GFX_blitHardwareHints(screen, show_setting);
-			else GFX_blitButtonGroup((char*[]){ BTN_SLEEP==BTN_POWER?"POWER":"MENU","SLEEP", NULL }, 0, screen, 0);
-			GFX_blitButtonGroup((char*[]){ "B","BACK", "A","OKAY", NULL }, 1, screen, 1);
-			
-			// list
-			oy = (((DEVICE_HEIGHT / FIXED_SCALE) - PADDING * 2) - (MENU_ITEM_COUNT * PILL_SIZE)) / 2;
-			for (int i=0; i<MENU_ITEM_COUNT; i++) {
-				char* item = menu.items[i];
-				SDL_Color text_color = COLOR_WHITE;
-				
-				if (i==selected) {
-					text_color = uintToColour(THEME_COLOR5_255);
-
-					// disc change
-					if (menu.total_discs>1 && i==ITEM_CONT) {				
-						GFX_blitPillDark(ASSET_WHITE_PILL, screen, &(SDL_Rect){
-							SCALE1(PADDING),
-							SCALE1(oy + PADDING),
-							screen->w - SCALE1(PADDING * 2),
-							SCALE1(PILL_SIZE)
-						});
-						text = TTF_RenderUTF8_Blended(font.large, disc_name, text_color);
-						SDL_BlitSurface(text, NULL, screen, &(SDL_Rect){
-							screen->w - SCALE1(PADDING + BUTTON_PADDING) - text->w,
-							SCALE1(oy + PADDING + 4)
-						});
-						SDL_FreeSurface(text);
-					}
-					
-					TTF_SizeUTF8(font.large, item, &ow, NULL);
-					ow += SCALE1(BUTTON_PADDING*2);
-					
-					// pill
-					GFX_blitPillDark(ASSET_WHITE_PILL, screen, &(SDL_Rect){
-						SCALE1(PADDING),
-						SCALE1(oy + PADDING + (i * PILL_SIZE)),
-						ow,
-						SCALE1(PILL_SIZE)
-					});
-				}
-			
-				
-				// text
-				text = TTF_RenderUTF8_Blended(font.large, item, text_color);
-				SDL_BlitSurface(text, NULL, screen, &(SDL_Rect){
-					SCALE1(PADDING + BUTTON_PADDING),
-					SCALE1(oy + PADDING + (i * PILL_SIZE) + 4)
-				});
-				SDL_FreeSurface(text);
+			int preview_w = SCALE1(140);
+			int preview_h = preview_w * 3 / 4;
+			int preview_card_h = preview_h + SCALE1(9);
+			int preview_x = screen->w - SCALE1(PADDING) - preview_w;
+			int preview_y = NEO_LIST_TOP;
+			if (show_preview) {
+				list_w = preview_x - list_x - SCALE1(12);
+				Neo_slot_preview(screen, (SDL_Rect){preview_x, preview_y, preview_w, preview_card_h});
 			}
-			
-			// slot preview
-			if (selected==ITEM_SAVE || selected==ITEM_LOAD) {
-				#define WINDOW_RADIUS 4 // TODO: this logic belongs in blitRect?
-				#define PAGINATION_HEIGHT 6
-				// unscaled
-				int hw = DEVICE_WIDTH / 2;
-				int hh = DEVICE_HEIGHT / 2;
-				int pw = hw + SCALE1(WINDOW_RADIUS*2);
-				int ph = hh + SCALE1(WINDOW_RADIUS*2 + PAGINATION_HEIGHT + WINDOW_RADIUS);
-				ox = DEVICE_WIDTH - pw - SCALE1(PADDING);
-				oy = (DEVICE_HEIGHT - ph) / 2;
-				
-				// window
-				GFX_blitRect(ASSET_STATE_BG, screen, &(SDL_Rect){ox,oy,pw,ph});
-				ox += SCALE1(WINDOW_RADIUS);
-				oy += SCALE1(WINDOW_RADIUS);
-				
-				if (menu.preview_exists) { // has save, has preview
-					// lotta memory churn here
-					SDL_Surface* bmp = IMG_Load(menu.bmp_path);
-					SDL_Surface* raw_preview = SDL_ConvertSurfaceFormat(bmp, screen->format->format,0);
-					if (raw_preview) {
-						SDL_FreeSurface(bmp); 
-						bmp = raw_preview; 
-					}
-					// LOG_info("raw_preview %ix%i\n", raw_preview->w,raw_preview->h);
-					SDL_Rect preview_rect = {ox,oy,hw,hh};
-					SDL_FillRect(screen, &preview_rect, SDL_MapRGBA(screen->format,0,0,0,255));
-					SDL_BlitScaled(bmp,NULL,preview,NULL);
-					SDL_BlitSurface(preview, NULL, screen, &(SDL_Rect){ox,oy});
-					SDL_FreeSurface(bmp);
-				}
-				else {
-					SDL_Rect preview_rect = {ox,oy,hw,hh};
-					SDL_FillRect(screen, &preview_rect, SDL_MapRGBA(screen->format,0,0,0,255));
-					if (menu.save_exists) GFX_blitMessage(font.large, "No Preview", screen, &preview_rect);
-					else GFX_blitMessage(font.large, "Empty Slot", screen, &preview_rect);
-				}
-				
-				// pagination
-				ox += (pw-SCALE1(15*MENU_SLOT_COUNT))/2;
-				oy += hh+SCALE1(WINDOW_RADIUS);
-				for (int i=0; i<MENU_SLOT_COUNT; i++) {
-					if (i==menu.slot)GFX_blitAsset(ASSET_PAGE, NULL, screen, &(SDL_Rect){ox+SCALE1(i*15),oy});
-					else GFX_blitAsset(ASSET_DOT, NULL, screen, &(SDL_Rect){ox+SCALE1(i*15)+4,oy+SCALE1(2)});
-				}
+
+			for (int i = 0; i < MENU_ITEM_COUNT; i++) {
+				const char* value = NULL;
+				if (selected == i && i == ITEM_CONT && menu.total_discs > 1) value = disc_name;
+				Neo_menu_row(screen,
+					(SDL_Rect){list_x, NEO_LIST_TOP + i * row_h, list_w, row_h},
+					menu.items[i], value, i == selected);
 			}
+
 			GFX_flip(screen);
 			dirty=0;
 		} else {
@@ -2081,7 +1702,6 @@ void Menu_loop(void) {
 		hdmimon();
 	}
 	
-	SDL_FreeSurface(preview);
 	if(menu.bitmap) SDL_FreeSurface(menu.bitmap);
 	PAD_reset();
 
