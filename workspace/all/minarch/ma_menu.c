@@ -250,7 +250,7 @@ void Menu_drawBackdrop(SDL_Surface* dst) {
 			src.h * dst->h / menu.bitmap->h
 		};
 		SDL_SetSurfaceColorMod(menu.bitmap, 102, 102, 102);
-		SDL_SetSurfaceAlphaMod(menu.bitmap, 80);
+		SDL_SetSurfaceAlphaMod(menu.bitmap, 64);
 		SDL_BlitScaled(menu.bitmap, &src, dst, &scaled);
 		SDL_SetSurfaceAlphaMod(menu.bitmap, 255);
 		SDL_SetSurfaceColorMod(menu.bitmap, 255, 255, 255);
