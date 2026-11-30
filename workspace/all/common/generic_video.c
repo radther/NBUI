@@ -35,6 +35,9 @@
 static int reloadShaderTextures = 1;
 static int shaderResetRequested = 0;
 
+static int ensure_spring_textures(void);
+static void destroy_spring_textures(void);
+
 static SDL_BlendMode getPremultipliedBlendMode(void) {
 	return SDL_ComposeCustomBlendMode(
 		SDL_BLENDFACTOR_ONE,
@@ -724,6 +727,10 @@ SDL_Surface* PLAT_initVideo(void) {
 
 	vid.sharpness = SHARPNESS_SOFT;
 
+	// Allocate the transition targets up front so the first menu transition
+	// does not pay for texture creation.
+	ensure_spring_textures();
+
 	return vid.screen;
 }
 
@@ -785,6 +792,7 @@ void PLAT_quitVideo(void) {
 	SDL_GL_MakeCurrent(vid.window, vid.gl_context);
 
 	// Destroy textures while renderer is valid
+	destroy_spring_textures();
 	if (vid.target) SDL_DestroyTexture(vid.target);
 	if (vid.effect) SDL_DestroyTexture(vid.effect);
 	if (vid.overlay) SDL_DestroyTexture(vid.overlay);
@@ -1520,30 +1528,78 @@ static void render_color(SDL_Renderer* renderer, uint32_t rgba) {
 		rgba & 0xff);
 }
 
-void PLAT_animateSpringSurface(
-	SDL_Surface *oldSurface,
-	SDL_Surface *newSurface,
-	int direction,
-	int duration_ms,
-	int layer,
-	uint32_t bg
-) {
-	if (!oldSurface || !newSurface || !vid.renderer) return;
+// GPU-native spring transition: keep the outgoing and incoming frames on the
+// GPU as composed render targets instead of reading the framebuffer back to a
+// CPU surface. This avoids the two full-screen glReadPixels + alpha-fix loops
+// that used to stall the UI before the first animation frame.
+static SDL_Texture* spring_old_tex = NULL;
+static SDL_Texture* spring_new_tex = NULL;
+static int spring_tex_w = 0;
+static int spring_tex_h = 0;
 
-	SDL_Texture* oldTex = SDL_CreateTexture(vid.renderer, SDL_PIXELFORMAT_ARGB8888,
-		SDL_TEXTUREACCESS_STATIC, oldSurface->w, oldSurface->h);
-	SDL_Texture* newTex = SDL_CreateTexture(vid.renderer, SDL_PIXELFORMAT_ARGB8888,
-		SDL_TEXTUREACCESS_STATIC, newSurface->w, newSurface->h);
-	if (!oldTex || !newTex) {
-		LOG_error("Failed to create spring textures: %s\n", SDL_GetError());
-		if (oldTex) SDL_DestroyTexture(oldTex);
-		if (newTex) SDL_DestroyTexture(newTex);
-		return;
+static void destroy_spring_textures(void) {
+	if (spring_old_tex) SDL_DestroyTexture(spring_old_tex);
+	if (spring_new_tex) SDL_DestroyTexture(spring_new_tex);
+	spring_old_tex = NULL;
+	spring_new_tex = NULL;
+	spring_tex_w = 0;
+	spring_tex_h = 0;
+}
+
+static int ensure_spring_textures(void) {
+	if (!vid.renderer || !vid.screen) return 0;
+
+	int w = vid.screen->w;
+	int h = vid.screen->h;
+	if (spring_old_tex && spring_new_tex && spring_tex_w == w && spring_tex_h == h)
+		return 1;
+
+	destroy_spring_textures();
+	spring_old_tex = SDL_CreateTexture(vid.renderer, SDL_PIXELFORMAT_ARGB8888,
+		SDL_TEXTUREACCESS_TARGET, w, h);
+	spring_new_tex = SDL_CreateTexture(vid.renderer, SDL_PIXELFORMAT_ARGB8888,
+		SDL_TEXTUREACCESS_TARGET, w, h);
+	if (!spring_old_tex || !spring_new_tex) {
+		LOG_error("Failed to create spring transition textures: %s\n", SDL_GetError());
+		destroy_spring_textures();
+		return 0;
 	}
-	SDL_UpdateTexture(oldTex, NULL, oldSurface->pixels, oldSurface->pitch);
-	SDL_UpdateTexture(newTex, NULL, newSurface->pixels, newSurface->pitch);
-	SDL_SetTextureBlendMode(oldTex, SDL_BLENDMODE_BLEND);
-	SDL_SetTextureBlendMode(newTex, SDL_BLENDMODE_BLEND);
+
+	// The compositions are opaque full-screen frames; alpha is not needed.
+	SDL_SetTextureBlendMode(spring_old_tex, SDL_BLENDMODE_NONE);
+	SDL_SetTextureBlendMode(spring_new_tex, SDL_BLENDMODE_NONE);
+	spring_tex_w = w;
+	spring_tex_h = h;
+	return 1;
+}
+
+static void render_composition_to(SDL_Texture* target) {
+	SDL_SetRenderTarget(vid.renderer, target);
+	SDL_SetRenderDrawColor(vid.renderer, 0, 0, 0, 255);
+	SDL_RenderClear(vid.renderer);
+	SDL_RenderCopy(vid.renderer, vid.target_layer1, NULL, NULL);
+	SDL_RenderCopy(vid.renderer, vid.target_layer2, NULL, NULL);
+	SDL_RenderCopy(vid.renderer, vid.stream_layer1, NULL, NULL);
+	SDL_RenderCopy(vid.renderer, vid.target_layer3, NULL, NULL);
+	SDL_RenderCopy(vid.renderer, vid.target_layer4, NULL, NULL);
+	SDL_RenderCopy(vid.renderer, vid.target_layer5, NULL, NULL);
+	SDL_SetRenderTarget(vid.renderer, NULL);
+}
+
+void PLAT_beginSpringTransition(void) {
+	if (!ensure_spring_textures()) return;
+	render_composition_to(spring_old_tex);
+}
+
+void PLAT_animateSpringTransition(int dx, int dy, int duration_ms, int layer, uint32_t bg) {
+	if (!spring_old_tex || !spring_new_tex || !vid.renderer || !vid.screen) return;
+	if (dx == 0 && dy == 0) return;
+
+	// The incoming frame is still in vid.screen; upload it and compose the new
+	// frame now. This replaces GFX_flipHidden() + GFX_captureRendererToSurface().
+	resizeVideo(device_width, device_height, FIXED_PITCH);
+	SDL_UpdateTexture(vid.stream_layer1, NULL, vid.screen->pixels, vid.screen->pitch);
+	render_composition_to(spring_new_tex);
 
 	SDL_Texture* target = NULL;
 	switch (layer) {
@@ -1554,16 +1610,15 @@ void PLAT_animateSpringSurface(
 		case 5: target = vid.target_layer5; break;
 		default: target = vid.target_layer3; break;
 	}
-	if (!target) {
-		SDL_DestroyTexture(oldTex);
-		SDL_DestroyTexture(newTex);
-		return;
-	}
+	if (!target) return;
 
 	const int fps = 60;
 	const int frame_delay = 1000 / fps;
 	int total_frames = duration_ms / frame_delay;
 	if (total_frames < 2) total_frames = 2;
+
+	int w = vid.screen->w;
+	int h = vid.screen->h;
 
 	for (int frame = 0; frame <= total_frames; frame++) {
 		Uint32 frame_start = SDL_GetTicks();
@@ -1576,26 +1631,20 @@ void PLAT_animateSpringSurface(
 		render_color(vid.renderer, bg);
 		SDL_RenderFillRect(vid.renderer, NULL);
 
-		// One wide strip: the old and new screens stay adjacent and move
-		// together. direction +1 pans the camera right; -1 pans it left.
-		int offset = (int)(-direction * e * newSurface->w);
-		SDL_SetTextureAlphaMod(oldTex, 255);
-		SDL_SetTextureAlphaMod(newTex, 255);
-
-		SDL_Rect oldDst = {offset, 0, oldSurface->w, oldSurface->h};
-		SDL_RenderCopy(vid.renderer, oldTex, NULL, &oldDst);
-
-		SDL_Rect newDst = {offset + direction * newSurface->w, 0, newSurface->w, newSurface->h};
-		SDL_RenderCopy(vid.renderer, newTex, NULL, &newDst);
+		// One wide strip: the outgoing and incoming screens stay adjacent and
+		// move together. dx/dy select the axis and pan direction.
+		int ox = (int)(-dx * e * w);
+		int oy = (int)(-dy * e * h);
+		SDL_Rect oldDst = {ox, oy, w, h};
+		SDL_RenderCopy(vid.renderer, spring_old_tex, NULL, &oldDst);
+		SDL_Rect newDst = {ox + dx * w, oy + dy * h, w, h};
+		SDL_RenderCopy(vid.renderer, spring_new_tex, NULL, &newDst);
 
 		SDL_SetRenderTarget(vid.renderer, NULL);
 		PLAT_GPU_Flip();
 		Uint32 elapsed = SDL_GetTicks() - frame_start;
 		if (elapsed < (Uint32)frame_delay) SDL_Delay(frame_delay - elapsed);
 	}
-
-	SDL_DestroyTexture(oldTex);
-	SDL_DestroyTexture(newTex);
 
 	SDL_SetRenderTarget(vid.renderer, target);
 	SDL_SetRenderDrawColor(vid.renderer, 0, 0, 0, 0);

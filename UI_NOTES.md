@@ -61,11 +61,17 @@ and graphs stay readable.
   `MenuList::animating()`.
 - Quick menu: 140ms lift/pop on selection, driven by `neo_qm_anim_start`;
   redraws only while the animation is active.
+- Quick menu navigation is vertical: it sits above the game list, so opening
+  pans the camera up (the menu drops in from the top) and closing pans down.
+  It uses the same spring, direction logic and 170ms/240ms timing as the lists.
 - System navigation is a camera pan across a two-page strip: the old and new
   screens stay adjacent and move together. Forward pans the camera right (the
   new page comes from the right); back pans left. One spring overshoots and
   whips back; there is no stack, fade or cross-dissolve. Snappy is 170ms, comfy
   240ms; frames are paced at 60fps so the spring reads on-device.
+- Both transition frames are composed on the GPU as render-target textures and
+  panned directly. There is no `glReadPixels` readback or per-pixel alpha pass,
+  so the spring starts immediately instead of after a full-frame capture.
 - Game-switcher art keeps its short slide/fade transition.
 - No blur passes, no per-frame scaled surfaces; only opaque rects, rounded
   scanline fills, hard shadows and cached icons.

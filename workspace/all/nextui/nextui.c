@@ -1700,6 +1700,8 @@ enum {
 	ANIM_NONE = 0,
 	SLIDE_LEFT = 1,
 	SLIDE_RIGHT = 2,
+	SLIDE_UP = 3,
+	SLIDE_DOWN = 4,
 };
 
 typedef void (*BackgroundLoadedCallback)(SDL_Surface* surface);
@@ -2638,6 +2640,7 @@ int main (int argc, char *argv[]) {
 
 			if (PAD_justPressed(BTN_B) || PAD_tappedMenu(now)) {
 				currentScreen = SCREEN_GAMELIST;
+				animationdirection = SLIDE_DOWN;
 				folderbgchanged = 1; // The background painting code is a clusterfuck, just force a repaint here
 				dirty = 1;
 			}
@@ -2652,9 +2655,11 @@ int main (int argc, char *argv[]) {
 					top->end = top->start + MAIN_ROW_COUNT;
 					restore_depth = -1;
 					restore_relative = -1;
-					restore_selected = 0;
 					restore_start = 0;
 					restore_end = 0;
+					restore_selected = 0;
+					if (selected->type == ENTRY_DIR)
+						animationdirection = SLIDE_DOWN;
 				}
 				Entry_open(selected);
 				if (top->entries->count > 0) readyResume(top->entries->items[top->selected]);
@@ -2768,6 +2773,7 @@ int main (int argc, char *argv[]) {
 		else {
 			if (PAD_tappedMenu(now)) {
 				currentScreen = SCREEN_QUICKMENU;
+				animationdirection = SLIDE_UP;
 				qm_col = 0;
 				qm_row = 0;
 				qm_shift = 0;
@@ -2867,11 +2873,15 @@ int main (int argc, char *argv[]) {
 		if(dirty) {
 			SDL_Surface *tmpOldScreen = NULL;
 			SDL_Surface * switcherSur = NULL;
-			// NOTE:22 This causes slowdown when CFG_getMenuTransitions is set to false because animationdirection turns > 0 somewhere but is never set back to 0 and so this code runs on every action, will fix later
-			if(animationdirection != ANIM_NONE || (lastScreen==SCREEN_GAMELIST && currentScreen == SCREEN_GAMESWITCHER)) {
-				if(tmpOldScreen) SDL_FreeSurface(tmpOldScreen);
+			// Spring transitions compose the outgoing frame on the GPU; the
+			// game-switcher path still needs its CPU surface for its own fade.
+			bool spring_transition = (animationdirection != ANIM_NONE && CFG_getMenuTransitions());
+			if (spring_transition) {
+				GFX_beginSpringTransition();
+			}
+			else if (animationdirection == ANIM_NONE && lastScreen==SCREEN_GAMELIST && currentScreen == SCREEN_GAMESWITCHER) {
 				tmpOldScreen = GFX_captureRendererToSurface();
-				SDL_SetSurfaceBlendMode(tmpOldScreen,SDL_BLENDMODE_BLEND);
+				if (tmpOldScreen) SDL_SetSurfaceBlendMode(tmpOldScreen,SDL_BLENDMODE_BLEND);
 			}
 
 			// clear only background layer on start
@@ -3299,19 +3309,16 @@ int main (int argc, char *argv[]) {
 						Neo_draw_pill_text(neo_pill_to_y);
 						SDL_UnlockMutex(animMutex);
 					}
-					GFX_flipHidden();
-					SDL_Surface *tmpNewScreen = GFX_captureRendererToSurface();
-					SDL_SetSurfaceBlendMode(tmpNewScreen,SDL_BLENDMODE_BLEND);
-					GFX_clearLayers(LAYER_SCROLLTEXT); // baked into tmpNewScreen; must clear or it floats above the animation
+					int dx = 0;
+					int dy = 0;
+					if (animationdirection == SLIDE_LEFT) dx = 1;
+					else if (animationdirection == SLIDE_RIGHT) dx = -1;
+					else if (animationdirection == SLIDE_UP) dy = -1;
+					else if (animationdirection == SLIDE_DOWN) dy = 1;
+					int duration = (CFG_getMenuTransitions() == TRANSITION_COMFY) ? 240 : 170;
+					GFX_animateSpringTransition(dx, dy, duration, LAYER_THUMBNAIL, NEO_color(NEO_BG));
+					GFX_clearLayers(LAYER_SCROLLTEXT); // baked into the composed incoming frame
 					GFX_clearLayers(LAYER_THUMBNAIL);
-					{
-						int direction = (animationdirection == SLIDE_LEFT) ? 1 : -1;
-						int duration = (CFG_getMenuTransitions() == TRANSITION_COMFY) ? 240 : 170;
-						GFX_animateSpringSurface(tmpOldScreen, tmpNewScreen, direction, duration, LAYER_THUMBNAIL,
-							NEO_color(NEO_BG));
-					}
-					GFX_clearLayers(LAYER_THUMBNAIL);
-					SDL_FreeSurface(tmpNewScreen);
 				}
 				// animation done
 				animationdirection = ANIM_NONE;
