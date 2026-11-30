@@ -1590,13 +1590,24 @@ void PLAT_animateSpringSurface(
 			SDL_RenderCopy(vid.renderer, newTex, NULL, &newDst);
 		}
 		else {
-			// Back: the outgoing page sits on top and slides off to the right,
-			// revealing the incoming page underneath.
+			// Back: the outgoing page sits on top. It bounces right while still
+			// visible, then accelerates off the edge to reveal the page below.
 			SDL_SetTextureAlphaMod(oldTex, 255);
 			SDL_Rect newDst = {0, 0, newSurface->w, newSurface->h};
 			SDL_RenderCopy(vid.renderer, newTex, NULL, &newDst);
 
-			int old_x = (int)(e * (oldSurface->w + SCALE1(10)));
+			float phase = 0.72f;
+			int old_x;
+			if (t <= phase) {
+				float st = t / phase;
+				float se = spring_ease(st);
+				old_x = (int)(se * (oldSurface->w * 0.28f));
+			}
+			else {
+				float st = (t - phase) / (1.0f - phase);
+				float se = st * st;
+				old_x = (int)(oldSurface->w * 0.28f + se * (oldSurface->w * 0.72f + SCALE1(10)));
+			}
 			SDL_Rect oldDst = {old_x, 0, oldSurface->w, oldSurface->h};
 			SDL_RenderCopy(vid.renderer, oldTex, NULL, &oldDst);
 		}
