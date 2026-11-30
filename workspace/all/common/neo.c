@@ -269,12 +269,12 @@ static void neo_battery(SDL_Surface* dst, int x, int y) {
 	int bw = neo_battery_w();
 	int bh = neo_battery_h();
 	int b = MAX(2, SCALE1(1));
-	NEO_round_card_flat(dst, (SDL_Rect){x, y, bw, bh}, neo_paper(), b, SCALE1(1));
+	NEO_round_card_flat(dst, (SDL_Rect){x, y, bw, bh}, neo_paper(), b, SCALE1(2));
 	NEO_round_fill(dst, (SDL_Rect){x + bw + SCALE1(1), y + bh / 3, SCALE1(2), bh / 3}, SCALE1(1), neo_ink());
 	SDL_Rect fill = {x + b + SCALE1(1), y + b + SCALE1(1), (bw - (b + SCALE1(1)) * 2) * level / 100, bh - (b + SCALE1(1)) * 2};
 	if (fill.w > 0 && fill.h > 0) {
 		uint32_t c = PWR_isOnline() ? NEO_color(NEO_CYAN) : (level <= 15 ? NEO_color(NEO_RED) : (level <= 40 ? NEO_color(NEO_YELLOW) : NEO_color(NEO_GREEN)));
-		NEO_round_fill(dst, fill, SCALE1(1), c);
+		NEO_round_fill(dst, fill, SCALE1(2), c);
 	}
 	if (CFG_getShowBatteryPercent()) {
 		char pct[8];
