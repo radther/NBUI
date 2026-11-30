@@ -3,6 +3,7 @@
 typedef struct MenuList MenuList; // forward declaration (full def in minarch_frontend_opts.h)
 
 void Menu_init(void);
+void Menu_drawBackdrop(SDL_Surface* dst);
 void Menu_quit(void);
 void Menu_beforeSleep(void);
 void Menu_afterSleep(void);

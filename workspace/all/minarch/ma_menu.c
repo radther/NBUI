@@ -151,6 +151,7 @@ static struct {
 	int slot;
 	int save_exists;
 	int preview_exists;
+	SDL_Rect game_rect;
 } menu = {
 	.bitmap = NULL,
 	.disc = -1,
@@ -236,8 +237,28 @@ void Menu_afterSleep() {
 ///////////////////////////////////////
 // Neo chrome helpers for the in-game menus
 
-static void Neo_menu_fill(SDL_Surface* dst) {
+void Menu_drawBackdrop(SDL_Surface* dst) {
 	NEO_fill(dst, (SDL_Rect){0, 0, dst->w, dst->h}, NEO_color(NEO_BG));
+	if (menu.bitmap && menu.game_rect.w > 0 && menu.game_rect.h > 0) {
+		// Cream base with the paused game ghosted only where the game was
+		// actually drawn, so letterboxed areas stay paper-coloured.
+		SDL_Rect src = menu.game_rect;
+		SDL_Rect scaled = {
+			src.x * dst->w / menu.bitmap->w,
+			src.y * dst->h / menu.bitmap->h,
+			src.w * dst->w / menu.bitmap->w,
+			src.h * dst->h / menu.bitmap->h
+		};
+		SDL_SetSurfaceColorMod(menu.bitmap, 102, 102, 102);
+		SDL_SetSurfaceAlphaMod(menu.bitmap, 112);
+		SDL_BlitScaled(menu.bitmap, &src, dst, &scaled);
+		SDL_SetSurfaceAlphaMod(menu.bitmap, 255);
+		SDL_SetSurfaceColorMod(menu.bitmap, 255, 255, 255);
+	}
+}
+
+static void Neo_menu_fill(SDL_Surface* dst) {
+	Menu_drawBackdrop(dst);
 }
 
 static int Neo_status_header(SDL_Surface* dst, const char* kicker, const char* title, int show_setting) {
@@ -1481,6 +1502,36 @@ void Menu_loadState(void) {
 	}
 }
 
+static SDL_Rect Menu_findGameRect(SDL_Surface* surface) {
+	SDL_Rect rect = {0, 0, 0, 0};
+	if (!surface) return rect;
+
+	if (SDL_LockSurface(surface) != 0) return rect;
+	int min_x = surface->w;
+	int min_y = surface->h;
+	int max_x = -1;
+	int max_y = -1;
+	int step = 2;
+	for (int y = 0; y < surface->h; y += step) {
+		Uint32* row = (Uint32*)((Uint8*)surface->pixels + y * surface->pitch);
+		for (int x = 0; x < surface->w; x += step) {
+			Uint8 r, g, b;
+			SDL_GetRGB(row[x], surface->format, &r, &g, &b);
+			if (r > 4 || g > 4 || b > 4) {
+				if (x < min_x) min_x = x;
+				if (x > max_x) max_x = x;
+				if (y < min_y) min_y = y;
+				if (y > max_y) max_y = y;
+			}
+		}
+	}
+	SDL_UnlockSurface(surface);
+	if (max_x >= min_x && max_y >= min_y) {
+		rect = (SDL_Rect){min_x, min_y, max_x - min_x + 1, max_y - min_y + 1};
+	}
+	return rect;
+}
+
 void Menu_loop(void) {
 
 	int cw, ch;
@@ -1495,6 +1546,7 @@ void Menu_loop(void) {
 	free(pixels); 
 
 	menu.bitmap = converted;
+	menu.game_rect = Menu_findGameRect(menu.bitmap);
 	SDL_Surface* backing = SDL_CreateRGBSurfaceWithFormat(0,DEVICE_WIDTH,DEVICE_HEIGHT,32,SDL_PIXELFORMAT_ARGB8888); 
 	
 

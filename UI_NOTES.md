@@ -41,7 +41,8 @@ The Neo fonts are loaded once in `GFX_loadSystemFont` as `font.neo`,
   to edge with no background pattern.
 - In-game pause screens reuse the same header, hardware pill, list cards and
   prompt cards on the cream canvas: main pause menu, options/submenus, messages,
-  achievements, and the save/load preview card.
+  achievements, and the save/load preview card. The paused game frame is shown
+  dimmed behind the chrome; letterboxed areas stay paper-coloured.
 
 `GFX_UI_NEO` opts an app into the cream Neo canvas. NextUI and Settings set it;
 legacy Tools keep their original dark canvas so existing hard-coded white text

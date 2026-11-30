@@ -23,7 +23,7 @@ int Menu_messageWithFont(char* message, char** pairs, TTF_Font* f) {
 		PWR_update(&dirty, NULL, Menu_beforeSleep, Menu_afterSleep);
 
 		GFX_clear(screen);
-		NEO_fill(screen, (SDL_Rect){0, 0, screen->w, screen->h}, NEO_color(NEO_BG));
+		Menu_drawBackdrop(screen);
 		int ow = NEO_blitHardwareGroup(screen, 0);
 		NEO_header(screen, "PAUSED", "MESSAGE", screen->w - SCALE1(PADDING) - ow - SCALE1(12));
 
