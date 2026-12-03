@@ -63,6 +63,15 @@ and graphs stay readable.
 - Settings lists: the selected row also snaps instantly and plays the same
   direction-aware 160ms spring. The main loop redraws only while
   `MenuList::animating()`.
+- In-game pause lists use the same motion as the home list: instant selection,
+  a 160ms direction-aware card shake and a 70ms selected-label fade. Left/right
+  value changes shake horizontally; up/down row changes shake vertically.
+- Pause options/subscreens use the same camera pan as system navigation:
+  opening a submenu enters from the right, backing out enters from the left,
+  with the same 170ms/240ms snappy/comfy timing.
+- The paused game backdrop and the static pause chrome are baked once per menu
+  session and reused. Only the selected row is redrawn during a shake, and idle
+  menus sleep in `GFX_delay()` instead of rebuilding the whole screen.
 - Quick menu selection uses the same 160ms directional shake as the lists:
   horizontal when moving left/right, vertical when moving between the top row
   and the actions row. The selected card and its shadow move together; the rest

@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <math.h>
 #include <sys/stat.h>
 #include <pthread.h>
 #include <SDL2/SDL.h>
@@ -168,6 +169,27 @@ static struct {
 	}
 };
 
+// The paused game frame never changes while the menu is open, so bake the
+// cream + ghosted game backdrop once and reuse it for every redraw.
+static SDL_Surface* menu_backdrop = NULL;
+static int menu_backdrop_w = 0;
+static int menu_backdrop_h = 0;
+static Uint32 menu_backdrop_format = 0;
+
+// Selection motion, matched to the home list: instant selection, a short
+// directional card shake, and a 70ms fade-in for the selected label.
+#define MENU_SHAKE_MS 160
+#define MENU_FADE_MS 70
+static uint32_t menu_shake_start = 0;
+static uint32_t menu_fade_start = 0;
+static int menu_shake_x = 0;
+static int menu_shake_y = 0;
+static int menu_shake_active = 0;
+static int menu_fade_active = 0;
+
+// +1 opens a submenu (new screen enters from the right), -1 closes one.
+static int menu_pending_transition = 0;
+
 void Menu_init(void) {
 	menu.overlay = SDL_CreateRGBSurfaceWithFormat(SDL_SWSURFACE,
 		DEVICE_WIDTH,DEVICE_HEIGHT,
@@ -237,8 +259,31 @@ void Menu_afterSleep() {
 ///////////////////////////////////////
 // Neo chrome helpers for the in-game menus
 
-void Menu_drawBackdrop(SDL_Surface* dst) {
-	NEO_fill(dst, (SDL_Rect){0, 0, dst->w, dst->h}, NEO_color(NEO_BG));
+static void Menu_freeBackdrop(void) {
+	if (menu_backdrop) SDL_FreeSurface(menu_backdrop);
+	menu_backdrop = NULL;
+	menu_backdrop_w = 0;
+	menu_backdrop_h = 0;
+	menu_backdrop_format = 0;
+}
+
+static SDL_Surface* Menu_backdropSurface(SDL_Surface* dst) {
+	if (menu_backdrop
+		&& menu_backdrop_w == dst->w
+		&& menu_backdrop_h == dst->h
+		&& menu_backdrop_format == dst->format->format) {
+		return menu_backdrop;
+	}
+
+	Menu_freeBackdrop();
+	menu_backdrop = SDL_CreateRGBSurfaceWithFormat(0, dst->w, dst->h,
+		dst->format->BitsPerPixel, dst->format->format);
+	if (!menu_backdrop) return NULL;
+	menu_backdrop_w = dst->w;
+	menu_backdrop_h = dst->h;
+	menu_backdrop_format = dst->format->format;
+
+	NEO_fill(menu_backdrop, (SDL_Rect){0, 0, dst->w, dst->h}, NEO_color(NEO_BG));
 	if (menu.bitmap && menu.game_rect.w > 0 && menu.game_rect.h > 0) {
 		// Cream base with the paused game ghosted only where the game was
 		// actually drawn, so letterboxed areas stay paper-coloured.
@@ -251,10 +296,121 @@ void Menu_drawBackdrop(SDL_Surface* dst) {
 		};
 		SDL_SetSurfaceColorMod(menu.bitmap, 102, 102, 102);
 		SDL_SetSurfaceAlphaMod(menu.bitmap, 64);
-		SDL_BlitScaled(menu.bitmap, &src, dst, &scaled);
+		SDL_BlitScaled(menu.bitmap, &src, menu_backdrop, &scaled);
 		SDL_SetSurfaceAlphaMod(menu.bitmap, 255);
 		SDL_SetSurfaceColorMod(menu.bitmap, 255, 255, 255);
 	}
+	return menu_backdrop;
+}
+
+void Menu_drawBackdrop(SDL_Surface* dst) {
+	SDL_Surface* backdrop = Menu_backdropSurface(dst);
+	if (backdrop) {
+		SDL_BlitSurface(backdrop, NULL, dst, NULL);
+		return;
+	}
+	NEO_fill(dst, (SDL_Rect){0, 0, dst->w, dst->h}, NEO_color(NEO_BG));
+}
+
+static void Menu_motion_reset(void) {
+	menu_shake_active = 0;
+	menu_fade_active = 0;
+	menu_shake_x = 0;
+	menu_shake_y = 0;
+}
+
+static void Menu_motion_begin(int dx, int dy) {
+	if (!CFG_getMenuAnimations() || (dx == 0 && dy == 0)) {
+		Menu_motion_reset();
+		return;
+	}
+	uint32_t now = SDL_GetTicks();
+	menu_shake_start = now;
+	menu_fade_start = now;
+	menu_shake_x = dx;
+	menu_shake_y = dy;
+	menu_shake_active = 1;
+	menu_fade_active = 1;
+}
+
+static void Menu_motion_offset(int* dx, int* dy) {
+	*dx = 0;
+	*dy = 0;
+	if (!menu_shake_active) return;
+
+	float t = (float)(SDL_GetTicks() - menu_shake_start) / (float)MENU_SHAKE_MS;
+	if (t >= 1.0f) {
+		menu_shake_active = 0;
+		return;
+	}
+	float e = sinf(t * 3.14159265f);
+	*dx = menu_shake_x * (int)(SCALE1(4) * e);
+	*dy = menu_shake_y * (int)(SCALE1(4) * e);
+}
+
+static float Menu_motion_text_mix(void) {
+	if (!menu_fade_active) return 1.0f;
+
+	float t = (float)(SDL_GetTicks() - menu_fade_start) / (float)MENU_FADE_MS;
+	if (t >= 1.0f) {
+		menu_fade_active = 0;
+		return 1.0f;
+	}
+	if (t < 0.0f) t = 0.0f;
+	return NEO_ease_out_cubic(t);
+}
+
+static int Menu_motion_active(void) {
+	return menu_shake_active || menu_fade_active;
+}
+
+static void Menu_present(SDL_Surface* dst) {
+	if (menu_pending_transition) {
+		int dir = menu_pending_transition;
+		menu_pending_transition = 0;
+		GFX_prepareSpringTransition();
+		int duration = (CFG_getMenuTransitions() == TRANSITION_COMFY) ? 240 : 170;
+		GFX_animateSpringTransition(dir, 0, duration, LAYER_THUMBNAIL, NEO_color(NEO_BG));
+	}
+	else {
+		GFX_flip(dst);
+	}
+}
+
+static SDL_Surface* Menu_create_surface(SDL_Surface* like) {
+	if (!like) return NULL;
+	return SDL_CreateRGBSurfaceWithFormat(0, like->w, like->h,
+		like->format->BitsPerPixel, like->format->format);
+}
+
+static int Menu_surface_matches(SDL_Surface* surface, SDL_Surface* like) {
+	return surface && like
+		&& surface->w == like->w
+		&& surface->h == like->h
+		&& surface->format->format == like->format->format;
+}
+
+static void Neo_text_alpha(SDL_Surface* dst, TTF_Font* f, const char* text,
+	int x, int y, int w, uint32_t rgba, int align, int alpha) {
+	if (alpha >= 255) {
+		NEO_text(dst, f, text, x, y, w, rgba, align);
+		return;
+	}
+	if (alpha <= 0 || !dst || !f || !text || !*text) return;
+
+	SDL_Color c = NEO_sdl_color(NEO_ROLE_TEXT);
+	c.r = (rgba >> 24) & 0xff;
+	c.g = (rgba >> 16) & 0xff;
+	c.b = (rgba >> 8) & 0xff;
+	c.a = 255;
+	SDL_Surface* s = TTF_RenderUTF8_Blended(f, text, c);
+	if (!s) return;
+	SDL_SetSurfaceAlphaMod(s, (Uint8)alpha);
+	int tx = x;
+	if (align == 0) tx = x + (w - s->w) / 2;
+	else if (align > 0) tx = x + w - s->w;
+	SDL_BlitSurface(s, NULL, dst, &(SDL_Rect){tx, y, s->w, s->h});
+	SDL_FreeSurface(s);
 }
 
 static void Neo_menu_fill(SDL_Surface* dst) {
@@ -267,7 +423,7 @@ static int Neo_status_header(SDL_Surface* dst, const char* kicker, const char* t
 	return ow;
 }
 
-static void Neo_menu_row(SDL_Surface* dst, SDL_Rect r, const char* label, const char* value, bool selected) {
+static void Neo_menu_row(SDL_Surface* dst, SDL_Rect r, const char* label, const char* value, bool selected, int text_alpha) {
 	int border = MAX(3, SCALE1(1));
 	int shadow = MAX(5, SCALE1(2));
 	int pad = SCALE1(12);
@@ -288,14 +444,14 @@ static void Neo_menu_row(SDL_Surface* dst, SDL_Rect r, const char* label, const 
 
 	char fitted[256];
 	GFX_truncateText(label_font, label, fitted, label_w, 0);
-	NEO_text(dst, label_font, fitted, r.x + pad,
-		r.y + (r.h - TTF_FontHeight(label_font)) / 2, label_w, NEO_color(NEO_INK), -1);
+	Neo_text_alpha(dst, label_font, fitted, r.x + pad,
+		r.y + (r.h - TTF_FontHeight(label_font)) / 2, label_w, NEO_color(NEO_INK), -1, text_alpha);
 
 	if (value_w) {
-		NEO_text(dst, font.neoSmall, value_fit,
+		Neo_text_alpha(dst, font.neoSmall, value_fit,
 			r.x + r.w - pad - value_w,
 			r.y + (r.h - TTF_FontHeight(font.neoSmall)) / 2,
-			value_w, NEO_color(selected ? NEO_INK : NEO_INK_SOFT), 1);
+			value_w, NEO_color(selected ? NEO_INK : NEO_INK_SOFT), 1, text_alpha);
 	}
 }
 
@@ -438,6 +594,64 @@ static void ach_sort_achievements(const rc_client_achievement_t** achievements, 
 	if (compare && count > 1) {
 		qsort((void*)achievements, count, sizeof(rc_client_achievement_t*), compare);
 	}
+}
+
+static void Neo_achievement_row(SDL_Surface* dst, SDL_Rect r,
+	const rc_client_achievement_t* ach, bool selected, int text_alpha) {
+	bool is_muted = RA_isAchievementMuted(ach->id);
+	bool is_offline_pending = RA_isAchievementOfflinePending(ach->id);
+	bool is_challenge = ach->bucket == RC_CLIENT_ACHIEVEMENT_BUCKET_ACTIVE_CHALLENGE;
+	int pad = SCALE1(10);
+	int badge_size = SCALE1(14);
+	int icon_gap = SCALE1(5);
+
+	if (selected) {
+		NEO_card(dst, r, NEO_color(NEO_ROLE_SELECT),
+			MAX(3, SCALE1(1)), MAX(5, SCALE1(2)));
+	}
+
+	uint32_t icon_color = NEO_color(selected ? NEO_INK : NEO_INK_SOFT);
+	int x = r.x + pad;
+	SDL_Surface* badge = RA_Badges_get(ach->badge_name, !ach->unlocked);
+	if (badge) {
+		SDL_Rect src = {0, 0, badge->w, badge->h};
+		SDL_Rect badge_dst = {x, r.y + (r.h - badge_size) / 2, badge_size, badge_size};
+		SDL_BlitScaled(badge, &src, dst, &badge_dst);
+		x += badge_size + SCALE1(6);
+	}
+
+	if (is_muted) {
+		SDL_Rect ir; GFX_assetRect(ASSET_VOLUME_MUTE, &ir);
+		GFX_blitAssetColor(ASSET_VOLUME_MUTE, NULL, dst,
+			&(SDL_Rect){x, r.y + (r.h - ir.h) / 2}, icon_color);
+		x += ir.w + icon_gap;
+	}
+	if (is_offline_pending) {
+		SDL_Rect ir; GFX_assetRect(ASSET_WIFI_OFF, &ir);
+		GFX_blitAssetColor(ASSET_WIFI_OFF, NULL, dst,
+			&(SDL_Rect){x, r.y + (r.h - ir.h) / 2}, icon_color);
+		x += ir.w + icon_gap;
+	}
+	if (is_challenge) {
+		SDL_Rect ir; GFX_assetRect(ASSET_TROPHY, &ir);
+		GFX_blitAssetColor(ASSET_TROPHY, NULL, dst,
+			&(SDL_Rect){x, r.y + (r.h - ir.h) / 2}, icon_color);
+		x += ir.w + icon_gap;
+	}
+
+	const char* arrow = ">";
+	int arrow_w = NEO_text_width(font.neoBold, arrow);
+	int title_w = r.x + r.w - pad - arrow_w - SCALE1(10) - x;
+	if (title_w < SCALE1(30)) title_w = SCALE1(30);
+	char fitted[256];
+	GFX_truncateText(font.neo, ach->title, fitted, title_w, 0);
+	Neo_text_alpha(dst, selected ? font.neoBold : font.neo, fitted,
+		x, r.y + (r.h - TTF_FontHeight(font.neo)) / 2, title_w,
+		NEO_color(NEO_INK), -1, text_alpha);
+	Neo_text_alpha(dst, font.neoBold, arrow,
+		r.x + r.w - pad - arrow_w,
+		r.y + (r.h - TTF_FontHeight(font.neoBold)) / 2,
+		arrow_w, NEO_color(selected ? NEO_INK : NEO_INK_SOFT), 1, text_alpha);
 }
 
 static int OptionAchievements_showDetail(MenuList* list, int i) {
@@ -654,10 +868,13 @@ static int OptionAchievements_openMenu(MenuList* list, int i) {
 
 	// Custom menu loop with X (mute) and Y (filter) support
 	int dirty = 1;
+	int redraw = 1;
 	int filter_dirty = 1;  // Rebuild filtered list when this is set
 	int show_menu = 1;
 	int selected = 0;
 	int start = 0;
+	SDL_Surface* chrome = NULL;
+	Menu_motion_reset();
 	int max_visible = (screen->h - NEO_LIST_TOP - NEO_HINT_H - SCALE1(PADDING) - SCALE1(24)) / NEO_ROW_H;
 	if (max_visible < 3) max_visible = 3;
 	
@@ -694,6 +911,7 @@ static int OptionAchievements_openMenu(MenuList* list, int i) {
 					continue;  // Will rebuild with filter off
 				}
 				// No achievements at all after filtering - exit menu
+				if (chrome) SDL_FreeSurface(chrome);
 				free(all_achievements);
 				free(filtered);
 				RA_destroyAchievementList(ach_menu_list);
@@ -727,6 +945,7 @@ static int OptionAchievements_openMenu(MenuList* list, int i) {
 			} else if (selected < start) {
 				start--;
 			}
+			Menu_motion_begin(0, -1);
 			dirty = 1;
 		} else if (PAD_justRepeated(BTN_DOWN)) {
 			selected++;
@@ -736,6 +955,7 @@ static int OptionAchievements_openMenu(MenuList* list, int i) {
 			} else if (selected >= end) {
 				start++;
 			}
+			Menu_motion_begin(0, 1);
 			dirty = 1;
 		} else if (PAD_justRepeated(BTN_LEFT)) {
 			// Page up (move up by max_visible items)
@@ -746,6 +966,7 @@ static int OptionAchievements_openMenu(MenuList* list, int i) {
 			} else {
 				start = selected;
 			}
+			Menu_motion_begin(0, -1);
 			dirty = 1;
 		} else if (PAD_justRepeated(BTN_RIGHT)) {
 			// Page down (move down by max_visible items)
@@ -756,6 +977,7 @@ static int OptionAchievements_openMenu(MenuList* list, int i) {
 			} else {
 				start = selected;
 			}
+			Menu_motion_begin(0, 1);
 			dirty = 1;
 		} else if (PAD_justPressed(BTN_B)) {
 			show_menu = 0;
@@ -784,88 +1006,58 @@ static int OptionAchievements_openMenu(MenuList* list, int i) {
 			filter_dirty = 1;
 		}
 
-		if (dirty) {
-			end = MIN(start + max_visible, filtered_count);
+		int list_x = SCALE1(PADDING);
+		int list_w = screen->w - SCALE1(PADDING * 2);
+		int row_h = NEO_ROW_H;
+		int selected_row = selected - start;
 
-			GFX_clear(screen);
-			Neo_menu_fill(screen);
-			char kicker[64];
-			snprintf(kicker, sizeof(kicker), "%u/%u UNLOCKED", unlocked, total);
-			Neo_status_header(screen, kicker, "ACHIEVEMENTS", 0);
+		if (dirty || redraw || !Menu_surface_matches(chrome, screen)) {
+			if (dirty || !Menu_surface_matches(chrome, screen)) {
+				end = MIN(start + max_visible, filtered_count);
+				if (chrome && !Menu_surface_matches(chrome, screen)) {
+					SDL_FreeSurface(chrome);
+					chrome = NULL;
+				}
+				if (!chrome) chrome = Menu_create_surface(screen);
+				SDL_Surface* target = chrome ? chrome : screen;
 
-			int list_x = SCALE1(PADDING);
-			int list_w = screen->w - SCALE1(PADDING * 2);
-			int row_h = NEO_ROW_H;
-			int selected_row = selected - start;
-			int pad = SCALE1(10);
-			int badge_size = SCALE1(14);
-			int icon_gap = SCALE1(5);
+				Neo_menu_fill(target);
+				char kicker[64];
+				snprintf(kicker, sizeof(kicker), "%u/%u UNLOCKED", unlocked, total);
+				Neo_status_header(target, kicker, "ACHIEVEMENTS", 0);
 
-			for (int j = start, row = 0; j < end && j < filtered_count; j++, row++) {
-				const rc_client_achievement_t* ach = filtered[j];
-				bool is_muted = RA_isAchievementMuted(ach->id);
-				bool is_offline_pending = RA_isAchievementOfflinePending(ach->id);
-				bool is_challenge = ach->bucket == RC_CLIENT_ACHIEVEMENT_BUCKET_ACTIVE_CHALLENGE;
-				bool is_selected = (row == selected_row);
-				SDL_Rect r = {list_x, NEO_LIST_TOP + row * row_h, list_w, row_h};
-				if (is_selected) {
-					NEO_card(screen, r, NEO_color(NEO_ROLE_SELECT),
-						MAX(3, SCALE1(1)), MAX(5, SCALE1(2)));
+				for (int j = start, row = 0; j < end && j < filtered_count; j++, row++) {
+					if (row == selected_row) continue;
+					Neo_achievement_row(target,
+						(SDL_Rect){list_x, NEO_LIST_TOP + row * row_h, list_w, row_h},
+						filtered[j], false, 255);
 				}
 
-				uint32_t icon_color = NEO_color(is_selected ? NEO_INK : NEO_INK_SOFT);
-				int x = r.x + pad;
-				SDL_Surface* badge = RA_Badges_get(ach->badge_name, !ach->unlocked);
-				if (badge) {
-					SDL_Rect src = {0, 0, badge->w, badge->h};
-					SDL_Rect dst = {x, r.y + (r.h - badge_size) / 2, badge_size, badge_size};
-					SDL_BlitScaled(badge, &src, screen, &dst);
-					x += badge_size + SCALE1(6);
-				}
-
-				if (is_muted) {
-					SDL_Rect ir; GFX_assetRect(ASSET_VOLUME_MUTE, &ir);
-					GFX_blitAssetColor(ASSET_VOLUME_MUTE, NULL, screen,
-						&(SDL_Rect){x, r.y + (r.h - ir.h) / 2}, icon_color);
-					x += ir.w + icon_gap;
-				}
-				if (is_offline_pending) {
-					SDL_Rect ir; GFX_assetRect(ASSET_WIFI_OFF, &ir);
-					GFX_blitAssetColor(ASSET_WIFI_OFF, NULL, screen,
-						&(SDL_Rect){x, r.y + (r.h - ir.h) / 2}, icon_color);
-					x += ir.w + icon_gap;
-				}
-				if (is_challenge) {
-					SDL_Rect ir; GFX_assetRect(ASSET_TROPHY, &ir);
-					GFX_blitAssetColor(ASSET_TROPHY, NULL, screen,
-						&(SDL_Rect){x, r.y + (r.h - ir.h) / 2}, icon_color);
-					x += ir.w + icon_gap;
-				}
-
-				const char* arrow = ">";
-				int arrow_w = NEO_text_width(font.neoBold, arrow);
-				int title_w = r.x + r.w - pad - arrow_w - SCALE1(10) - x;
-				if (title_w < SCALE1(30)) title_w = SCALE1(30);
-				char fitted[256];
-				GFX_truncateText(font.neo, ach->title, fitted, title_w, 0);
-				NEO_text(screen, is_selected ? font.neoBold : font.neo, fitted,
-					x, r.y + (r.h - TTF_FontHeight(font.neo)) / 2, title_w,
-					NEO_color(NEO_INK), -1);
-				NEO_text(screen, font.neoBold, arrow,
-					r.x + r.w - pad - arrow_w,
-					r.y + (r.h - TTF_FontHeight(font.neoBold)) / 2,
-					arrow_w, NEO_color(is_selected ? NEO_INK : NEO_INK_SOFT), 1);
+				int selected_muted = (filtered_count > 0) ? RA_isAchievementMuted(filtered[selected]->id) : 0;
+				NEO_blitButtonGroup((char*[]){"Y", ach_filter_locked_only ? "SHOW ALL" : "SHOW LOCKED", NULL}, 0, target, 0);
+				NEO_blitButtonGroup((char*[]){"X", selected_muted ? "UNMUTE" : "MUTE", "B", "BACK", NULL}, 1, target, 1);
+				dirty = 0;
 			}
 
-			int selected_muted = (filtered_count > 0) ? RA_isAchievementMuted(filtered[selected]->id) : 0;
-			NEO_blitButtonGroup((char*[]){"Y", ach_filter_locked_only ? "SHOW ALL" : "SHOW LOCKED", NULL}, 0, screen, 0);
-			NEO_blitButtonGroup((char*[]){"X", selected_muted ? "UNMUTE" : "MUTE", "B", "BACK", NULL}, 1, screen, 1);
-			GFX_flip(screen);
-			dirty = 0;
+			if (chrome) SDL_BlitSurface(chrome, NULL, screen, NULL);
+
+			int dx = 0, dy = 0;
+			Menu_motion_offset(&dx, &dy);
+			int alpha = (int)(Menu_motion_text_mix() * 255.0f + 0.5f);
+			Neo_achievement_row(screen,
+				(SDL_Rect){list_x + dx, NEO_LIST_TOP + selected_row * row_h + dy, list_w, row_h},
+				filtered[selected], true, alpha);
+
+			Menu_present(screen);
+			redraw = Menu_motion_active();
+		} else {
+			redraw = 0;
+			GFX_delay();
 		}
 	}
 
 	// Cleanup
+	if (chrome) SDL_FreeSurface(chrome);
 	free(all_achievements);
 	free(filtered);  // This was assigned to ach_menu_achievements
 	ach_menu_achievements = NULL;
@@ -982,15 +1174,31 @@ bool getAlias(char* path, char* alias) {
 	return is_alias;
 }
 
+static const char* Menu_option_value(MenuItem* item, bool selected, int await_input) {
+	if (await_input && selected) return "PRESS BUTTON";
+	if (item->values && item->value >= 0) {
+		int value_count = 0;
+		while (item->values[value_count]) value_count++;
+		if (item->value < value_count) return item->values[item->value];
+	}
+	else if (item->submenu || item->on_confirm) {
+		return ">";
+	}
+	return NULL;
+}
+
 int Menu_options(MenuList* list) {
 	MenuItem* items = list->items;
 	int type = list->type;
 
 	int dirty = 1;
+	int redraw = 1;
 	int show_options = 1;
 	int show_settings = 0;
 	int await_input = 0;
-	
+	SDL_Surface* chrome = NULL;
+	Menu_motion_reset();
+
 	// dependent on option list offset top and bottom, eg. the gray triangles
 	int max_visible_options = (screen->h - NEO_LIST_TOP - NEO_HINT_H - SCALE1(PADDING) - SCALE1(24)) / NEO_ROW_H;
 	if (max_visible_options < 3) max_visible_options = 3;
@@ -1021,6 +1229,7 @@ int Menu_options(MenuList* list) {
 				start += 1;
 				end += 1;
 			}
+			Menu_motion_begin(0, 1);
 			dirty = 1;
 			await_input = false;
 		}
@@ -1038,6 +1247,7 @@ int Menu_options(MenuList* list) {
 				start -= 1;
 				end -= 1;
 			}
+			Menu_motion_begin(0, -1);
 			dirty = 1;
 		}
 		else if (PAD_justRepeated(BTN_DOWN)) {
@@ -1051,6 +1261,7 @@ int Menu_options(MenuList* list) {
 				start += 1;
 				end += 1;
 			}
+			Menu_motion_begin(0, 1);
 			dirty = 1;
 		}
 		else {
@@ -1067,6 +1278,7 @@ int Menu_options(MenuList* list) {
 					if (item->on_change) item->on_change(list, selected);
 					else if (list->on_change) list->on_change(list, selected);
 				
+					Menu_motion_begin(-1, 0);
 					dirty = 1;
 				}
 				else if (PAD_justRepeated(BTN_RIGHT)) {
@@ -1081,6 +1293,7 @@ int Menu_options(MenuList* list) {
 					if (item->on_change) item->on_change(list, selected);
 					else if (list->on_change) list->on_change(list, selected);
 				
+					Menu_motion_begin(1, 0);
 					dirty = 1;
 				}
 			}
@@ -1094,7 +1307,17 @@ int Menu_options(MenuList* list) {
 			MenuItem* item = &items[selected];
 			int result = MENU_CALLBACK_NOP;
 			if (item->on_confirm) result = item->on_confirm(list, selected); // item-specific action, eg. Save for all games
-			else if (item->submenu) result = Menu_options(item->submenu); // drill down, eg. main options menu
+			else if (item->submenu) { // drill down, eg. main options menu
+				if (CFG_getMenuTransitions()) {
+					GFX_beginSpringTransition();
+					menu_pending_transition = 1;
+				}
+				result = Menu_options(item->submenu);
+				if (CFG_getMenuTransitions()) {
+					GFX_beginSpringTransition();
+					menu_pending_transition = -1;
+				}
+			}
 			// TODO: is there a way to defer on_confirm for MENU_INPUT so we can clear the currently set value to indicate it is awaiting input? 
 			// eg. set a flag to call on_confirm at the beginning of the next frame?
 			else if (list->on_confirm) {
@@ -1115,6 +1338,7 @@ int Menu_options(MenuList* list) {
 						start += 1;
 						end += 1;
 					}
+					Menu_motion_begin(0, 1);
 				}
 				dirty = 1;
 			}
@@ -1138,6 +1362,7 @@ int Menu_options(MenuList* list) {
 					start += 1;
 					end += 1;
 				}
+				Menu_motion_begin(0, 1);
 				dirty = 1;
 			}
 		}
@@ -1146,51 +1371,66 @@ int Menu_options(MenuList* list) {
 		
 		if (defer_menu && PAD_justReleased(BTN_MENU)) defer_menu = false;
 		
-		GFX_clear(screen);
-		Neo_menu_fill(screen);
-		const char* menu_title = (list->category && list->category[0]) ? list->category : "OPTIONS";
-		Neo_status_header(screen, "PAUSED", menu_title, show_settings);
-
-		if (show_settings && !GetHDMI()) NEO_blitHardwareHints(screen, show_settings);
-		else NEO_blitButtonGroup((char*[]){ BTN_SLEEP==BTN_POWER?"POWER":"MENU","SLEEP", NULL }, 0, screen, 0);
-		NEO_blitButtonGroup((char*[]){ "B","BACK", "A","SELECT", NULL }, 1, screen, 1);
-
-		char* desc = NULL;
 		int list_x = SCALE1(PADDING);
 		int list_w = screen->w - SCALE1(PADDING * 2);
 		int row_h = NEO_ROW_H;
 		int selected_row = selected - start;
-		for (int i = start, j = 0; i < end; i++, j++) {
-			MenuItem* item = &items[i];
-			bool is_selected = (j == selected_row);
-			const char* value = NULL;
-			char value_buf[256];
-			if (await_input && is_selected) {
-				value = "PRESS BUTTON";
+
+		if (dirty || redraw || !Menu_surface_matches(chrome, screen)) {
+			if (dirty || !Menu_surface_matches(chrome, screen)) {
+				if (chrome && !Menu_surface_matches(chrome, screen)) {
+					SDL_FreeSurface(chrome);
+					chrome = NULL;
+				}
+				if (!chrome) chrome = Menu_create_surface(screen);
+				SDL_Surface* target = chrome ? chrome : screen;
+
+				Neo_menu_fill(target);
+				const char* menu_title = (list->category && list->category[0]) ? list->category : "OPTIONS";
+				Neo_status_header(target, "PAUSED", menu_title, show_settings);
+
+				if (show_settings && !GetHDMI()) NEO_blitHardwareHints(target, show_settings);
+				else NEO_blitButtonGroup((char*[]){ BTN_SLEEP==BTN_POWER?"POWER":"MENU","SLEEP", NULL }, 0, target, 0);
+				NEO_blitButtonGroup((char*[]){ "B","BACK", "A","SELECT", NULL }, 1, target, 1);
+
+				char* desc = NULL;
+				for (int i = start, j = 0; i < end; i++, j++) {
+					MenuItem* item = &items[i];
+					bool is_selected = (j == selected_row);
+					if (is_selected) {
+						if (item->desc) desc = item->desc;
+						continue;
+					}
+					Neo_menu_row(target,
+						(SDL_Rect){list_x, NEO_LIST_TOP + j * row_h, list_w, row_h},
+						item->name, Menu_option_value(item, false, await_input), false, 255);
+				}
+
+				if (!desc && list->desc) desc = list->desc;
+				if (desc) {
+					int desc_y = target->h - SCALE1(PADDING) - NEO_HINT_H - TTF_FontHeight(font.neoSmall) - SCALE1(8);
+					GFX_blitWrappedText(font.neoSmall, desc, target->w - SCALE1(PADDING * 2), 1,
+						NEO_sdl_color(NEO_INK_SOFT), target, desc_y);
+				}
+				dirty = 0;
 			}
-			else if (item->values && item->value >= 0) {
-				int value_count = 0;
-				while (item->values[value_count]) value_count++;
-				if (item->value < value_count) value = item->values[item->value];
-			}
-			else if (item->submenu || item->on_confirm) {
-				value = ">";
-			}
+
+			if (chrome) SDL_BlitSurface(chrome, NULL, screen, NULL);
+
+			int dx = 0, dy = 0;
+			Menu_motion_offset(&dx, &dy);
+			int alpha = (int)(Menu_motion_text_mix() * 255.0f + 0.5f);
+			MenuItem* selected_item = &items[selected];
 			Neo_menu_row(screen,
-				(SDL_Rect){list_x, NEO_LIST_TOP + j * row_h, list_w, row_h},
-				item->name, value, is_selected);
-			if (is_selected && item->desc) desc = item->desc;
-		}
+				(SDL_Rect){list_x + dx, NEO_LIST_TOP + selected_row * row_h + dy, list_w, row_h},
+				selected_item->name, Menu_option_value(selected_item, true, await_input), true, alpha);
 
-		if (!desc && list->desc) desc = list->desc;
-		if (desc) {
-			int desc_y = screen->h - SCALE1(PADDING) - NEO_HINT_H - TTF_FontHeight(font.neoSmall) - SCALE1(8);
-			GFX_blitWrappedText(font.neoSmall, desc, screen->w - SCALE1(PADDING * 2), 1,
-				NEO_sdl_color(NEO_INK_SOFT), screen, desc_y);
+			Menu_present(screen);
+			redraw = Menu_motion_active();
+		} else {
+			redraw = 0;
+			GFX_delay();
 		}
-
-		GFX_flip(screen);
-		dirty = 0;
 		
 		hdmimon();
 	}
@@ -1198,6 +1438,7 @@ int Menu_options(MenuList* list) {
 	// GFX_clearAll();
 	// GFX_flip(screen);
 	
+	if (chrome) SDL_FreeSurface(chrome);
 	return 0;
 }
 
@@ -1547,6 +1788,9 @@ void Menu_loop(void) {
 
 	menu.bitmap = converted;
 	menu.game_rect = Menu_findGameRect(menu.bitmap);
+	Menu_freeBackdrop();
+	Menu_motion_reset();
+	menu_pending_transition = 0;
 	SDL_Surface* backing = SDL_CreateRGBSurfaceWithFormat(0,DEVICE_WIDTH,DEVICE_HEIGHT,32,SDL_PIXELFORMAT_ARGB8888); 
 	
 
@@ -1596,8 +1840,10 @@ void Menu_loop(void) {
 	int status = STATUS_CONT; // TODO: no longer used?
 	int show_setting = 0;
 	int dirty = 1;
+	int redraw = 1;
 	int ignore_menu = 0;
 	int menu_start = 0;
+	SDL_Surface* chrome = NULL;
 
 	//set vid.blit to null for menu drawing no need for blitrender drawing
 	GFX_clearShaders();
@@ -1608,39 +1854,45 @@ void Menu_loop(void) {
 
 		PAD_poll();
 		
-		if (PAD_justPressed(BTN_UP)) {
+		if (PAD_justRepeated(BTN_UP)) {
 			selected -= 1;
 			if (selected<0) selected += MENU_ITEM_COUNT;
+			Menu_motion_begin(0, -1);
 			dirty = 1;
 		}
-		else if (PAD_justPressed(BTN_DOWN)) {
+		else if (PAD_justRepeated(BTN_DOWN)) {
 			selected += 1;
 			if (selected>=MENU_ITEM_COUNT) selected -= MENU_ITEM_COUNT;
+			Menu_motion_begin(0, 1);
 			dirty = 1;
 		}
-		else if (PAD_justPressed(BTN_LEFT)) {
+		else if (PAD_justRepeated(BTN_LEFT)) {
 			if (menu.total_discs>1 && selected==ITEM_CONT) {
 				menu.disc -= 1;
 				if (menu.disc<0) menu.disc += menu.total_discs;
+				Menu_motion_begin(-1, 0);
 				dirty = 1;
 				sprintf(disc_name, "Disc %i", menu.disc+1);
 			}
 			else if (selected==ITEM_SAVE || selected==ITEM_LOAD) {
 				menu.slot -= 1;
 				if (menu.slot<0) menu.slot += MENU_SLOT_COUNT;
+				Menu_motion_begin(-1, 0);
 				dirty = 1;
 			}
 		}
-		else if (PAD_justPressed(BTN_RIGHT)) {
+		else if (PAD_justRepeated(BTN_RIGHT)) {
 			if (menu.total_discs>1 && selected==ITEM_CONT) {
 				menu.disc += 1;
 				if (menu.disc==menu.total_discs) menu.disc -= menu.total_discs;
+				Menu_motion_begin(1, 0);
 				dirty = 1;
 				sprintf(disc_name, "Disc %i", menu.disc+1);
 			}
 			else if (selected==ITEM_SAVE || selected==ITEM_LOAD) {
 				menu.slot += 1;
 				if (menu.slot>=MENU_SLOT_COUNT) menu.slot -= MENU_SLOT_COUNT;
+				Menu_motion_begin(1, 0);
 				dirty = 1;
 			}
 		}
@@ -1688,7 +1940,15 @@ void Menu_loop(void) {
 					else {
 						int old_scaling = screen_scaling;
 						Options_updateVisibility();
+						if (CFG_getMenuTransitions()) {
+							GFX_beginSpringTransition();
+							menu_pending_transition = 1;
+						}
 						Menu_options(&options_menu);
+						if (CFG_getMenuTransitions()) {
+							GFX_beginSpringTransition();
+							menu_pending_transition = -1;
+						}
 						if (screen_scaling!=old_scaling) {
 							selectScaler(renderer.true_w,renderer.true_h,renderer.src_p);
 						
@@ -1713,47 +1973,74 @@ void Menu_loop(void) {
 		}
 
 		PWR_update(&dirty, &show_setting, Menu_beforeSleep, Menu_afterSleep);
-		if(dirty) {
-			GFX_clear(screen);
-			Neo_menu_fill(screen);
-			Neo_status_header(screen, "PAUSED", rom_name, show_setting);
 
-			if (show_setting && !GetHDMI()) NEO_blitHardwareHints(screen, show_setting);
-			else NEO_blitButtonGroup((char*[]){ BTN_SLEEP==BTN_POWER?"POWER":"MENU","SLEEP", NULL }, 0, screen, 0);
-			NEO_blitButtonGroup((char*[]){ "B","BACK", "A","OKAY", NULL }, 1, screen, 1);
+		int list_x = SCALE1(PADDING);
+		int list_w = screen->w - SCALE1(PADDING * 2);
+		int row_h = NEO_ROW_H;
+		bool show_preview = (selected == ITEM_SAVE || selected == ITEM_LOAD);
 
-			int list_x = SCALE1(PADDING);
-			int list_w = screen->w - SCALE1(PADDING * 2);
-			int row_h = NEO_ROW_H;
-			bool show_preview = (selected == ITEM_SAVE || selected == ITEM_LOAD);
+		int preview_w = SCALE1(140);
+		int preview_h = preview_w * 3 / 4;
+		int preview_card_h = preview_h + SCALE1(9);
+		int preview_x = screen->w - SCALE1(PADDING) - preview_w;
+		int preview_y = NEO_LIST_TOP;
+		if (show_preview) {
+			list_w = preview_x - list_x - SCALE1(12);
+		}
 
-			int preview_w = SCALE1(140);
-			int preview_h = preview_w * 3 / 4;
-			int preview_card_h = preview_h + SCALE1(9);
-			int preview_x = screen->w - SCALE1(PADDING) - preview_w;
-			int preview_y = NEO_LIST_TOP;
-			if (show_preview) {
-				list_w = preview_x - list_x - SCALE1(12);
-				Neo_slot_preview(screen, (SDL_Rect){preview_x, preview_y, preview_w, preview_card_h});
+		if (dirty || redraw || !Menu_surface_matches(chrome, screen)) {
+			if (dirty || !Menu_surface_matches(chrome, screen)) {
+				if (chrome && !Menu_surface_matches(chrome, screen)) {
+					SDL_FreeSurface(chrome);
+					chrome = NULL;
+				}
+				if (!chrome) chrome = Menu_create_surface(screen);
+				SDL_Surface* target = chrome ? chrome : screen;
+
+				Neo_menu_fill(target);
+				Neo_status_header(target, "PAUSED", rom_name, show_setting);
+
+				if (show_setting && !GetHDMI()) NEO_blitHardwareHints(target, show_setting);
+				else NEO_blitButtonGroup((char*[]){ BTN_SLEEP==BTN_POWER?"POWER":"MENU","SLEEP", NULL }, 0, target, 0);
+				NEO_blitButtonGroup((char*[]){ "B","BACK", "A","OKAY", NULL }, 1, target, 1);
+
+				if (show_preview) {
+					Neo_slot_preview(target, (SDL_Rect){preview_x, preview_y, preview_w, preview_card_h});
+				}
+
+				for (int i = 0; i < MENU_ITEM_COUNT; i++) {
+					if (i == selected) continue;
+					const char* value = NULL;
+					Neo_menu_row(target,
+						(SDL_Rect){list_x, NEO_LIST_TOP + i * row_h, list_w, row_h},
+						menu.items[i], value, false, 255);
+				}
+				dirty = 0;
 			}
 
-			for (int i = 0; i < MENU_ITEM_COUNT; i++) {
-				const char* value = NULL;
-				if (selected == i && i == ITEM_CONT && menu.total_discs > 1) value = disc_name;
-				Neo_menu_row(screen,
-					(SDL_Rect){list_x, NEO_LIST_TOP + i * row_h, list_w, row_h},
-					menu.items[i], value, i == selected);
-			}
+			if (chrome) SDL_BlitSurface(chrome, NULL, screen, NULL);
 
-			GFX_flip(screen);
-			dirty=0;
+			int dx = 0, dy = 0;
+			Menu_motion_offset(&dx, &dy);
+			int alpha = (int)(Menu_motion_text_mix() * 255.0f + 0.5f);
+			const char* value = NULL;
+			if (selected == ITEM_CONT && menu.total_discs > 1) value = disc_name;
+			Neo_menu_row(screen,
+				(SDL_Rect){list_x + dx, NEO_LIST_TOP + selected * row_h + dy, list_w, row_h},
+				menu.items[selected], value, true, alpha);
+
+			Menu_present(screen);
+			redraw = Menu_motion_active();
 		} else {
 			// please dont flip cause it will cause current_fps dip and audio is weird first seconds
+			redraw = 0;
 			GFX_delay();
 		}
 		hdmimon();
 	}
 	
+	if (chrome) SDL_FreeSurface(chrome);
+	Menu_freeBackdrop();
 	if(menu.bitmap) SDL_FreeSurface(menu.bitmap);
 	PAD_reset();
 
