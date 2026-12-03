@@ -1,10 +1,13 @@
 #include "neo.h"
+#include "config.h"
 #include <math.h>
 #include <time.h>
 #include <strings.h>
 
-// Central palette. Warm paper + saturated accents + one hard ink.
-static const uint32_t neo_palette[NEO_COUNT] = {
+// Central palettes. Light is warm paper + saturated accents + one hard ink.
+// Dark keeps the same brutalist hierarchy with deep accent cards and warm
+// off-white ink, so selected rows, headers and badges stay readable.
+static const uint32_t neo_light_palette[NEO_COUNT] = {
 	[NEO_BG]       = 0xf2ebddff,
 	[NEO_PAPER]    = 0xfff9eeff,
 	[NEO_INK]      = 0x141414ff,
@@ -21,9 +24,35 @@ static const uint32_t neo_palette[NEO_COUNT] = {
 	[NEO_BLACK]    = 0x000000ff,
 };
 
+static const uint32_t neo_dark_palette[NEO_COUNT] = {
+	[NEO_BG]       = 0x111114ff,
+	[NEO_PAPER]    = 0x1b1b20ff,
+	[NEO_INK]      = 0xf2eadfff,
+	[NEO_INK_SOFT] = 0xb8b0a4ff,
+	[NEO_YELLOW]   = 0x7a5e00ff,
+	[NEO_ORANGE]   = 0xa64d12ff,
+	[NEO_RED]      = 0xa33a42ff,
+	[NEO_BLUE]     = 0x4059b5ff,
+	[NEO_GREEN]    = 0x2b7b4fff,
+	[NEO_LILAC]    = 0x6a52a0ff,
+	[NEO_CYAN]     = 0x23736dff,
+	[NEO_MUTED]    = 0x3b3832ff,
+	[NEO_WHITE]    = 0xffffffff,
+	[NEO_BLACK]    = 0x000000ff,
+};
+
+static const uint32_t* neo_palette(void) {
+	return CFG_getDarkMode() ? neo_dark_palette : neo_light_palette;
+}
+
 uint32_t NEO_color(int role) {
-	if (role < 0 || role >= NEO_COUNT) return neo_palette[NEO_INK];
-	return neo_palette[role];
+	const uint32_t* palette = neo_palette();
+	if (role < 0 || role >= NEO_COUNT) return palette[NEO_INK];
+	return palette[role];
+}
+
+static uint32_t neo_shadow_color(void) {
+	return CFG_getDarkMode() ? NEO_color(NEO_BLACK) : NEO_color(NEO_INK);
 }
 
 SDL_Color NEO_sdl_color(int role) {
@@ -122,7 +151,7 @@ void NEO_round_card_flat(SDL_Surface* dst, SDL_Rect r, uint32_t fill, int border
 }
 
 void NEO_round_card(SDL_Surface* dst, SDL_Rect r, uint32_t fill, int border, int shadow, int radius) {
-	if (shadow > 0) NEO_round_shadow(dst, r, radius, shadow, shadow, NEO_color(NEO_INK));
+	if (shadow > 0) NEO_round_shadow(dst, r, radius, shadow, shadow, neo_shadow_color());
 	NEO_round_card_flat(dst, r, fill, border, radius);
 }
 

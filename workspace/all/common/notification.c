@@ -2,6 +2,7 @@
 #include "defines.h"
 #include "api.h"
 #include "config.h"
+#include "neo.h"
 #include <string.h>
 #include <stdio.h>
 
@@ -292,9 +293,7 @@ static void render_system_indicator(void) {
     int indicator_y = SCALE1(PADDING);
     
     // Create a temporary surface with the SAME format as gfx.screen
-    // This is critical because theme colors (THEME_COLOR2, etc.) were mapped
-    // using SDL_MapRGB(gfx.screen->format, ...), so they only work correctly
-    // on surfaces with that same pixel format.
+    // Keep the indicator on the same screen format as the rest of the UI.
     SDL_Surface* indicator_surface = GFX_createScreenFormatSurface(indicator_width, indicator_height);
     if (indicator_surface) {
         SDL_FillRect(indicator_surface, NULL, 0);
@@ -315,8 +314,8 @@ static void render_system_indicator(void) {
 // Render progress indicator pill (top-left)
 // Takes a snapshot of progress state to avoid holding the mutex during rendering.
 static void render_progress_indicator(const ProgressIndicatorState* snap) {
-	SDL_Color text_color = uintToColour(THEME_COLOR1_255);
-	SDL_Color bg_color_sdl = uintToColour(THEME_COLOR2_255);
+	SDL_Color text_color = uintToColour(NEO_color(NEO_INK));
+	SDL_Color bg_color_sdl = uintToColour(NEO_color(NEO_PAPER));
 	
 	// Format: "Title: Progress" or just "Title"
 	char progress_text[PROGRESS_TITLE_MAX + PROGRESS_STRING_MAX + 4];
@@ -383,8 +382,8 @@ static void render_progress_indicator(const ProgressIndicatorState* snap) {
 static void render_challenge_indicator(int count) {
 	if (count < 1) return;
 
-	SDL_Color text_color = uintToColour(THEME_COLOR1_255);
-	SDL_Color bg_color_sdl = uintToColour(THEME_COLOR2_255);
+	SDL_Color text_color = uintToColour(NEO_color(NEO_INK));
+	SDL_Color bg_color_sdl = uintToColour(NEO_color(NEO_PAPER));
 
 	// Trophy glyph size (the asset rect is already scaled to the device scale).
 	SDL_Rect trophy_rect;
@@ -420,7 +419,7 @@ static void render_challenge_indicator(int count) {
 	int content_x = notif_padding_x;
 	int icon_y = notif_padding_y + (content_h - icon_h) / 2;
 	GFX_blitAssetColor(ASSET_TROPHY, NULL, surface,
-	                   &(SDL_Rect){content_x, icon_y}, THEME_COLOR1_255);
+	                   &(SDL_Rect){content_x, icon_y}, NEO_color(NEO_INK));
 	content_x += icon_w + gap;
 
 	if (count > 1) {
@@ -486,7 +485,7 @@ static void render_notification_pill(Notification* n, int x, int y, SDL_Color te
         int wifi_size = SCALE1(12);
         int wifi_y = notif_padding_y + (text_h - wifi_size) / 2;
         GFX_blitAssetColor(ASSET_WIFI_OFF, NULL, notif_surface,
-                           &(SDL_Rect){content_x, wifi_y}, THEME_COLOR1_255);
+                           &(SDL_Rect){content_x, wifi_y}, NEO_color(NEO_INK));
         content_x += wifi_size + notif_icon_gap;
     }
     
@@ -506,8 +505,8 @@ static void render_notification_pill(Notification* n, int x, int y, SDL_Color te
 
 // Render notification stack (bottom-left, stacking upward)
 static void render_notification_stack(void) {
-    SDL_Color text_color = uintToColour(THEME_COLOR1_255);
-    SDL_Color bg_color_sdl = uintToColour(THEME_COLOR2_255);
+    SDL_Color text_color = uintToColour(NEO_color(NEO_INK));
+    SDL_Color bg_color_sdl = uintToColour(NEO_color(NEO_PAPER));
     
     int base_x = notif_margin;
     int base_y = screen_height - notif_margin;

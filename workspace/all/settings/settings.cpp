@@ -413,7 +413,7 @@ int main(int argc, char *argv[])
         ctx.show_setting = 0;
         GFX_UI_NEO = 1;
         ctx.screen = GFX_init(MODE_MAIN);
-        GFX_setClearColor(0xfff2ebddU);
+        GFX_setClearColor(0xff000000U | (NEO_color(NEO_BG) >> 8));
         SDL_Surface* neo_bg = NEO_make_background(ctx.screen->w, ctx.screen->h);
         PAD_init();
         PWR_init();
@@ -438,46 +438,6 @@ int main(int argc, char *argv[])
             tz_labels.push_back(std::string(timezones[i]));
         }
 
-        // Factory helpers to avoid repeating identical lambda boilerplate for each picker.
-        // Editing an individual color detaches from any predefined palette ("Custom").
-        auto makeColorSetter = [](int id) -> ValueSetCallback {
-            return [id](const std::any &v){ CFG_setColor(id, std::any_cast<uint32_t>(v)); CFG_clearPalette(); };
-        };
-        auto makeColorOpener = [](ColorPickerMenu *picker, int id, std::string name) -> MenuListCallback {
-            return [picker, id, name](AbstractMenuItem &item) -> InputReactionHint {
-                picker->reset(CFG_getColor(id), buildColorPresets(id), name);
-                return DeferToSubmenu(item);
-            };
-        };
-        auto makeColorGetter = [](int id) -> ValueGetCallback {
-            return [id]() -> std::any { return CFG_getColor(id); };
-        };
-        auto makeColorResetter = [](int id, uint32_t defaultColor) -> ValueResetCallback {
-            return [id, defaultColor]() { CFG_setColor(id, defaultColor); CFG_clearPalette(); };
-        };
-
-        // Pre-create one RGBA picker per color setting (reused across opens)
-        std::vector<std::unique_ptr<ColorPickerMenu>> pickers;
-        pickers.reserve(std::size(g_colorDefs));
-        for (const auto &def : g_colorDefs)
-            pickers.push_back(std::make_unique<ColorPickerMenu>(
-                CFG_getColor(def.id), makeColorSetter(def.id), buildColorPresets(def.id), def.name));
-
-        // Build color MenuItems (loop order = g_colorDefs order = display order)
-        std::vector<AbstractMenuItem *> colorMenuItems;
-        colorMenuItems.reserve(std::size(g_colorDefs));
-        for (int i = 0; i < (int)std::size(g_colorDefs); i++)
-        {
-            const auto &def = g_colorDefs[i];
-            ColorPickerMenu *picker = pickers[i].get();
-            colorMenuItems.push_back(new MenuItem{
-                ListItemType::Color, def.name, def.desc, colors, color_strings,
-                makeColorGetter(def.id),
-                makeColorSetter(def.id),
-                makeColorResetter(def.id, def.defaultColor),
-                makeColorOpener(picker, def.id, def.name), picker});
-        }
-
         std::vector<AbstractMenuItem *> appearanceItems;
         auto fonts = enumerateFonts();
         std::vector<std::any> font_values;
@@ -486,6 +446,10 @@ int main(int argc, char *argv[])
             font_values.push_back(f.filename);
             font_labels.push_back(f.label);
         }
+        appearanceItems.push_back(new MenuItem{ListItemType::Generic, "Dark mode", "Use the dark Neo palette across the UI", {false, true}, on_off,
+            []() -> std::any { return CFG_getDarkMode(); },
+            [](const std::any &value) { CFG_setDarkMode(std::any_cast<bool>(value)); },
+            []() { CFG_setDarkMode(CFG_DEFAULT_DARKMODE); }});
         appearanceItems.push_back(new MenuItem{ListItemType::Generic, "Font", "The font to render all UI text.", font_values, font_labels,
             []() -> std::any { return std::string(CFG_getFontFile()); },
             [](const std::any &value) { CFG_setFontFile(std::any_cast<std::string>(value).c_str()); },
@@ -494,9 +458,9 @@ int main(int argc, char *argv[])
             []() -> std::any { return CFG_getFontStyle(); },
             [](const std::any &value) { CFG_setFontStyle(std::any_cast<int>(value)); },
             []() { CFG_setFontStyle(CFG_DEFAULT_FONT_STYLE); }});
-        appearanceItems.push_back(buildPaletteMenuItem());
-        for (auto *item : colorMenuItems)
-            appearanceItems.push_back(item);
+        // Custom palette/color controls are parked while the Neo light/dark
+        // themes own the appearance. The palette backend remains available for
+        // user palette files and a future advanced color editor.
         appearanceItems.push_back(new MenuItem{ListItemType::Generic, "Show battery percentage", "Show battery level as percent in the status pill", {false, true}, on_off,
             []() -> std::any { return CFG_getShowBatteryPercent(); },
             [](const std::any &value) { CFG_setShowBatteryPercent(std::any_cast<bool>(value)); },

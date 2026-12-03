@@ -15,6 +15,19 @@ launcher.
   `settings.cpp`, `wifimenu.cpp`, `btmenu.cpp`
 - Built-in colour preset: `skeleton/SYSTEM/res/palettes/Neo.txt`
 
+## Themes
+
+- Settings > Appearance > **Dark mode** switches the shared Neo palette at
+  runtime. `NEO_color` reads `CFG_getDarkMode()`, so NextUI, Settings, the
+  in-game pause menus, notifications and screen transitions all follow without
+  per-screen theme code.
+- Light keeps cream paper, near-black ink and saturated accents. Dark uses a
+  near-black canvas, warm off-white ink and deep accent cards so selected rows,
+  headers and button badges keep their contrast; card shadows switch to black.
+- The old per-colour custom palette editor is parked from Appearance while the
+  light/dark themes own the look. The palette-file backend remains in place for
+  a future advanced editor.
+
 ## Type system
 
 - Display / cover titles: **Archivo Black** (`font-display.ttf`, OFL).

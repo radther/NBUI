@@ -132,6 +132,7 @@ typedef struct
 	bool showBatteryPercent;
 	bool showMenuAnimations;
 	int showMenuTransitions; // 0=off, 1=snappy, 2=comfy
+	bool darkMode;
 	bool showRecents;
 	bool showTools;
 	bool showCollections;
@@ -222,6 +223,7 @@ typedef struct
 #define CFG_DEFAULT_SHOWBATTERYPERCENT false
 #define CFG_DEFAULT_SHOWMENUANIMATIONS true
 #define CFG_DEFAULT_SHOWMENUTRANSITIONS TRANSITION_SNAPPY
+#define CFG_DEFAULT_DARKMODE false
 #define CFG_DEFAULT_SHOWRECENTS true
 #define CFG_DEFAULT_SHOWCOLLECTIONS true
 #define CFG_DEFAULT_SHOWGAMEART true
@@ -346,6 +348,9 @@ void CFG_setMenuAnimations(bool show);
 // Menu transition mode: TRANSITION_OFF, TRANSITION_SNAPPY, TRANSITION_COMFY.
 int CFG_getMenuTransitions(void);
 void CFG_setMenuTransitions(int mode);
+// Use the dark Neo palette across the UI.
+bool CFG_getDarkMode(void);
+void CFG_setDarkMode(bool dark);
 // Set thumbnail rounding radius.
 int CFG_getThumbnailRadius(void);
 void CFG_setThumbnailRadius(int radius);

@@ -54,6 +54,7 @@ void CFG_defaults(NextUISettings *cfg)
         .showBatteryPercent = CFG_DEFAULT_SHOWBATTERYPERCENT,
         .showMenuAnimations = CFG_DEFAULT_SHOWMENUANIMATIONS,
         .showMenuTransitions = CFG_DEFAULT_SHOWMENUTRANSITIONS,
+        .darkMode = CFG_DEFAULT_DARKMODE,
         .showRecents = CFG_DEFAULT_SHOWRECENTS,
         .showTools = CFG_DEFAULT_SHOWTOOLS,
         .showCollections = CFG_DEFAULT_SHOWCOLLECTIONS,
@@ -264,6 +265,11 @@ void CFG_init(FontLoad_callback_t cb, ColorSet_callback_t ccb)
             {
                 // Old bool values (0/1) map directly: 0=off, 1=snappy.
                 CFG_setMenuTransitions(temp_value);
+                continue;
+            }
+            if (sscanf(line, "darkmode=%i", &temp_value) == 1)
+            {
+                CFG_setDarkMode((bool)temp_value);
                 continue;
             }
             if (sscanf(line, "recents=%i", &temp_value) == 1)
@@ -837,6 +843,19 @@ void CFG_setMenuTransitions(int mode)
 {
     settings.showMenuTransitions = mode;
     CFG_sync();
+}
+
+bool CFG_getDarkMode(void)
+{
+    return settings.darkMode;
+}
+
+void CFG_setDarkMode(bool dark)
+{
+    settings.darkMode = dark;
+    CFG_sync();
+    if (settings.onColorSet)
+        settings.onColorSet();
 }
 
 int CFG_getThumbnailRadius(void)
@@ -1433,6 +1452,10 @@ void CFG_get(const char *key, char *value)
     {
         sprintf(value, "%i", CFG_getMenuTransitions());
     }
+    else if (strcmp(key, "darkmode") == 0)
+    {
+        sprintf(value, "%i", (int)CFG_getDarkMode());
+    }
     else if (strcmp(key, "recents") == 0)
     {
         sprintf(value, "%i", CFG_getShowRecents());
@@ -1674,6 +1697,7 @@ void CFG_sync(void)
     fprintf(file, "batteryperc=%i\n", settings.showBatteryPercent);
     fprintf(file, "menuanim=%i\n", settings.showMenuAnimations);
     fprintf(file, "menutransitions=%i\n", settings.showMenuTransitions);
+    fprintf(file, "darkmode=%i\n", settings.darkMode);
     fprintf(file, "recents=%i\n", settings.showRecents);
     fprintf(file, "tools=%i\n", settings.showTools);
 	fprintf(file, "collections=%i\n", settings.showCollections);
@@ -1749,6 +1773,7 @@ void CFG_print(void)
     printf("\t\"batteryperc\": %i,\n", settings.showBatteryPercent);
     printf("\t\"menuanim\": %i,\n", settings.showMenuAnimations);
     printf("\t\"menutransitions\": %i,\n", settings.showMenuTransitions);
+    printf("\t\"darkmode\": %i,\n", settings.darkMode);
     printf("\t\"recents\": %i,\n", settings.showRecents);
     printf("\t\"tools\": %i,\n", settings.showTools);
 	printf("\t\"collections\": %i,\n", settings.showCollections);

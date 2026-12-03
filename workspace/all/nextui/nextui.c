@@ -1826,7 +1826,7 @@ static void Neo_art_frame(SDL_Surface* dst, SDL_Rect art) {
 	int gap = SCALE1(4);
 	int shadow = Neo_shadow();
 	SDL_Rect frame = {art.x - b - gap, art.y - b - gap, art.w + (b + gap) * 2, art.h + (b + gap) * 2};
-	NEO_round_shadow(dst, frame, NEO_RADIUS, shadow, shadow, Neo_ink());
+	NEO_round_shadow(dst, frame, NEO_RADIUS, shadow, shadow, NEO_color(NEO_BLACK));
 	NEO_card_flat(dst, frame, Neo_paper(), b);
 }
 
@@ -2535,7 +2535,7 @@ int main (int argc, char *argv[]) {
 
 	GFX_UI_NEO = 1;
 	screen = GFX_init(MODE_MAIN);
-	GFX_setClearColor(0xfff2ebddU);
+	GFX_setClearColor(0xff000000U | (NEO_color(NEO_BG) >> 8));
 	neo_bg = NEO_make_background(screen->w, screen->h);
 // LOG_info("- graphics init: %lu\n", SDL_GetTicks() - main_begin);
 
