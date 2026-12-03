@@ -289,7 +289,8 @@ PairableItem::PairableItem(BT_device d, MenuList* submenu)
 
 void PairableItem::drawCustomItem(SDL_Surface *surface, const SDL_Rect &dst, const AbstractMenuItem &item, bool selected) const
 {
-    SDL_Color text_color = NEO_sdl_color(NEO_INK);
+    SDL_Color text_color = NEO_sdl_color(selected ? NEO_ACCENT_INK : NEO_INK);
+    uint32_t icon_color = NEO_color(selected ? NEO_ACCENT_INK : NEO_INK);
     SDL_Surface *text;
 
     // hack - this should be correlated to max_width
@@ -303,7 +304,7 @@ void PairableItem::drawCustomItem(SDL_Surface *surface, const SDL_Rect &dst, con
         int ix = dst.x + dst.w - SCALE1(OPTION_PADDING + rect.w);
         int y = dst.y + SCALE1(BUTTON_SIZE - rect.h) / 2;
         SDL_Rect tgt{ix, y};
-        GFX_blitAssetColor(asset, NULL, surface, &tgt, NEO_color(NEO_INK));
+        GFX_blitAssetColor(asset, NULL, surface, &tgt, icon_color);
     }
 
 
@@ -318,7 +319,8 @@ PairedItem::PairedItem(BT_devicePaired d, MenuList* submenu)
 
 void PairedItem::drawCustomItem(SDL_Surface *surface, const SDL_Rect &dst, const AbstractMenuItem &item, bool selected) const
 {
-    SDL_Color text_color = NEO_sdl_color(NEO_INK);
+    SDL_Color text_color = NEO_sdl_color(selected ? NEO_ACCENT_INK : NEO_INK);
+    uint32_t icon_color = NEO_color(selected ? NEO_ACCENT_INK : NEO_INK);
     SDL_Surface *text;
 
     // hack - this should be correlated to max_width
@@ -335,7 +337,7 @@ void PairedItem::drawCustomItem(SDL_Surface *surface, const SDL_Rect &dst, const
     int ix = dst.x + dst.w - SCALE1(OPTION_PADDING + rect.w);
     int y = dst.y + SCALE1(BUTTON_SIZE - rect.h) / 2;
     SDL_Rect tgt{ix, y};
-    GFX_blitAssetColor(asset, NULL, surface, &tgt, NEO_color(NEO_INK));
+    GFX_blitAssetColor(asset, NULL, surface, &tgt, icon_color);
 
     // connected
     if(dev.is_connected) {
@@ -343,7 +345,7 @@ void PairedItem::drawCustomItem(SDL_Surface *surface, const SDL_Rect &dst, const
         ix = ix - SCALE1(OPTION_PADDING + rect.w);
         int y = dst.y + SCALE1(BUTTON_SIZE - rect.h) / 2;
         SDL_Rect tgt{ix, y};
-        GFX_blitAssetColor(ASSET_CHECKCIRCLE, NULL, surface, &tgt, NEO_color(NEO_INK));
+        GFX_blitAssetColor(ASSET_CHECKCIRCLE, NULL, surface, &tgt, icon_color);
     }
     // bonded
     else if(dev.is_bonded) {
@@ -351,7 +353,7 @@ void PairedItem::drawCustomItem(SDL_Surface *surface, const SDL_Rect &dst, const
         ix = ix - SCALE1(OPTION_PADDING + rect.w + 2);
         int y = dst.y + SCALE1(BUTTON_SIZE - rect.h) / 2;
         SDL_Rect tgt{ix, y};
-        GFX_blitAssetColor(ASSET_LOCK, NULL, surface, &tgt, NEO_color(NEO_INK));
+        GFX_blitAssetColor(ASSET_LOCK, NULL, surface, &tgt, icon_color);
     }
 
 

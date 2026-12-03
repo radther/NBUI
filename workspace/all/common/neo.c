@@ -22,24 +22,30 @@ static const uint32_t neo_light_palette[NEO_COUNT] = {
 	[NEO_MUTED]    = 0xd8cfc0ff,
 	[NEO_WHITE]    = 0xffffffff,
 	[NEO_BLACK]    = 0x000000ff,
+	[NEO_ACCENT_INK] = 0x141414ff,
 };
 
 static const uint32_t neo_dark_palette[NEO_COUNT] = {
-	[NEO_BG]       = 0x111114ff,
-	[NEO_PAPER]    = 0x1b1b20ff,
-	[NEO_INK]      = 0xf2eadfff,
-	[NEO_INK_SOFT] = 0xb8b0a4ff,
-	[NEO_YELLOW]   = 0x7a5e00ff,
-	[NEO_ORANGE]   = 0xa64d12ff,
-	[NEO_RED]      = 0xa33a42ff,
-	[NEO_BLUE]     = 0x4059b5ff,
-	[NEO_GREEN]    = 0x2b7b4fff,
-	[NEO_LILAC]    = 0x6a52a0ff,
-	[NEO_CYAN]     = 0x23736dff,
-	[NEO_MUTED]    = 0x3b3832ff,
+	[NEO_BG]       = 0x181a21ff,
+	[NEO_PAPER]    = 0x232630ff,
+	[NEO_INK]      = 0xeceef2ff,
+	[NEO_INK_SOFT] = 0xa9aeb8ff,
+	[NEO_YELLOW]   = 0xf2d05aff,
+	[NEO_ORANGE]   = 0xf08a4bff,
+	[NEO_RED]      = 0xff5c5cff,
+	[NEO_BLUE]     = 0x6e8bffff,
+	[NEO_GREEN]    = 0xa8e06aff,
+	[NEO_LILAC]    = 0xc3a6ffff,
+	[NEO_CYAN]     = 0x67e0d0ff,
+	[NEO_MUTED]    = 0x454a57ff,
 	[NEO_WHITE]    = 0xffffffff,
 	[NEO_BLACK]    = 0x000000ff,
+	[NEO_ACCENT_INK] = 0x15161aff,
 };
+
+static uint32_t neo_accent_ink(void) {
+	return NEO_color(NEO_ACCENT_INK);
+}
 
 static const uint32_t* neo_palette(void) {
 	return CFG_getDarkMode() ? neo_dark_palette : neo_light_palette;
@@ -434,7 +440,7 @@ static void neo_chip(SDL_Surface* dst, int x, int y, int w, int h, const char* h
 	else if (!strcasecmp(button, "Y")) accent = NEO_color(NEO_YELLOW);
 	else if (!strcasecmp(button, "POWER")) accent = NEO_color(NEO_ORANGE);
 	NEO_card_flat(dst, (SDL_Rect){bx, by, badge_w, badge_h}, accent, MAX(2, SCALE1(1)));
-	NEO_text(dst, font.neoBold, button, bx, by + (badge_h - TTF_FontHeight(font.neoBold)) / 2, badge_w, neo_ink(), 0);
+	NEO_text(dst, font.neoBold, button, bx, by + (badge_h - TTF_FontHeight(font.neoBold)) / 2, badge_w, neo_accent_ink(), 0);
 	int tx = bx + badge_w + gap;
 	NEO_text(dst, font.neoSmall, hint, tx, y + (h - TTF_FontHeight(font.neoSmall)) / 2, w - (tx - x) - gap, neo_ink(), 0);
 }
@@ -489,8 +495,8 @@ void NEO_header(SDL_Surface* dst, const char* kicker, const char* title, int max
 	NEO_card(dst, card, NEO_color(NEO_ROLE_HEADER), border, shadow);
 	char short_title[256];
 	GFX_truncateText(font.display, title, short_title, w - inner * 2, 0);
-	NEO_text(dst, font.label, kicker, x + inner, pad + SCALE1(2), w - inner * 2, neo_ink(), -1);
-	NEO_text(dst, font.display, short_title, x + inner, pad + SCALE1(11), w - inner * 2, neo_ink(), -1);
+	NEO_text(dst, font.label, kicker, x + inner, pad + SCALE1(2), w - inner * 2, neo_accent_ink(), -1);
+	NEO_text(dst, font.display, short_title, x + inner, pad + SCALE1(11), w - inner * 2, neo_accent_ink(), -1);
 
 	// A small bordered sticker, not a full-height stripe.
 	int tab = SCALE1(7);

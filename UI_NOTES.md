@@ -22,8 +22,10 @@ launcher.
   in-game pause menus, notifications and screen transitions all follow without
   per-screen theme code.
 - Light keeps cream paper, near-black ink and saturated accents. Dark uses a
-  near-black canvas, warm off-white ink and deep accent cards so selected rows,
-  headers and button badges keep their contrast; card shadows switch to black.
+  dark blue-gray canvas, warm off-white ink and bright accent cards. Selected
+  rows, headers and badges switch to a dedicated dark accent ink so yellow,
+  green, coral and orange fills stay vivid without losing contrast; card
+  shadows switch to black.
 - The old per-colour custom palette editor is parked from Appearance while the
   light/dark themes own the look. The palette-file backend remains in place for
   a future advanced editor.

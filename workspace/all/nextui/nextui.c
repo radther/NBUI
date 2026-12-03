@@ -1877,8 +1877,9 @@ static void Neo_poster(SDL_Surface* dst, SDL_Rect r, const char* kicker, const c
 	char num[8];
 	snprintf(num, sizeof(num), "%02d", index + 1);
 	int num_w = NEO_text_width(font.display, num);
-	NEO_text(dst, font.display, num, r.x + r.w - pad - num_w, r.y + pad - SCALE1(2), num_w, Neo_ink(), 1);
-	NEO_text(dst, font.label, kicker, r.x + pad, r.y + pad, r.w - pad * 2 - num_w - SCALE1(2), Neo_ink(), -1);
+	uint32_t poster_ink = NEO_color(NEO_ACCENT_INK);
+	NEO_text(dst, font.display, num, r.x + r.w - pad - num_w, r.y + pad - SCALE1(2), num_w, poster_ink, 1);
+	NEO_text(dst, font.label, kicker, r.x + pad, r.y + pad, r.w - pad * 2 - num_w - SCALE1(2), poster_ink, -1);
 
 	char title_buf[256];
 	Neo_wrap_title(font.poster, title, r.w - pad * 2, title_buf, sizeof(title_buf));
@@ -1893,7 +1894,7 @@ static void Neo_poster(SDL_Surface* dst, SDL_Rect r, const char* kicker, const c
 	int line_h = TTF_FontHeight(font.poster) + SCALE1(2);
 	int title_y = r.y + SCALE1(24);
 	for (int i = 0; i < line_count; i++)
-		NEO_text(dst, font.poster, lines[i], r.x + pad, title_y + i * line_h, r.w - pad * 2, Neo_ink(), -1);
+		NEO_text(dst, font.poster, lines[i], r.x + pad, title_y + i * line_h, r.w - pad * 2, poster_ink, -1);
 
 	// A monogram sticker gives the cover a focal point instead of a blank middle.
 	int sticker = SCALE1(34);
@@ -1904,8 +1905,8 @@ static void Neo_poster(SDL_Surface* dst, SDL_Rect r, const char* kicker, const c
 	NEO_text(dst, font.display, letter, sx, sy + (sticker - TTF_FontHeight(font.display)) / 2, sticker, Neo_ink(), 0);
 
 	int bottom = r.y + r.h - pad - SCALE1(9);
-	NEO_text(dst, font.label, "NEXTUI", r.x, bottom - SCALE1(24), r.w, Neo_ink(), 0);
-	NEO_fill(dst, (SDL_Rect){r.x + pad, bottom - SCALE1(4), r.w - pad * 2, MAX(2, SCALE1(1))}, Neo_ink());
+	NEO_text(dst, font.label, "NEXTUI", r.x, bottom - SCALE1(24), r.w, poster_ink, 0);
+	NEO_fill(dst, (SDL_Rect){r.x + pad, bottom - SCALE1(4), r.w - pad * 2, MAX(2, SCALE1(1))}, poster_ink);
 
 	SDL_Rect chip = {r.x + pad, bottom, NEO_text_width(font.label, meta) + SCALE1(7), SCALE1(9)};
 	NEO_card_flat(dst, chip, Neo_paper(), MAX(2, SCALE1(1)));
@@ -2073,7 +2074,7 @@ static void Neo_render_pill(const char* entry_name, int card_w, int card_h, bool
 		char fitted[256];
 		Neo_fit_text(font.neoBold, entry_name, fitted, text_w);
 		int ty = (card_h - TTF_FontHeight(font.neoBold)) / 2;
-		NEO_text(globalpill_text, font.neoBold, fitted, SCALE1(8), ty, text_w, Neo_ink(), -1);
+		NEO_text(globalpill_text, font.neoBold, fitted, SCALE1(8), ty, text_w, NEO_color(NEO_ACCENT_INK), -1);
 	}
 	neo_pill_text_start = SDL_GetTicks();
 	neo_pill_text_fade = fade_text ? 1 : 0;
@@ -3000,6 +3001,7 @@ int main (int argc, char *argv[]) {
 						int y = top_y + (selected ? qm_shake_y : 0);
 						uint32_t accent = Neo_accent_for(item->name, c);
 						uint32_t fill = selected ? accent : Neo_paper();
+						uint32_t fg = selected ? NEO_color(NEO_ACCENT_INK) : Neo_ink();
 						NEO_card(screen, (SDL_Rect){x, y, top_size, top_size}, fill, border, shadow);
 						if (!selected) {
 							int inset = border + SCALE1(3);
@@ -3008,10 +3010,10 @@ int main (int argc, char *argv[]) {
 						SDL_Surface* bmp = Neo_get_icon(item->name);
 						if (bmp) {
 							int icon_y = y + (top_size - SCALE1(FONT_TINY + BUTTON_MARGIN) - bmp->h) / 2;
-							GFX_blitSurfaceColor(bmp, NULL, screen, &(SDL_Rect){x + (top_size - bmp->w) / 2, icon_y}, Neo_ink());
+							GFX_blitSurfaceColor(bmp, NULL, screen, &(SDL_Rect){x + (top_size - bmp->w) / 2, icon_y}, fg);
 						}
 						int label_y = y + top_size - TTF_FontHeight(font.neoSmall) - SCALE1(7);
-						NEO_text(screen, font.neoSmall, item->name, x, label_y, top_size, Neo_ink(), 0);
+						NEO_text(screen, font.neoSmall, item->name, x, label_y, top_size, fg, 0);
 					}
 
 					int action_size = SCALE1(32);
@@ -3032,6 +3034,7 @@ int main (int argc, char *argv[]) {
 						int y = action_y + (selected ? qm_shake_y : 0);
 						uint32_t accent = Neo_accent_for(item->name, c);
 						uint32_t fill = selected ? accent : Neo_paper();
+						uint32_t fg = selected ? NEO_color(NEO_ACCENT_INK) : Neo_ink();
 						NEO_card(screen, (SDL_Rect){x, y, action_size, action_size}, fill, border, shadow);
 
 						int asset = ASSET_SETTINGS;
@@ -3044,8 +3047,8 @@ int main (int argc, char *argv[]) {
 						else if (!strcmp(item->name, "Pak Store")) asset = ASSET_STORE;
 						SDL_Rect ar;
 						GFX_assetRect(asset, &ar);
-						GFX_blitAssetColor(asset, NULL, screen, &(SDL_Rect){x + (action_size - ar.w) / 2, y + (action_size - ar.h) / 2 - SCALE1(5)}, Neo_ink());
-						NEO_text(screen, font.label, Neo_short_action(item->name), x, y + action_size - TTF_FontHeight(font.label) - SCALE1(4), action_size, Neo_ink(), 0);
+						GFX_blitAssetColor(asset, NULL, screen, &(SDL_Rect){x + (action_size - ar.w) / 2, y + (action_size - ar.h) / 2 - SCALE1(5)}, fg);
+						NEO_text(screen, font.label, Neo_short_action(item->name), x, y + action_size - TTF_FontHeight(font.label) - SCALE1(4), action_size, fg, 0);
 					}
 				}
 				lastScreen = SCREEN_QUICKMENU;
@@ -3081,8 +3084,8 @@ int main (int argc, char *argv[]) {
 					if(recents->count > 1) {
 						SDL_Rect lb = {sw_pad, screen->h / 2 - sw_side / 2, sw_side, sw_side};
 						SDL_Rect rb = {screen->w - sw_pad - sw_side, lb.y, sw_side, sw_side};
-						NEO_badge(screen, font.neoBold, lb, "<", NEO_color(NEO_LILAC), Neo_ink(), Neo_border(), Neo_shadow());
-						NEO_badge(screen, font.neoBold, rb, ">", NEO_color(NEO_LILAC), Neo_ink(), Neo_border(), Neo_shadow());
+						NEO_badge(screen, font.neoBold, lb, "<", NEO_color(NEO_LILAC), NEO_color(NEO_ACCENT_INK), Neo_border(), Neo_shadow());
+						NEO_badge(screen, font.neoBold, rb, ">", NEO_color(NEO_LILAC), NEO_color(NEO_ACCENT_INK), Neo_border(), Neo_shadow());
 					}
 
 					Neo_blitButtonGroup((char*[]){ "B","BACK", NULL }, 0, screen, 0);

@@ -457,14 +457,16 @@ static void Neo_menu_row(SDL_Surface* dst, SDL_Rect r, const char* label, const 
 
 	char fitted[256];
 	GFX_truncateText(label_font, label, fitted, label_w, 0);
+	uint32_t label_color = NEO_color(selected ? NEO_ACCENT_INK : NEO_INK);
+	uint32_t value_color = NEO_color(selected ? NEO_ACCENT_INK : NEO_INK_SOFT);
 	Neo_text_alpha(dst, label_font, fitted, r.x + pad,
-		r.y + (r.h - TTF_FontHeight(label_font)) / 2, label_w, NEO_color(NEO_INK), -1, text_alpha);
+		r.y + (r.h - TTF_FontHeight(label_font)) / 2, label_w, label_color, -1, text_alpha);
 
 	if (value_w) {
 		Neo_text_alpha(dst, font.neoSmall, value_fit,
 			r.x + r.w - pad - value_w,
 			r.y + (r.h - TTF_FontHeight(font.neoSmall)) / 2,
-			value_w, NEO_color(selected ? NEO_INK : NEO_INK_SOFT), 1, text_alpha);
+			value_w, value_color, 1, text_alpha);
 	}
 }
 
@@ -675,7 +677,7 @@ static void Neo_achievement_row(SDL_Surface* dst, SDL_Rect r,
 			MAX(3, SCALE1(1)), MAX(5, SCALE1(2)));
 	}
 
-	uint32_t icon_color = NEO_color(selected ? NEO_INK : NEO_INK_SOFT);
+	uint32_t icon_color = NEO_color(selected ? NEO_ACCENT_INK : NEO_INK_SOFT);
 	int x = r.x + pad;
 	SDL_Surface* badge = RA_Badges_get(ach->badge_name, !ach->unlocked);
 	if (badge) {
@@ -712,11 +714,11 @@ static void Neo_achievement_row(SDL_Surface* dst, SDL_Rect r,
 	GFX_truncateText(font.neo, ach->title, fitted, title_w, 0);
 	Neo_text_alpha(dst, selected ? font.neoBold : font.neo, fitted,
 		x, r.y + (r.h - TTF_FontHeight(font.neo)) / 2, title_w,
-		NEO_color(NEO_INK), -1, text_alpha);
+		NEO_color(selected ? NEO_ACCENT_INK : NEO_INK), -1, text_alpha);
 	Neo_text_alpha(dst, font.neoBold, arrow,
 		r.x + r.w - pad - arrow_w,
 		r.y + (r.h - TTF_FontHeight(font.neoBold)) / 2,
-		arrow_w, NEO_color(selected ? NEO_INK : NEO_INK_SOFT), 1, text_alpha);
+		arrow_w, NEO_color(selected ? NEO_ACCENT_INK : NEO_INK_SOFT), 1, text_alpha);
 }
 
 static int OptionAchievements_showDetail(MenuList* list, int i) {

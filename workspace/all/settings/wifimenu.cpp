@@ -239,7 +239,8 @@ NetworkItem::NetworkItem(WIFI_network n, bool connected, MenuList* submenu)
 
 void NetworkItem::drawCustomItem(SDL_Surface *surface, const SDL_Rect &dst, const AbstractMenuItem &item, bool selected) const
 {
-    SDL_Color text_color = NEO_sdl_color(NEO_INK);
+    SDL_Color text_color = NEO_sdl_color(selected ? NEO_ACCENT_INK : NEO_INK);
+    uint32_t icon_color = NEO_color(selected ? NEO_ACCENT_INK : NEO_INK);
     SDL_Surface *text;
 
     // hack - this should be correlated to max_width
@@ -255,7 +256,7 @@ void NetworkItem::drawCustomItem(SDL_Surface *surface, const SDL_Rect &dst, cons
     int ix = dst.x + dst.w - SCALE1(OPTION_PADDING + rect.w);
     int y = dst.y + SCALE1(BUTTON_SIZE - rect.h) / 2;
     SDL_Rect tgt{ix, y};
-    GFX_blitAssetColor(asset, NULL, surface, &tgt, NEO_color(NEO_INK));
+    GFX_blitAssetColor(asset, NULL, surface, &tgt, icon_color);
 
     // connected
     if(connected) {
@@ -263,7 +264,7 @@ void NetworkItem::drawCustomItem(SDL_Surface *surface, const SDL_Rect &dst, cons
         ix = ix - SCALE1(OPTION_PADDING + rect.w);
         int y = dst.y + SCALE1(BUTTON_SIZE - rect.h) / 2;
         SDL_Rect tgt{ix, y};
-        GFX_blitAssetColor(ASSET_CHECKCIRCLE, NULL, surface, &tgt, NEO_color(NEO_INK));
+        GFX_blitAssetColor(ASSET_CHECKCIRCLE, NULL, surface, &tgt, icon_color);
     }
     // encrypted
     else if(net.security != SECURITY_NONE) {
@@ -271,7 +272,7 @@ void NetworkItem::drawCustomItem(SDL_Surface *surface, const SDL_Rect &dst, cons
         ix = ix - SCALE1(OPTION_PADDING + rect.w + 2);
         int y = dst.y + SCALE1(BUTTON_SIZE - rect.h) / 2;
         SDL_Rect tgt{ix, y};
-        GFX_blitAssetColor(ASSET_LOCK, NULL, surface, &tgt, NEO_color(NEO_INK));
+        GFX_blitAssetColor(ASSET_LOCK, NULL, surface, &tgt, icon_color);
     }
 
 

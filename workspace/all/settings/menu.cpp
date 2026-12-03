@@ -604,11 +604,11 @@ void MenuList::draw(SDL_Surface *surface, const SDL_Rect &dst, const SDL_Rect &d
 
             if (scope.start > 0) {
                 SDL_Rect up = {rect.x, rect.y - SCALE1(PADDING), rect.w, SCALE1(12)};
-                NEO_badge(surface, font.label, up, "UP", NEO_color(NEO_YELLOW), NEO_color(NEO_INK), 2, 2);
+                NEO_badge(surface, font.label, up, "UP", NEO_color(NEO_YELLOW), NEO_color(NEO_ACCENT_INK), 2, 2);
             }
             if (scope.end < scope.count) {
                 SDL_Rect down = {rect.x, rect.y + rect.h + SCALE1(SCROLL_HEIGHT) / 2, rect.w, SCALE1(12)};
-                NEO_badge(surface, font.label, down, "DOWN", NEO_color(NEO_YELLOW), NEO_color(NEO_INK), 2, 2);
+                NEO_badge(surface, font.label, down, "DOWN", NEO_color(NEO_YELLOW), NEO_color(NEO_ACCENT_INK), 2, 2);
             }
         }
 
@@ -718,7 +718,7 @@ void MenuList::drawList(SDL_Surface *surface, const SDL_Rect &dst, const SDL_Rec
 
 void MenuList::drawListItem(SDL_Surface *surface, const SDL_Rect &dst, const AbstractMenuItem &item, bool selected)
 {
-    SDL_Color text_color = NEO_sdl_color(NEO_INK);
+    SDL_Color text_color = NEO_sdl_color(selected ? NEO_ACCENT_INK : NEO_INK);
     SDL_Surface *text;
     neoRow(surface, dst, selected, NEO_BLUE);
     text = TTF_RenderUTF8_Blended(font.neo, item.getName().c_str(), text_color);
@@ -758,8 +758,8 @@ void MenuList::drawFixed(SDL_Surface *surface, const SDL_Rect &dst, const SDL_Re
 
 void MenuList::drawFixedItem(SDL_Surface *surface, const SDL_Rect &dst, const AbstractMenuItem &item, bool selected)
 {
-    SDL_Color text_color = NEO_sdl_color(NEO_INK);
-    SDL_Color text_color_value = NEO_sdl_color(NEO_INK);
+    SDL_Color text_color = NEO_sdl_color(selected ? NEO_ACCENT_INK : NEO_INK);
+    SDL_Color text_color_value = NEO_sdl_color(selected ? NEO_ACCENT_INK : NEO_INK);
     SDL_Surface *text;
 
     // hack - this should be correlated to max_width
@@ -855,7 +855,7 @@ void MenuList::drawInput(SDL_Surface *surface, const SDL_Rect &dst, const SDL_Re
 
 void MenuList::drawInputItem(SDL_Surface *surface, const SDL_Rect &dst, const AbstractMenuItem &item, bool selected)
 {
-    SDL_Color text_color = NEO_sdl_color(NEO_INK);
+    SDL_Color text_color = NEO_sdl_color(selected ? NEO_ACCENT_INK : NEO_INK);
     SDL_Surface *text;
     int mw = dst.w;
     neoRow(surface, dst, selected, NEO_BLUE);
@@ -869,7 +869,7 @@ void MenuList::drawInputItem(SDL_Surface *surface, const SDL_Rect &dst, const Ab
     }
     else if (item.getValue().has_value())
     {
-        text = TTF_RenderUTF8_Blended(font.neoSmall, item.getLabel().c_str(), NEO_sdl_color(NEO_INK));
+        text = TTF_RenderUTF8_Blended(font.neoSmall, item.getLabel().c_str(), NEO_sdl_color(selected ? NEO_ACCENT_INK : NEO_INK));
         SDL_BlitSurfaceCPP(text, {}, surface, {dst.x + mw - text->w - SCALE1(OPTION_PADDING), dst.y + ((dst.h - text->h) / 2)});
         SDL_FreeSurface(text);
     }
@@ -910,7 +910,7 @@ void MenuList::drawMain(SDL_Surface *surface, const SDL_Rect &dst, const SDL_Rec
 
 void MenuList::drawMainItem(SDL_Surface *surface, const SDL_Rect &dst, const AbstractMenuItem &item, bool selected)
 {
-    SDL_Color text_color = NEO_sdl_color(NEO_INK);
+    SDL_Color text_color = NEO_sdl_color(selected ? NEO_ACCENT_INK : NEO_INK);
     SDL_Surface *text;
 
     // TODO: unique item handling (draws grey text)

@@ -21,6 +21,7 @@ enum {
 	NEO_MUTED,
 	NEO_WHITE,
 	NEO_BLACK,
+	NEO_ACCENT_INK,
 	NEO_COUNT
 };
 
