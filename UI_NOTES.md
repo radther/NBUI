@@ -72,6 +72,9 @@ and graphs stay readable.
 - The paused game backdrop and the static pause chrome are baked once per menu
   session and reused. Only the selected row is redrawn during a shake, and idle
   menus sleep in `GFX_delay()` instead of rebuilding the whole screen.
+- Save/load previews are decoded once after the first pause frame is visible and
+  the decoded image is reused for the rest of the menu session. Passing over
+  Save/Load no longer waits on the SD card or image decoder.
 - Quick menu selection uses the same 160ms directional shake as the lists:
   horizontal when moving left/right, vertical when moving between the top row
   and the actions row. The selected card and its shadow move together; the rest

@@ -190,6 +190,19 @@ static int menu_fade_active = 0;
 // +1 opens a submenu (new screen enters from the right), -1 closes one.
 static int menu_pending_transition = 0;
 
+// Save/load previews are decoded screenshots, which are much more expensive
+// to read than to draw. Keep one decoded image per slot for the current menu
+// session and load the preview after a frame has already been presented.
+typedef struct {
+	int loaded;
+	Uint32 format;
+	SDL_Surface* image;
+} MenuPreview;
+
+static MenuPreview menu_previews[MENU_SLOT_COUNT];
+static int menu_preview_request = -1;
+static int menu_preview_preloaded = 0;
+
 void Menu_init(void) {
 	menu.overlay = SDL_CreateRGBSurfaceWithFormat(SDL_SWSURFACE,
 		DEVICE_WIDTH,DEVICE_HEIGHT,
@@ -460,6 +473,61 @@ static void Neo_center_text(SDL_Surface* dst, TTF_Font* f, const char* text, int
 	NEO_text(dst, f, text, (dst->w - w) / 2, y, w, color, 0);
 }
 
+static void Menu_previews_free(void) {
+	for (int i = 0; i < MENU_SLOT_COUNT; i++) {
+		if (menu_previews[i].image) SDL_FreeSurface(menu_previews[i].image);
+		menu_previews[i].image = NULL;
+		menu_previews[i].loaded = 0;
+		menu_previews[i].format = 0;
+	}
+	menu_preview_request = -1;
+	menu_preview_preloaded = 0;
+}
+
+static void Menu_preview_path(int slot, char* path, size_t size) {
+	snprintf(path, size, "%s/%s.%d.bmp", menu.minui_dir, game.name, slot);
+}
+
+static SDL_Surface* Menu_preview_cached(int slot, Uint32 format) {
+	if (slot < 0 || slot >= MENU_SLOT_COUNT) return NULL;
+	MenuPreview* preview = &menu_previews[slot];
+	if (!preview->loaded || preview->format != format) return NULL;
+	return preview->image;
+}
+
+static int Menu_preview_load(int slot, Uint32 format) {
+	if (slot < 0 || slot >= MENU_SLOT_COUNT) return 0;
+	MenuPreview* preview = &menu_previews[slot];
+	if (preview->loaded && preview->format == format) {
+		return preview->image != NULL;
+	}
+
+	if (preview->image) SDL_FreeSurface(preview->image);
+	preview->image = NULL;
+	preview->loaded = 1;
+	preview->format = format;
+
+	char path[256];
+	Menu_preview_path(slot, path, sizeof(path));
+	SDL_Surface* bmp = IMG_Load(path);
+	if (!bmp) return 0;
+
+	SDL_Surface* converted = SDL_ConvertSurfaceFormat(bmp, format, 0);
+	if (converted) {
+		SDL_FreeSurface(bmp);
+		bmp = converted;
+	}
+	preview->image = bmp;
+	return 1;
+}
+
+static int Menu_preview_service(void) {
+	if (menu_preview_request < 0) return 0;
+	int slot = menu_preview_request;
+	menu_preview_request = -1;
+	return Menu_preview_load(slot, screen->format->format);
+}
+
 static void Neo_slot_preview(SDL_Surface* dst, SDL_Rect card) {
 	int border = MAX(3, SCALE1(1));
 	int shadow = MAX(5, SCALE1(2));
@@ -470,17 +538,14 @@ static void Neo_slot_preview(SDL_Surface* dst, SDL_Rect card) {
 	SDL_Rect image = {card.x + inset, card.y + inset,
 		card.w - inset * 2, card.h - inset * 2 - pagination_h};
 	if (menu.preview_exists) {
-		SDL_Surface* bmp = IMG_Load(menu.bmp_path);
+		SDL_Surface* bmp = Menu_preview_cached(menu.slot, dst->format->format);
 		if (bmp) {
-			SDL_Surface* converted = SDL_ConvertSurfaceFormat(bmp, dst->format->format, 0);
-			if (converted) {
-				SDL_FreeSurface(bmp);
-				bmp = converted;
-			}
 			SDL_BlitScaled(bmp, NULL, dst, &image);
-			SDL_FreeSurface(bmp);
 		}
 		else {
+			// Decode after this frame is presented so picking Save/Load never
+			// waits on the SD card or PNG/BMP decoder.
+			menu_preview_request = menu.slot;
 			NEO_fill(dst, image, NEO_color(NEO_BG));
 		}
 	}
@@ -1789,6 +1854,7 @@ void Menu_loop(void) {
 	menu.bitmap = converted;
 	menu.game_rect = Menu_findGameRect(menu.bitmap);
 	Menu_freeBackdrop();
+	Menu_previews_free();
 	Menu_motion_reset();
 	menu_pending_transition = 0;
 	SDL_Surface* backing = SDL_CreateRGBSurfaceWithFormat(0,DEVICE_WIDTH,DEVICE_HEIGHT,32,SDL_PIXELFORMAT_ARGB8888); 
@@ -2030,6 +2096,15 @@ void Menu_loop(void) {
 				menu.items[selected], value, true, alpha);
 
 			Menu_present(screen);
+
+			// Warm the preview after the first frame is visible. Moving to
+			// Save/Load then only has to blit an already-decoded image.
+			if (!menu_preview_preloaded) {
+				menu_preview_preloaded = 1;
+				Menu_preview_load(menu.slot, screen->format->format);
+			}
+			if (Menu_preview_service()) dirty = 1;
+
 			redraw = Menu_motion_active();
 		} else {
 			// please dont flip cause it will cause current_fps dip and audio is weird first seconds
@@ -2040,6 +2115,7 @@ void Menu_loop(void) {
 	}
 	
 	if (chrome) SDL_FreeSurface(chrome);
+	Menu_previews_free();
 	Menu_freeBackdrop();
 	if(menu.bitmap) SDL_FreeSurface(menu.bitmap);
 	PAD_reset();
