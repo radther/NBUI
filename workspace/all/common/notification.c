@@ -5,16 +5,17 @@
 #include "neo.h"
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 ///////////////////////////////
 // Layout constants (unscaled)
 ///////////////////////////////
 
-#define NOTIF_PADDING_X      8   // Horizontal padding inside pill
-#define NOTIF_PADDING_Y      4   // Vertical padding inside pill
+#define NOTIF_PADDING_X      8   // Horizontal padding inside card
+#define NOTIF_PADDING_Y      6   // Vertical padding inside card
 #define NOTIF_MARGIN        12   // Margin from screen edge
 #define NOTIF_STACK_GAP      6   // Gap between stacked notifications
-#define NOTIF_ICON_GAP       4   // Gap between icon and text
+#define NOTIF_ICON_GAP       5   // Gap between badge and text
 
 // System indicator sizing (must match GFX_blitHardwareIndicator dimensions)
 #define SYS_INDICATOR_EXTRA_PAD  4   // Extra padding for indicator pill
@@ -440,97 +441,205 @@ static void render_challenge_indicator(int count) {
 	SDL_FreeSurface(surface);
 }
 
-// Render a single notification pill
-static void render_notification_pill(Notification* n, int x, int y, SDL_Color text_color, SDL_Color bg_color_sdl) {
-    int text_w = 0, text_h = 0;
-    TTF_SizeUTF8(font.tiny, n->message, &text_w, &text_h);
-    
-    int icon_w = 0, icon_h = 0, icon_total_w = 0;
+// Neo-brutalist toast chrome. Kept local to the notification layer so the
+// in-game overlays share the same border/shadow language as the main UI
+// without pulling layout code into neo.c.
+static int notif_border_width(void) { return MAX(3, SCALE1(1)); }
+static int notif_shadow_offset(void) { return MAX(5, SCALE1(2)); }
+static int notif_corner_radius(void) { return SCALE1(2); }
+
+static int notif_failed(const Notification* n) {
+    return strstr(n->message, "Failed") != NULL;
+}
+
+static uint32_t notif_accent(const Notification* n) {
+    switch (n->type) {
+        case NOTIFICATION_SAVE_STATE:
+            return NEO_color(notif_failed(n) ? NEO_RED : NEO_GREEN);
+        case NOTIFICATION_LOAD_STATE:
+            return NEO_color(notif_failed(n) ? NEO_RED : NEO_BLUE);
+        case NOTIFICATION_OFFLINE_ACHIEVEMENT:
+            return NEO_color(NEO_LILAC);
+        case NOTIFICATION_ACHIEVEMENT:
+            return NEO_color(NEO_YELLOW);
+        case NOTIFICATION_SETTING:
+        default:
+            return NEO_color(NEO_CYAN);
+    }
+}
+
+// Chunky aliased line made from square stamps, deliberately not anti-aliased
+// so it matches the hard-edged Neo icon language.
+static void notif_line(SDL_Surface* dst, int x0, int y0, int x1, int y1, int thick, uint32_t color) {
+    int dx = x1 - x0;
+    int dy = y1 - y0;
+    int adx = abs(dx);
+    int ady = abs(dy);
+    int steps = adx > ady ? adx : ady;
+    if (steps <= 0) {
+        NEO_fill(dst, (SDL_Rect){x0 - thick / 2, y0 - thick / 2, thick, thick}, color);
+        return;
+    }
+    for (int i = 0; i <= steps; i++) {
+        int x = x0 + dx * i / steps;
+        int y = y0 + dy * i / steps;
+        NEO_fill(dst, (SDL_Rect){x - thick / 2, y - thick / 2, thick, thick}, color);
+    }
+}
+
+static void notif_draw_arrow(SDL_Surface* dst, SDL_Rect box, int up, uint32_t color) {
+    int s = MIN(box.w, box.h);
+    if (s < 8) return;
+    int thick = MAX(2, SCALE1(2));
+    int head = s / 3;
+    int cx = box.x + box.w / 2;
+    int top = box.y + s / 5;
+    int bottom = box.y + box.h - s / 5;
+    notif_line(dst, cx, top, cx, bottom, thick, color);
+    if (up) {
+        notif_line(dst, cx, top, cx - head, top + head, thick, color);
+        notif_line(dst, cx, top, cx + head, top + head, thick, color);
+    } else {
+        notif_line(dst, cx, bottom, cx - head, bottom - head, thick, color);
+        notif_line(dst, cx, bottom, cx + head, bottom - head, thick, color);
+    }
+}
+
+static void notif_draw_check(SDL_Surface* dst, SDL_Rect box, uint32_t color) {
+    int s = MIN(box.w, box.h);
+    if (s < 8) return;
+    int thick = MAX(2, SCALE1(2));
+    int cx = box.x + box.w / 2;
+    int cy = box.y + box.h / 2;
+    notif_line(dst, cx - s / 4, cy, cx - s / 12, cy + s / 4, thick, color);
+    notif_line(dst, cx - s / 12, cy + s / 4, cx + s / 3, cy - s / 4, thick, color);
+}
+
+static void notif_blit_centered(int asset, SDL_Surface* dst, SDL_Rect box, uint32_t color) {
+    SDL_Rect ar;
+    GFX_assetRect(asset, &ar);
+    SDL_Rect target = {
+        box.x + (box.w - ar.w) / 2,
+        box.y + (box.h - ar.h) / 2,
+        ar.w,
+        ar.h,
+    };
+    GFX_blitAssetColor(asset, NULL, dst, &target, color);
+}
+
+static void notif_draw_badge(SDL_Surface* dst, const Notification* n, SDL_Rect box, uint32_t accent) {
+    int border = MAX(2, SCALE1(1));
+    NEO_round_card_flat(dst, box, accent, border, notif_corner_radius());
+    SDL_Rect inner = {box.x + border, box.y + border, box.w - border * 2, box.h - border * 2};
+    uint32_t ink = NEO_color(NEO_ACCENT_INK);
+    switch (n->type) {
+        case NOTIFICATION_SAVE_STATE:
+            notif_draw_arrow(dst, inner, 0, ink);
+            break;
+        case NOTIFICATION_LOAD_STATE:
+            notif_draw_arrow(dst, inner, 1, ink);
+            break;
+        case NOTIFICATION_ACHIEVEMENT:
+            notif_blit_centered(ASSET_TROPHY, dst, inner, ink);
+            break;
+        case NOTIFICATION_OFFLINE_ACHIEVEMENT:
+            notif_blit_centered(ASSET_WIFI_OFF, dst, inner, ink);
+            break;
+        case NOTIFICATION_SETTING:
+        default:
+            notif_draw_check(dst, inner, ink);
+            break;
+    }
+}
+
+typedef struct {
+    char text[NOTIFICATION_MAX_MESSAGE];
+    int text_w;
+    int text_h;
+    int line_h;
+    int badge;
+    int card_w;
+    int card_h;
+    uint32_t accent;
+} NotifLayout;
+
+static NotifLayout notif_layout(const Notification* n) {
+    NotifLayout l;
+    memset(&l, 0, sizeof(l));
+    int border = notif_border_width();
+    int pad_x = notif_padding_x;
+    int pad_y = notif_padding_y;
+    int max_w = screen_width - notif_margin * 2;
+    l.line_h = TTF_FontHeight(font.neoBold);
+    l.badge = l.line_h;
+    l.accent = notif_accent(n);
+
+    int text_max = max_w - (border + pad_x) * 2 - l.badge - notif_icon_gap;
+    if (text_max < SCALE1(24)) text_max = SCALE1(24);
+    GFX_truncateText(font.neoBold, n->message, l.text, text_max, 0);
+    TTF_SizeUTF8(font.neoBold, l.text, &l.text_w, &l.text_h);
+    l.card_w = (border + pad_x) * 2 + l.badge + notif_icon_gap + l.text_w;
+    l.card_h = (border + pad_y) * 2 + l.line_h;
+    return l;
+}
+
+// Render a single notification as a hard-shadow Neo card with a bright
+// category badge: green save, blue load, yellow achievement, lilac offline,
+// red failure and cyan utility notices.
+static void render_notification_pill(Notification* n, int x, int y, const NotifLayout* l) {
+    int border = notif_border_width();
+    SDL_Rect card = {x, y, l->card_w, l->card_h};
+    NEO_card(gl_notification_surface, card, NEO_color(NEO_PAPER), border, notif_shadow_offset());
+
+    int inner_x = card.x + border + notif_padding_x;
+    int inner_y = card.y + border + notif_padding_y;
+    SDL_Rect badge = {inner_x, inner_y + (l->line_h - l->badge) / 2, l->badge, l->badge};
+
     if (n->icon) {
-        icon_h = text_h;
-        icon_w = (n->icon->w * icon_h) / n->icon->h;
-        icon_total_w = icon_w + notif_icon_gap;
-    }
-    
-    // Wifi-off indicator for offline achievement notifications
-    int wifi_icon_w = 0;
-    if (n->type == NOTIFICATION_OFFLINE_ACHIEVEMENT) {
-        wifi_icon_w = SCALE1(12) + notif_icon_gap;  // icon natural size + gap
-    }
-    
-    int pill_w = icon_total_w + wifi_icon_w + text_w + (notif_padding_x * 2);
-    int pill_h = text_h + (notif_padding_y * 2);
-    int corner_radius = pill_h / 2;
-    
-    SDL_Surface* notif_surface = SDL_CreateRGBSurfaceWithFormat(
-        0, pill_w, pill_h, 32, SDL_PIXELFORMAT_ABGR8888
-    );
-    if (!notif_surface) return;
-    
-    SDL_FillRect(notif_surface, NULL, 0);
-    Uint32 bg_color = SDL_MapRGBA(notif_surface->format, bg_color_sdl.r, bg_color_sdl.g, bg_color_sdl.b, 255);
-    draw_rounded_rect(notif_surface, 0, 0, pill_w, pill_h, corner_radius, bg_color);
-    
-    int content_x = notif_padding_x;
-    
-    if (n->icon && icon_w > 0 && icon_h > 0) {
-        SDL_Rect icon_dst = {content_x, notif_padding_y, icon_w, icon_h};
+        int icon_border = MAX(2, SCALE1(1));
+        NEO_round_card_flat(gl_notification_surface, badge, l->accent, icon_border, notif_corner_radius());
+        int area = badge.w - icon_border * 2;
+        int iw = n->icon->w;
+        int ih = n->icon->h;
+        int w = area, h = area;
+        if (iw > 0 && ih > 0) {
+            if (iw > ih) h = area * ih / iw;
+            else w = area * iw / ih;
+        }
+        SDL_Rect icon_dst = {
+            badge.x + (badge.w - w) / 2,
+            badge.y + (badge.h - h) / 2,
+            w,
+            h,
+        };
         SDL_SetSurfaceBlendMode(n->icon, SDL_BLENDMODE_BLEND);
-        SDL_BlitScaled(n->icon, NULL, notif_surface, &icon_dst);
-        content_x += icon_total_w;
+        SDL_BlitScaled(n->icon, NULL, gl_notification_surface, &icon_dst);
+    } else {
+        notif_draw_badge(gl_notification_surface, n, badge, l->accent);
     }
-    
-    // Blit wifi-off icon between badge and text for offline achievements
-    if (n->type == NOTIFICATION_OFFLINE_ACHIEVEMENT) {
-        int wifi_size = SCALE1(12);
-        int wifi_y = notif_padding_y + (text_h - wifi_size) / 2;
-        GFX_blitAssetColor(ASSET_WIFI_OFF, NULL, notif_surface,
-                           &(SDL_Rect){content_x, wifi_y}, NEO_color(NEO_INK));
-        content_x += wifi_size + notif_icon_gap;
-    }
-    
-    SDL_Surface* text_surf = TTF_RenderUTF8_Blended(font.tiny, n->message, text_color);
-    if (text_surf) {
-        SDL_SetSurfaceBlendMode(text_surf, SDL_BLENDMODE_BLEND);
-        SDL_Rect text_dst = {content_x, notif_padding_y, text_surf->w, text_surf->h};
-        SDL_BlitSurface(text_surf, NULL, notif_surface, &text_dst);
-        SDL_FreeSurface(text_surf);
-    }
-    
-    SDL_SetSurfaceBlendMode(notif_surface, SDL_BLENDMODE_NONE);
-    SDL_Rect dst_rect = {x, y, pill_w, pill_h};
-    SDL_BlitSurface(notif_surface, NULL, gl_notification_surface, &dst_rect);
-    SDL_FreeSurface(notif_surface);
+
+    int text_x = inner_x + l->badge + notif_icon_gap;
+    int text_y = card.y + border + notif_padding_y + (l->line_h - l->text_h) / 2;
+    NEO_text(gl_notification_surface, font.neoBold, l->text, text_x, text_y, l->text_w, NEO_color(NEO_INK), -1);
 }
 
 // Render notification stack (bottom-left, stacking upward)
 static void render_notification_stack(void) {
-    SDL_Color text_color = uintToColour(NEO_color(NEO_INK));
-    SDL_Color bg_color_sdl = uintToColour(NEO_color(NEO_PAPER));
-    
+    NotifLayout layouts[NOTIFICATION_MAX_QUEUE];
+    int count = notification_count;
+    if (count > NOTIFICATION_MAX_QUEUE) count = NOTIFICATION_MAX_QUEUE;
+    for (int i = 0; i < count; i++) layouts[i] = notif_layout(&notifications[i]);
+
     int base_x = notif_margin;
     int base_y = screen_height - notif_margin;
-    
-    for (int i = 0; i < notification_count; i++) {
-        Notification* n = &notifications[i];
-        
-        int text_h = 0;
-        TTF_SizeUTF8(font.tiny, n->message, NULL, &text_h);
-        int pill_h = text_h + (notif_padding_y * 2);
-        
-        // Calculate stack offset (how far up from base)
+
+    for (int i = 0; i < count; i++) {
         int stack_offset = 0;
-        for (int j = i + 1; j < notification_count; j++) {
-            int other_text_h = 0;
-            TTF_SizeUTF8(font.tiny, notifications[j].message, NULL, &other_text_h);
-            int other_pill_h = other_text_h + (notif_padding_y * 2);
-            stack_offset += other_pill_h + notif_stack_gap;
+        for (int j = i + 1; j < count; j++) {
+            stack_offset += layouts[j].card_h + notif_stack_gap;
         }
-        
-        int x = base_x;
-        int y = base_y - pill_h - stack_offset;
-        
-        render_notification_pill(n, x, y, text_color, bg_color_sdl);
+        int y = base_y - layouts[i].card_h - stack_offset;
+        render_notification_pill(&notifications[i], base_x, y, &layouts[i]);
     }
 }
 

@@ -58,6 +58,11 @@ The Neo fonts are loaded once in `GFX_loadSystemFont` as `font.neo`,
   prompt cards on the cream canvas: main pause menu, options/submenus, messages,
   achievements, and the save/load preview card. The paused game frame is shown
   dimmed behind the chrome; letterboxed areas stay paper-coloured.
+- In-game toasts (save/load, screenshot, achievements) use a compact paper card
+  with the same 3px ink border and hard shadow. A bright square badge carries
+  the category: green save, blue load, red failure, yellow achievement, lilac
+  offline and cyan utility, with dark ink glyphs. Toast text is Space Grotesk
+  Bold and truncates to the safe screen width.
 
 `GFX_UI_NEO` opts an app into the cream Neo canvas. NextUI and Settings set it;
 legacy Tools keep their original dark canvas so existing hard-coded white text
