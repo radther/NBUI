@@ -1990,9 +1990,7 @@ static int Neo_entry_support_path(Entry* entry, char* out, size_t out_size) {
 }
 
 static int Neo_cart_available(Entry* entry) {
-	char path[MAX_PATH];
-	return entry && entry->type == ENTRY_ROM && CFG_getShowGameArt() &&
-		Neo_entry_support_path(entry, path, sizeof(path));
+	return entry && entry->type == ENTRY_ROM && CFG_getShowGameArt();
 }
 
 static void Neo_cart_cache_clear(void) {
@@ -2004,15 +2002,54 @@ static void Neo_cart_cache_clear(void) {
 	neo_cart_cache_count = 0;
 }
 
+// A generic shell for games that have no ScreenScraper support image. It is
+// drawn at a fixed size so the label stays legible when the list scales it.
+static SDL_Surface* Neo_cart_make_blank_art(void) {
+	const int w = 400, h = 250;
+	SDL_Surface* art = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_ARGB8888);
+	if (!art) return NULL;
+	SDL_FillRect(art, NULL, SDL_MapRGBA(art->format, 0, 0, 0, 0));
+
+	// Mid-grey reads as a blank shell against both the cream and dark
+	// backgrounds; the real support photos keep their own colours.
+	const uint32_t shell = 0x3f434dff;
+	const uint32_t bevel = 0x50555fff;
+	const uint32_t ink = 0x15161aff;
+	const uint32_t paper = 0xf4efe2ff;
+	const uint32_t yellow = 0xf2d05aff;
+
+	NEO_round_fill(art, (SDL_Rect){6, 6, 388, 238}, 22, shell);
+	NEO_round_fill(art, (SDL_Rect){12, 10, 376, 32}, 15, bevel);
+	NEO_round_fill(art, (SDL_Rect){12, 224, 376, 14}, 7, 0x33363eff);
+
+	SDL_Rect label = {56, 42, 288, 174};
+	NEO_round_fill(art, label, 13, ink);
+	SDL_Rect inner = {label.x + 4, label.y + 4, label.w - 8, label.h - 8};
+	NEO_round_fill(art, inner, 9, paper);
+
+	NEO_round_fill(art, (SDL_Rect){inner.x + 8, inner.y + 8, inner.w - 16, 22}, 5, yellow);
+	NEO_text(art, font.label, "NEXTUI", inner.x + 8, inner.y + 12, inner.w - 16, ink, 0);
+
+	int sticker = 74;
+	int sx = inner.x + (inner.w - sticker) / 2;
+	int sy = inner.y + 44;
+	NEO_round_fill(art, (SDL_Rect){sx, sy, sticker, sticker}, sticker / 2, ink);
+	NEO_text(art, font.large, "N", sx, sy + (sticker - TTF_FontHeight(font.large)) / 2, sticker, paper, 0);
+
+	NEO_text(art, font.label, "GAME PAK", inner.x + 8, inner.y + inner.h - 26, inner.w - 16, ink, 0);
+	return art;
+}
+
 static NeoCartCacheEntry* Neo_get_cart_entry(Entry* entry, int target_w, int target_h) {
 	if (!entry || entry->type != ENTRY_ROM || !CFG_getShowGameArt()) return NULL;
 	char path[MAX_PATH];
-	if (!Neo_entry_support_path(entry, path, sizeof(path))) return NULL;
+	int has_art = Neo_entry_support_path(entry, path, sizeof(path));
 	if (target_w < SCALE1(80)) target_w = SCALE1(80);
 	if (target_h < SCALE1(80)) target_h = SCALE1(80);
 
 	char key[1200];
-	snprintf(key, sizeof(key), "%s@%d", path, target_w);
+	if (has_art) snprintf(key, sizeof(key), "%s@%d", path, target_w);
+	else snprintf(key, sizeof(key), "@blank@%d", target_w);
 	unsigned int stamp = ++neo_cart_stamp;
 	for (int i = 0; i < neo_cart_cache_count; i++) {
 		if (!strcmp(neo_cart_cache[i].key, key)) {
@@ -2021,14 +2058,17 @@ static NeoCartCacheEntry* Neo_get_cart_entry(Entry* entry, int target_w, int tar
 		}
 	}
 
-	SDL_Surface* raw = IMG_Load(path);
-	if (!raw) return NULL;
-	SDL_Surface* art = SDL_ConvertSurfaceFormat(raw, SDL_PIXELFORMAT_ARGB8888, 0);
-	SDL_FreeSurface(raw);
+	SDL_Surface* art = has_art ? IMG_Load(path) : Neo_cart_make_blank_art();
 	if (!art) return NULL;
+	if (has_art) {
+		SDL_Surface* converted = SDL_ConvertSurfaceFormat(art, SDL_PIXELFORMAT_ARGB8888, 0);
+		SDL_FreeSurface(art);
+		art = converted;
+		if (!art) return NULL;
+	}
 
 	NeoCart3D cart;
-	uint32_t shell = 0xFF2a2c31;
+	uint32_t shell = has_art ? 0xFF2a2c31 : 0xFF3f434d;
 	Neo_cart3d_prepare(&cart, art, shell);
 	if (cart.outline_count < 4) {
 		SDL_FreeSurface(art);
@@ -2087,6 +2127,7 @@ static Uint32 neo_cart_spin_start = 0;
 static int neo_cart_spin_active = 0;
 static float neo_cart_spin_progress = 0;
 static Uint32 neo_cart_float_epoch = 0;
+static Uint32 neo_cart_yaw_epoch = 0;
 static float neo_cart_spin_start_bob = 0;
 static float neo_cart_last_bob = 0;
 
@@ -2099,6 +2140,7 @@ static void Neo_cart_overlay_hide(void) {
 	neo_cart_spin_from = NULL;
 	neo_cart_spin_to = NULL;
 	neo_cart_float_epoch = SDL_GetTicks();
+	neo_cart_yaw_epoch = neo_cart_float_epoch;
 	neo_cart_last_bob = 0;
 }
 
@@ -2115,9 +2157,12 @@ static void Neo_cart_tick(Entry* entry) {
 		return;
 	}
 	char path[MAX_PATH];
-	if (!Neo_entry_support_path(entry, path, sizeof(path))) {
-		Neo_cart_overlay_hide();
-		return;
+	char identity[MAX_PATH + 16];
+	if (Neo_entry_support_path(entry, path, sizeof(path))) {
+		snprintf(identity, sizeof(identity), "%s", path);
+	}
+	else {
+		snprintf(identity, sizeof(identity), "@blank:%s", entry->path ? entry->path : "");
 	}
 	double frac = CFG_getGameArtWidth();
 	if (frac < 0.22) frac = 0.22;
@@ -2132,18 +2177,29 @@ static void Neo_cart_tick(Entry* entry) {
 	}
 
 	Uint32 now = SDL_GetTicks();
+	if (!neo_cart_current_path[0]) {
+		// Start the first appearance at the base left-facing pose, not at a
+		// random point in the sway cycle.
+		neo_cart_float_epoch = now;
+		neo_cart_yaw_epoch = now;
+	}
 	float lowest = SCALE1(4.5f);
 	float phase = (float)(now - neo_cart_float_epoch) / 1000.0f * 1.7f + (float)M_PI / 2.0f;
 	float normal_bob = sinf(phase) * lowest;
+	// The yaw sway is intentionally on a different cycle from the bob, so the
+	// two motions drift in and out of sync. At t=0 it is exactly the old
+	// left-facing base pose.
+	float yaw_phase = (float)(now - neo_cart_yaw_epoch) / 1000.0f * 1.13f;
+	float yaw_base = 0.40f + (5.0f * (float)M_PI / 180.0f) * sinf(yaw_phase);
 
-	int changed = neo_cart_current_path[0] && strcmp(neo_cart_current_path, path) != 0;
+	int changed = neo_cart_current_path[0] && strcmp(neo_cart_current_path, identity) != 0;
 	if (changed) {
 		int was_spinning = neo_cart_spin_active;
 		NeoCartCacheEntry* from = neo_cart_current_cart;
 		if (was_spinning) {
 			from = neo_cart_spin_progress >= 0.5f ? neo_cart_spin_to : neo_cart_spin_from;
 		}
-		if (from && from != cart) {
+		if (from) {
 			neo_cart_spin_from = from;
 			neo_cart_spin_to = cart;
 			neo_cart_spin_start = now;
@@ -2155,12 +2211,12 @@ static void Neo_cart_tick(Entry* entry) {
 			neo_cart_spin_active = 0;
 		}
 	}
-	snprintf(neo_cart_current_path, sizeof(neo_cart_current_path), "%s", path);
+	snprintf(neo_cart_current_path, sizeof(neo_cart_current_path), "%s", identity);
 	neo_cart_current_cart = cart;
 
 	float bob = normal_bob;
 	float pitch = -3.0f * (float)M_PI / 180.0f;
-	float yaw = 0.40f;
+	float yaw = yaw_base;
 	NeoCartCacheEntry* visual = cart;
 
 	if (neo_cart_spin_active && neo_cart_spin_from && neo_cart_spin_to) {
@@ -2177,7 +2233,7 @@ static void Neo_cart_tick(Entry* entry) {
 			float eased = progress * progress * (3.0f - 2.0f * progress);
 			float jump = -SCALE1(12.0f) * sinf(progress * (float)M_PI);
 			bob = neo_cart_spin_start_bob + (lowest - neo_cart_spin_start_bob) * eased + jump;
-			yaw = 0.40f + 2.0f * (float)M_PI * eased;
+			yaw = yaw_base + 2.0f * (float)M_PI * eased;
 			visual = progress < 0.5f ? neo_cart_spin_from : neo_cart_spin_to;
 		}
 	}
