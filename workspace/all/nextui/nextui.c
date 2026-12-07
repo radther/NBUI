@@ -2288,6 +2288,83 @@ static void Neo_cart_bake(Entry* entry, int layer) {
 	neo_cart_target_layer = -1;
 }
 
+///////////////////////////////////////
+// Live spring transitions
+//
+// The incoming screen stays current while the pan runs. Input keeps updating
+// the directory/list state; a dirty render rebuilds the incoming composition
+// and the next transition frame picks it up. Only the outgoing composition is
+// frozen.
+
+static int neo_transition_active = 0;
+static Uint32 neo_transition_start = 0;
+static int neo_transition_duration = 0;
+static int neo_transition_dx = 0;
+static int neo_transition_dy = 0;
+static int neo_transition_layer = LAYER_THUMBNAIL;
+static uint32_t neo_transition_bg = 0;
+static int neo_transition_screen = SCREEN_OFF;
+static Directory* neo_transition_top = NULL;
+static int neo_transition_depth = 0;
+static int neo_transition_settle = 0;
+
+static void Neo_transition_start(Uint32 now, int direction, int duration, int screen_id) {
+	neo_transition_active = 1;
+	neo_transition_start = now;
+	neo_transition_duration = duration;
+	neo_transition_dx = 0;
+	neo_transition_dy = 0;
+	if (direction == SLIDE_LEFT) neo_transition_dx = 1;
+	else if (direction == SLIDE_RIGHT) neo_transition_dx = -1;
+	else if (direction == SLIDE_UP) neo_transition_dy = -1;
+	else if (direction == SLIDE_DOWN) neo_transition_dy = 1;
+	neo_transition_layer = LAYER_THUMBNAIL;
+	neo_transition_bg = NEO_color(NEO_BG);
+	neo_transition_screen = screen_id;
+	neo_transition_top = top;
+	neo_transition_depth = stack ? stack->count : 0;
+}
+
+static void Neo_transition_draw(Uint32 now, int screen_id) {
+	if (!neo_transition_active) return;
+	float t = neo_transition_duration > 0
+		? (float)(now - neo_transition_start) / (float)neo_transition_duration
+		: 1.0f;
+	if (t < 0.0f) t = 0.0f;
+	if (t > 1.0f) t = 1.0f;
+	GFX_drawSpringTransition(t, neo_transition_dx, neo_transition_dy,
+		neo_transition_layer, neo_transition_bg);
+	if (t < 1.0f) return;
+
+	GFX_endSpringTransition(neo_transition_layer);
+	neo_transition_active = 0;
+	neo_transition_settle = 1;
+	if (screen_id == SCREEN_GAMELIST && top && top->entries->count > 0 &&
+			top->selected >= 0 && top->selected < top->entries->count) {
+		neo_cart_float_epoch = SDL_GetTicks() - NEO_CART_FLOAT_CENTER_MS;
+		Neo_cart_tick(top->entries->items[top->selected]);
+	}
+}
+
+// Land the current pan immediately. Used when the user requests another screen
+// before this one has finished; the new page becomes the outgoing frame.
+static int Neo_transition_finish_instant(int promote) {
+	if (!neo_transition_active) return 0;
+	GFX_drawSpringTransition(1.0f, neo_transition_dx, neo_transition_dy,
+		neo_transition_layer, neo_transition_bg);
+	GFX_endSpringTransition(neo_transition_layer);
+	int promoted = promote ? GFX_promoteSpringTransition() : 0;
+	neo_transition_active = 0;
+	return promoted;
+}
+
+static int Neo_transition_screen_changed(int screen_id) {
+	if (!neo_transition_active) return 0;
+	return screen_id != neo_transition_screen ||
+		top != neo_transition_top ||
+		(stack ? stack->count : 0) != neo_transition_depth;
+}
+
 static void Neo_fit_text(TTF_Font* font, const char* in, char* out, int maxw) {
 	if (!in) { out[0] = '\0'; return; }
 	if (NEO_text_width(font, in) <= maxw) {
@@ -2384,6 +2461,14 @@ static void Neo_draw_pill_text(int y) {
 	if (!globalpill_text) return;
 	Uint8 alpha = (Uint8)(255.0f * Neo_pill_text_mix());
 	SDL_SetSurfaceAlphaMod(globalpill_text, alpha);
+	GFX_drawOnLayer(globalpill_text, SCALE1(PADDING), y, globalpill_text->w, globalpill_text->h, 1.0f, 0, LAYER_SCROLLTEXT);
+}
+
+// Baked transition frames should not capture the short selection-text fade;
+// otherwise the label sits at partial opacity for the whole pan.
+static void Neo_draw_pill_text_full(int y) {
+	if (!globalpill_text) return;
+	SDL_SetSurfaceAlphaMod(globalpill_text, 255);
 	GFX_drawOnLayer(globalpill_text, SCALE1(PADDING), y, globalpill_text->w, globalpill_text->h, 1.0f, 0, LAYER_SCROLLTEXT);
 }
 
@@ -3227,13 +3312,29 @@ int main (int argc, char *argv[]) {
 			// Spring transitions compose the outgoing frame on the GPU; the
 			// game-switcher path still needs its CPU surface for its own fade.
 			bool spring_transition = (animationdirection != ANIM_NONE && CFG_getMenuTransitions());
+			bool live_transition = spring_transition && currentScreen == SCREEN_GAMELIST;
+
+			// If the live pan is still running but the incoming screen has
+			// changed again (a new directory, Back, quick menu, or a game
+			// launch), land it first and use that page as the next outgoing
+			// frame.
+			int promoted_old = 0;
+			if (neo_transition_active &&
+					(Neo_transition_screen_changed(currentScreen) || startgame ||
+					 (spring_transition && !live_transition))) {
+				promoted_old = Neo_transition_finish_instant(spring_transition);
+			}
 			if (spring_transition) {
-				GFX_beginSpringTransition();
+				if (neo_transition_active) promoted_old = Neo_transition_finish_instant(1);
+				if (!promoted_old) GFX_beginSpringTransition();
 			}
 			else if (animationdirection == ANIM_NONE && lastScreen==SCREEN_GAMELIST && currentScreen == SCREEN_GAMESWITCHER) {
 				tmpOldScreen = GFX_captureRendererToSurface();
 				if (tmpOldScreen) SDL_SetSurfaceBlendMode(tmpOldScreen,SDL_BLENDMODE_BLEND);
 			}
+
+			bool transition_incoming = live_transition ||
+				(neo_transition_active && currentScreen == SCREEN_GAMELIST);
 
 			// clear only background layer on start
 			if(lastScreen==SCREEN_GAME || lastScreen==SCREEN_OFF) {
@@ -3635,7 +3736,7 @@ int main (int argc, char *argv[]) {
 					// Bake the cart into the incoming page when a spring
 					// transition is about to capture it, so the cartridge
 					// slides in with the list instead of appearing afterwards.
-					if (spring_transition) {
+					if (transition_incoming) {
 						Neo_cart_bake(entry, LAYER_IDK2);
 					}
 					else if (animationdirection == ANIM_NONE || !CFG_getMenuTransitions()) {
@@ -3669,7 +3770,43 @@ int main (int argc, char *argv[]) {
 				lastScreen = SCREEN_GAMELIST;
 			}
 
-			if(animationdirection != ANIM_NONE) {
+			if (transition_incoming) {
+				SDL_LockMutex(bgMutex);
+				if(folderbgbmp) {
+					GFX_drawOnLayer(folderbgbmp, 0, 0, screen->w, screen->h, 1.0f, 0, LAYER_BACKGROUND);
+				} else {
+					GFX_clearLayers(LAYER_BACKGROUND);
+				}
+				SDL_UnlockMutex(bgMutex);
+				folderbgchanged = 1;
+				GFX_clearLayers(LAYER_TRANSITION);
+				// This layer is the animation target. When the incoming page is
+				// re-rendered live it still holds the previous transition frame,
+				// which must not be composed into the new incoming frame.
+				GFX_clearLayers(neo_transition_layer);
+				// Draw the selection pill at its target position before capturing the new
+				// screen, so the cursor is present in the incoming slide surface rather than
+				// blinking in after the transition animation ends.
+				if (currentScreen == SCREEN_GAMELIST && total > 0 && globalpill && list_show_entry_names) {
+					SDL_LockMutex(animMutex);
+					GFX_drawOnLayer(globalpill, SCALE1(PADDING), neo_pill_to_y, globalpill->w, globalpill->h, 1.0f, 0, LAYER_SCROLLTEXT);
+					Neo_draw_pill_text_full(neo_pill_to_y);
+					SDL_UnlockMutex(animMutex);
+				}
+				GFX_prepareSpringTransition();
+				// These layers are baked into the incoming frame. Clear them
+				// before the pan starts so they do not float above the moving
+				// page at their final screen position.
+				GFX_clearLayers(LAYER_SCROLLTEXT);
+				GFX_clearLayers(LAYER_THUMBNAIL);
+				GFX_clearLayers(LAYER_IDK2);
+				if (live_transition) {
+					int duration = (CFG_getMenuTransitions() == TRANSITION_COMFY) ? 240 : 170;
+					Neo_transition_start((Uint32)now, animationdirection, duration, currentScreen);
+					animationdirection = ANIM_NONE;
+				}
+			}
+			else if(animationdirection != ANIM_NONE) {
 				if(CFG_getMenuTransitions()) {
 					SDL_LockMutex(bgMutex);
 					if(folderbgbmp) {
@@ -3686,7 +3823,7 @@ int main (int argc, char *argv[]) {
 					if (currentScreen == SCREEN_GAMELIST && total > 0 && globalpill && list_show_entry_names) {
 						SDL_LockMutex(animMutex);
 						GFX_drawOnLayer(globalpill, SCALE1(PADDING), neo_pill_to_y, globalpill->w, globalpill->h, 1.0f, 0, LAYER_SCROLLTEXT);
-						Neo_draw_pill_text(neo_pill_to_y);
+						Neo_draw_pill_text_full(neo_pill_to_y);
 						SDL_UnlockMutex(animMutex);
 					}
 					GFX_prepareSpringTransition();
@@ -3766,15 +3903,19 @@ int main (int argc, char *argv[]) {
 				GFX_clearLayers(LAYER_SCROLLTEXT);
 
 				SDL_LockMutex(animMutex);
-				if (list_show_entry_names && globalpill) {
+				if (!neo_transition_active && list_show_entry_names && globalpill) {
 					int pill_y = Neo_pill_render_y();
 					GFX_drawOnLayer(globalpill, SCALE1(PADDING), pill_y, globalpill->w, globalpill->h, 1.0f, 0, LAYER_SCROLLTEXT);
 					Neo_draw_pill_text(pill_y);
 				}
 				SDL_UnlockMutex(animMutex);
 			}
-			if(!startgame) // dont flip if game gonna start
+			if (neo_transition_active) {
+				Neo_transition_draw((Uint32)now, currentScreen);
+			}
+			else if(!startgame) { // dont flip if game gonna start
 				GFX_flip(screen);
+			}
 
 			static int neo_list_warmup = 0;
 			if (currentScreen == SCREEN_GAMELIST && neo_list_warmup < 4) {
@@ -3782,6 +3923,8 @@ int main (int argc, char *argv[]) {
 				dirty = 1;
 			}
 			else dirty = 0;
+		} else if (neo_transition_active) {
+			Neo_transition_draw((Uint32)now, currentScreen);
 		} else if(neo_pill_bump_animating || Neo_pill_text_fading() || folderbgchanged || thumbchanged) {
 			// Selection card and background updates.
 			SDL_LockMutex(bgMutex);
@@ -3864,6 +4007,11 @@ int main (int argc, char *argv[]) {
 			SDL_UnlockMutex(animqueueMutex);
 			SDL_UnlockMutex(thumbqueueMutex);
 			SDL_UnlockMutex(bgqueueMutex);
+		}
+
+		if (neo_transition_settle) {
+			neo_transition_settle = 0;
+			dirty = 1;
 		}
 
 		SDL_LockMutex(frameMutex);

@@ -1693,60 +1693,90 @@ void PLAT_prepareSpringTransition(void) {
 	spring_new_ready = 1;
 }
 
+static SDL_Texture* spring_target_for_layer(int layer) {
+	switch (layer) {
+		case 1: return vid.target_layer1;
+		case 2: return vid.target_layer2;
+		case 3: return vid.target_layer3;
+		case 4: return vid.target_layer4;
+		case 5: return vid.target_layer5;
+		default: return vid.target_layer3;
+	}
+}
+
+// Draw one frame of the prepared spring transition and present it. The caller
+// can drive this from the main loop, which keeps the incoming screen live and
+// interactive while the pan is still running.
+void PLAT_drawSpringTransition(float progress, int dx, int dy, int layer, uint32_t bg) {
+	if (!spring_old_tex || !spring_new_tex || !spring_new_ready || !vid.renderer || !vid.screen) return;
+	SDL_Texture* target = spring_target_for_layer(layer);
+	if (!target) return;
+	if (progress < 0.0f) progress = 0.0f;
+	if (progress > 1.0f) progress = 1.0f;
+
+	int w = vid.screen->w;
+	int h = vid.screen->h;
+	float e = spring_ease(progress);
+
+	SDL_SetRenderTarget(vid.renderer, target);
+	SDL_SetRenderDrawColor(vid.renderer, 0, 0, 0, 0);
+	SDL_RenderClear(vid.renderer);
+	render_color(vid.renderer, bg);
+	SDL_RenderFillRect(vid.renderer, NULL);
+
+	// One wide strip: the outgoing and incoming screens stay adjacent and move
+	// together. dx/dy select the axis and pan direction.
+	int ox = (int)(-dx * e * w);
+	int oy = (int)(-dy * e * h);
+	SDL_Rect oldDst = {ox, oy, w, h};
+	SDL_RenderCopy(vid.renderer, spring_old_tex, NULL, &oldDst);
+	SDL_Rect newDst = {ox + dx * w, oy + dy * h, w, h};
+	SDL_RenderCopy(vid.renderer, spring_new_tex, NULL, &newDst);
+
+	SDL_SetRenderTarget(vid.renderer, NULL);
+	PLAT_GPU_Flip();
+}
+
+int PLAT_promoteSpringTransition(void) {
+	if (!spring_old_tex || !spring_new_tex) return 0;
+	SDL_Texture* tmp = spring_old_tex;
+	spring_old_tex = spring_new_tex;
+	spring_new_tex = tmp;
+	spring_new_ready = 0;
+	return 1;
+}
+
+void PLAT_endSpringTransition(int layer) {
+	if (!vid.renderer) return;
+	SDL_Texture* target = spring_target_for_layer(layer);
+	if (target) {
+		SDL_SetRenderTarget(vid.renderer, target);
+		SDL_SetRenderDrawColor(vid.renderer, 0, 0, 0, 0);
+		SDL_RenderClear(vid.renderer);
+		SDL_SetRenderTarget(vid.renderer, NULL);
+	}
+	spring_new_ready = 0;
+}
+
 void PLAT_animateSpringTransition(int dx, int dy, int duration_ms, int layer, uint32_t bg) {
 	if (!spring_old_tex || !spring_new_tex || !spring_new_ready || !vid.renderer || !vid.screen) return;
 	if (dx == 0 && dy == 0) return;
-
-	SDL_Texture* target = NULL;
-	switch (layer) {
-		case 1: target = vid.target_layer1; break;
-		case 2: target = vid.target_layer2; break;
-		case 3: target = vid.target_layer3; break;
-		case 4: target = vid.target_layer4; break;
-		case 5: target = vid.target_layer5; break;
-		default: target = vid.target_layer3; break;
-	}
-	if (!target) return;
+	if (!spring_target_for_layer(layer)) return;
 
 	const int fps = 60;
 	const int frame_delay = 1000 / fps;
 	int total_frames = duration_ms / frame_delay;
 	if (total_frames < 2) total_frames = 2;
 
-	int w = vid.screen->w;
-	int h = vid.screen->h;
-
 	for (int frame = 0; frame <= total_frames; frame++) {
 		Uint32 frame_start = SDL_GetTicks();
 		float t = (float)frame / (float)total_frames;
-		float e = spring_ease(t);
-
-		SDL_SetRenderTarget(vid.renderer, target);
-		SDL_SetRenderDrawColor(vid.renderer, 0, 0, 0, 0);
-		SDL_RenderClear(vid.renderer);
-		render_color(vid.renderer, bg);
-		SDL_RenderFillRect(vid.renderer, NULL);
-
-		// One wide strip: the outgoing and incoming screens stay adjacent and
-		// move together. dx/dy select the axis and pan direction.
-		int ox = (int)(-dx * e * w);
-		int oy = (int)(-dy * e * h);
-		SDL_Rect oldDst = {ox, oy, w, h};
-		SDL_RenderCopy(vid.renderer, spring_old_tex, NULL, &oldDst);
-		SDL_Rect newDst = {ox + dx * w, oy + dy * h, w, h};
-		SDL_RenderCopy(vid.renderer, spring_new_tex, NULL, &newDst);
-
-		SDL_SetRenderTarget(vid.renderer, NULL);
-		PLAT_GPU_Flip();
+		PLAT_drawSpringTransition(t, dx, dy, layer, bg);
 		Uint32 elapsed = SDL_GetTicks() - frame_start;
 		if (elapsed < (Uint32)frame_delay) SDL_Delay(frame_delay - elapsed);
 	}
 
-	SDL_SetRenderTarget(vid.renderer, target);
-	SDL_SetRenderDrawColor(vid.renderer, 0, 0, 0, 0);
-	SDL_RenderClear(vid.renderer);
-	SDL_SetRenderTarget(vid.renderer, NULL);
-	spring_new_ready = 0;
+	PLAT_endSpringTransition(layer);
 }
 
 static float anim_ease(float t, int easing, float intensity) {

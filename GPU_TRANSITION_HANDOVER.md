@@ -283,3 +283,51 @@ Recommended checks when porting:
 
 The animation timing and spring curve were intentionally left unchanged. The
 only behavioral difference is that the first frame appears much sooner.
+
+## Live incoming page (interactive transitions)
+
+The spring no longer has to run as a blocking loop. `PLAT_drawSpringTransition`
+draws one frame at a caller-supplied progress and presents it; the main loop can
+therefore keep polling input while the two prepared frames pan.
+
+Additional API:
+
+```c
+void PLAT_drawSpringTransition(float progress, int dx, int dy,
+                               int layer, uint32_t bg);
+void PLAT_endSpringTransition(int layer);
+int  PLAT_promoteSpringTransition(void);
+```
+
+- `draw` — present one frame of the already-prepared old/new strip. It does not
+  sleep, prepare textures or clear the target afterwards.
+- `end` — clear the transition target and mark the incoming composition
+  unready.
+- `promote` — swap the old/new composition textures. Used when the user
+  requests another screen while a live pan is running: the current incoming
+  page becomes the outgoing page for the next pan, including any baked overlays
+  such as the selection pill and 3D cartridge.
+
+`nextui.c` keeps the live transition state (`neo_transition_*`) and clears
+`animationdirection` as soon as the pan starts. While the state is active:
+
+1. Input is handled normally for the incoming directory.
+2. A dirty render rebuilds the incoming page, re-bakes the pill/cart into their
+   layers, and calls `GFX_prepareSpringTransition()` again.
+3. `GFX_drawSpringTransition()` presents the same pan at the current wall-clock
+   progress.
+
+Ordering details:
+
+- The animation target layer (currently `LAYER_THUMBNAIL`) contains the last
+  presented transition frame. Clear it **before** `prepare` when re-rendering
+  the incoming page, or the previous transition frame is composed back into the
+  new page.
+- Do not draw the selection pill onto `LAYER_SCROLLTEXT` after `prepare` while
+  the pan is live. `PLAT_GPU_Flip` draws that layer above the transition strip,
+  so the pill would stay fixed at its final position instead of sliding with
+  the page. The pill is baked into the incoming composition instead.
+- When the pan finishes, queue one normal dirty render so the pill/thumbnail
+  layers are present for the following idle frames.
+- Transitions to screens other than `SCREEN_GAMELIST` still use the blocking
+  `PLAT_animateSpringTransition()` path.
