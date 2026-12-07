@@ -2175,7 +2175,7 @@ static void Neo_cart_tick(Entry* entry) {
 		}
 		else {
 			float eased = progress * progress * (3.0f - 2.0f * progress);
-			float jump = -SCALE1(9.0f) * sinf(progress * (float)M_PI);
+			float jump = -SCALE1(12.0f) * sinf(progress * (float)M_PI);
 			bob = neo_cart_spin_start_bob + (lowest - neo_cart_spin_start_bob) * eased + jump;
 			yaw = 0.40f + 2.0f * (float)M_PI * eased;
 			visual = progress < 0.5f ? neo_cart_spin_from : neo_cart_spin_to;
