@@ -655,8 +655,20 @@ SDL_Surface* PLAT_initVideo(void) {
 	SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY,"1");
 	SDL_SetHint(SDL_HINT_RENDER_DRIVER,"opengl");
 	SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION,"1");
+	// The UI composites through layer textures, which are not multisampled.
+	// The top-layer 3D cart is drawn directly to the default framebuffer, so
+	// MSAA here removes its jagged silhouette without changing the rest of UI.
+	SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 1);
+	SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 2);
 
 	vid.window   = SDL_CreateWindow("", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, w,h, SDL_WINDOW_OPENGL|SDL_WINDOW_SHOWN);
+	if (!vid.window) {
+		// Some desktop GL stacks (notably Xvfb) have no matching multisampled
+		// GLX visual. The device supports 2x MSAA; fall back cleanly elsewhere.
+		SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 0);
+		SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 0);
+		vid.window = SDL_CreateWindow("", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, w,h, SDL_WINDOW_OPENGL|SDL_WINDOW_SHOWN);
+	}
 	if (!vid.window) {
 		LOG_error("SDL_CreateWindow failed: %s\n", SDL_GetError());
 		exit(1);
@@ -694,6 +706,9 @@ SDL_Surface* PLAT_initVideo(void) {
 	}
 	SDL_GL_MakeCurrent(vid.window, vid.gl_context);
 	glViewport(0, 0, w, h);
+	int msaa_samples = 0;
+	SDL_GL_GetAttribute(SDL_GL_MULTISAMPLESAMPLES, &msaa_samples);
+	LOG_info("MSAA samples: %d\n", msaa_samples);
 
 	vid.stream_layer1 = SDL_CreateTexture(vid.renderer,SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, w,h);
 	vid.target_layer1 = SDL_CreateTexture(vid.renderer,SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET , w,h);
@@ -1258,6 +1273,19 @@ void PLAT_drawGeometryOnLayer(SDL_Texture* texture, const SDL_Vertex* vertices, 
 	SDL_SetRenderTarget(vid.renderer, NULL);
 }
 
+void PLAT_drawGeometryOnScreen(SDL_Texture* texture, const SDL_Vertex* vertices, int count) {
+	if (!vertices || count <= 0 || !vid.renderer) return;
+	SDL_SetRenderTarget(vid.renderer, NULL);
+	SDL_SetRenderDrawBlendMode(vid.renderer, SDL_BLENDMODE_BLEND);
+	SDL_RenderGeometry(vid.renderer, texture, vertices, count, NULL, 0);
+}
+
+static PLAT_OverlayCallback overlay_callback = NULL;
+
+void PLAT_setOverlayCallback(PLAT_OverlayCallback callback) {
+	overlay_callback = callback;
+}
+
 void PLAT_animateSurface(
 	SDL_Surface *inputSurface,
 	int x, int y,
@@ -1418,6 +1446,7 @@ void PLAT_GPU_Flip() {
 	SDL_RenderCopy(vid.renderer, vid.target_layer3, NULL, NULL);
 	SDL_RenderCopy(vid.renderer, vid.target_layer4, NULL, NULL);
 	SDL_RenderCopy(vid.renderer, vid.target_layer5, NULL, NULL);
+	if (overlay_callback) overlay_callback();
 	SDL_RenderPresent(vid.renderer);
 }
 

@@ -2071,9 +2071,30 @@ static NeoCartCacheEntry* Neo_get_cart_entry(Entry* entry, int target_w, int tar
 	return slot;
 }
 
+static NeoCartCacheEntry* neo_cart_overlay_cart = NULL;
+static int neo_cart_overlay_visible = 0;
+static int neo_cart_overlay_cx = 0;
+static int neo_cart_overlay_cy = 0;
+static int neo_cart_overlay_w = 0;
+static float neo_cart_overlay_pitch = 0;
+
+static void Neo_cart_overlay_hide(void) {
+	neo_cart_overlay_visible = 0;
+	neo_cart_overlay_cart = NULL;
+}
+
+static void Neo_cart_overlay_draw(void) {
+	if (!neo_cart_overlay_visible || !neo_cart_overlay_cart || !neo_cart_overlay_cart->texture) return;
+	Neo_cart3d_draw_gpu(&neo_cart_overlay_cart->cart, neo_cart_overlay_cart->texture,
+		neo_cart_overlay_cx, neo_cart_overlay_cy, neo_cart_overlay_w,
+		0.40f, neo_cart_overlay_pitch, 0.0f, 1.0f, -1);
+}
+
 static void Neo_cart_tick(Entry* entry) {
-	GFX_clearLayers(LAYER_IDK2);
-	if (!entry || entry->type != ENTRY_ROM || !CFG_getShowGameArt()) return;
+	if (!entry || entry->type != ENTRY_ROM || !CFG_getShowGameArt()) {
+		Neo_cart_overlay_hide();
+		return;
+	}
 	double frac = CFG_getGameArtWidth();
 	if (frac < 0.22) frac = 0.22;
 	if (frac > 0.44) frac = 0.44;
@@ -2081,7 +2102,10 @@ static void Neo_cart_tick(Entry* entry) {
 	int target_w = (int)(pane_w * 0.92);
 	int target_h = (int)(screen->h * 0.62);
 	NeoCartCacheEntry* cart = Neo_get_cart_entry(entry, target_w, target_h);
-	if (!cart || !cart->texture) return;
+	if (!cart || !cart->texture) {
+		Neo_cart_overlay_hide();
+		return;
+	}
 
 	// Layered, non-repeating drift. A single sine has an obvious full stop at
 	// each endpoint; combining two vertical frequencies with a little
@@ -2121,7 +2145,13 @@ static void Neo_cart_tick(Entry* entry) {
 	if (cx + w / 2 > screen->w) cx = screen->w - w / 2;
 	if (cy - h / 2 < top) cy = top + h / 2;
 	if (cy + h / 2 > bottom) cy = bottom - h / 2;
-	Neo_cart3d_draw_gpu(&cart->cart, cart->texture, cx, cy, w, 0.40f, pitch, 0.0f, 1.0f);
+
+	neo_cart_overlay_cart = cart;
+	neo_cart_overlay_cx = cx;
+	neo_cart_overlay_cy = cy;
+	neo_cart_overlay_w = w;
+	neo_cart_overlay_pitch = pitch;
+	neo_cart_overlay_visible = 1;
 }
 
 static void Neo_fit_text(TTF_Font* font, const char* in, char* out, int maxw) {
@@ -2752,6 +2782,7 @@ int main (int argc, char *argv[]) {
 	PAD_reset();
 	GFX_clearLayers(LAYER_ALL);
 	GFX_clear(screen);
+	PLAT_setOverlayCallback(Neo_cart_overlay_draw);
 
 	int show_setting = 0; // 1=brightness,2=volume
 	int was_online = PWR_isOnline();
@@ -2782,6 +2813,7 @@ int main (int argc, char *argv[]) {
 		if (currentScreen == SCREEN_QUICKMENU && neo_qm_anim_start) dirty = 1;
 
 		PAD_poll();
+		if (currentScreen != SCREEN_GAMELIST) Neo_cart_overlay_hide();
 
 		int selected = top->selected;
 		int total = top->entries->count;
@@ -3055,7 +3087,7 @@ int main (int argc, char *argv[]) {
 		}
 
 		if(dirty) {
-			if (currentScreen != SCREEN_GAMELIST) GFX_clearLayers(LAYER_IDK2);
+			if (currentScreen != SCREEN_GAMELIST) Neo_cart_overlay_hide();
 			SDL_Surface *tmpOldScreen = NULL;
 			SDL_Surface * switcherSur = NULL;
 			// Spring transitions compose the outgoing frame on the GPU; the
@@ -3474,7 +3506,7 @@ int main (int argc, char *argv[]) {
 						Neo_cart_tick(entry);
 					}
 					else {
-						GFX_clearLayers(LAYER_IDK2);
+						Neo_cart_overlay_hide();
 					}
 					if(lastScreen==SCREEN_GAMESWITCHER) {
 						if(switcherSur) {
@@ -3493,6 +3525,7 @@ int main (int argc, char *argv[]) {
 
 				}
 				else {
+					Neo_cart_overlay_hide();
 					// TODO: for some reason screen's dimensions end up being 0x0 in GFX_blitMessage...
 					Neo_message(screen, "Empty folder", (SDL_Rect){0,0,screen->w,screen->h});
 				}
@@ -3726,6 +3759,7 @@ int main (int argc, char *argv[]) {
 	if (neo_bg) SDL_FreeSurface(neo_bg);
 	neo_bg = NULL;
 	Neo_cart_cache_clear();
+	PLAT_setOverlayCallback(NULL);
 
 	GFX_quit(); // Cleanup video subsystem first to stop GPU threads
 

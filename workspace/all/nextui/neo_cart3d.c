@@ -595,8 +595,14 @@ static inline void gpu_push(SDL_Vertex* vertices, int* count, SDL_Vertex a, SDL_
 	vertices[(*count)++] = c;
 }
 
+static void gpu_geometry(SDL_Texture* texture, const SDL_Vertex* vertices, int count, int layer) {
+	if (layer < 0) PLAT_drawGeometryOnScreen(texture, vertices, count);
+	else PLAT_drawGeometryOnLayer(texture, vertices, count, layer);
+}
+
 void Neo_cart3d_draw_gpu(const NeoCart3D* cart, SDL_Texture* art_texture,
-		int cx, int cy, int width, float yaw, float pitch, float roll, float dim) {
+		int cx, int cy, int width, float yaw, float pitch, float roll, float dim,
+		int layer) {
 	if (!cart || width <= 0) return;
 	float aspect = cart->aspect > 0 ? cart->aspect : 1.69f;
 	if (aspect < 0.5f) aspect = 0.5f;
@@ -675,7 +681,7 @@ void Neo_cart3d_draw_gpu(const NeoCart3D* cart, SDL_Texture* art_texture,
 		gpu_push(flat, &fv, o0, o1, i1);
 		gpu_push(flat, &fv, o0, i1, i0);
 	}
-	PLAT_drawGeometryOnLayer(gpu_white_texture(), flat, fv, LAYER_IDK2);
+	gpu_geometry(gpu_white_texture(), flat, fv, layer);
 
 	if (art_texture) {
 		float z = -0.004f;
@@ -690,7 +696,7 @@ void Neo_cart3d_draw_gpu(const NeoCart3D* cart, SDL_Texture* art_texture,
 			gpu_vertex(tl, tint), gpu_vertex(tr, tint), gpu_vertex(br, tint),
 			gpu_vertex(tl, tint), gpu_vertex(br, tint), gpu_vertex(bl, tint),
 		};
-		PLAT_drawGeometryOnLayer(art_texture, photo, 6, LAYER_IDK2);
+		gpu_geometry(art_texture, photo, 6, layer);
 
 		float ccx = 0, ccy = 0;
 		for (int i = 0; i < n; i++) {
@@ -722,6 +728,6 @@ void Neo_cart3d_draw_gpu(const NeoCart3D* cart, SDL_Texture* art_texture,
 			gpu_push(flat, &fv, v0, v1, v3);
 			gpu_push(flat, &fv, v0, v3, v2);
 		}
-		PLAT_drawGeometryOnLayer(gpu_white_texture(), flat, fv, LAYER_IDK2);
+		gpu_geometry(gpu_white_texture(), flat, fv, layer);
 	}
 }
