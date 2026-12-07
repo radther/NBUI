@@ -1437,6 +1437,14 @@ void PLAT_scrollTextTexture(
 }
 
 
+// The overlay (3D cartridge) must be composited on top of every UI frame,
+// including the frames that upload a freshly redrawn screen. Otherwise the
+// cart blinks out for a frame whenever the list selection animation repaints.
+static void presentWithOverlay(void) {
+	if (overlay_callback) overlay_callback();
+	SDL_RenderPresent(vid.renderer);
+}
+
 // super fast without update_texture to draw screen
 void PLAT_GPU_Flip() {
 	SDL_RenderClear(vid.renderer);
@@ -1446,8 +1454,7 @@ void PLAT_GPU_Flip() {
 	SDL_RenderCopy(vid.renderer, vid.target_layer3, NULL, NULL);
 	SDL_RenderCopy(vid.renderer, vid.target_layer4, NULL, NULL);
 	SDL_RenderCopy(vid.renderer, vid.target_layer5, NULL, NULL);
-	if (overlay_callback) overlay_callback();
-	SDL_RenderPresent(vid.renderer);
+	presentWithOverlay();
 }
 
 int PLAT_captureScreenshot(SDL_Surface* out) {
@@ -1956,7 +1963,7 @@ void PLAT_flip(SDL_Surface* IGNORED, int ignored) {
 		SDL_RenderCopy(vid.renderer, vid.target_layer3, NULL, NULL);
 		SDL_RenderCopy(vid.renderer, vid.target_layer4, NULL, NULL);
 		SDL_RenderCopy(vid.renderer, vid.target_layer5, NULL, NULL);
-        SDL_RenderPresent(vid.renderer);
+        presentWithOverlay();
         return;
     }
 
@@ -1972,7 +1979,7 @@ void PLAT_flip(SDL_Surface* IGNORED, int ignored) {
         SDL_RenderCopy(vid.renderer, vid.target_layer3, NULL, NULL);
         SDL_RenderCopy(vid.renderer, vid.target_layer4, NULL, NULL);
         SDL_RenderCopy(vid.renderer, vid.target_layer5, NULL, NULL);
-        SDL_RenderPresent(vid.renderer);
+        presentWithOverlay();
         return;
     }
 
@@ -2002,7 +2009,7 @@ void PLAT_flip(SDL_Surface* IGNORED, int ignored) {
 
     SDL_RenderCopy(vid.renderer, target, src_rect, dst_rect);
 
-    SDL_RenderPresent(vid.renderer);
+    presentWithOverlay();
     vid.blit = NULL;
 }
 

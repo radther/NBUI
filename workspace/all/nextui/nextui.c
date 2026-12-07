@@ -2068,7 +2068,9 @@ static NeoCartCacheEntry* Neo_get_cart_entry(Entry* entry, int target_w, int tar
 	}
 
 	NeoCart3D cart;
-	uint32_t shell = has_art ? 0xFF2a2c31 : 0xFF3f434d;
+	uint32_t shell = has_art
+		? Neo_cart3d_shell_from_art(art, 0xFF2a2c31)
+		: 0xFF3f434d;
 	Neo_cart3d_prepare(&cart, art, shell);
 	if (cart.outline_count < 4) {
 		SDL_FreeSurface(art);

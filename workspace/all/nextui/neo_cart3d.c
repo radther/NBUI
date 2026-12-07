@@ -58,6 +58,104 @@ static inline uint32_t art_alpha(SDL_Surface* art, int x, int y) {
 	return ((uint32_t*)art->pixels)[y * (art->pitch / 4) + x] >> 24;
 }
 
+// Estimate the plastic shell colour from the outer edge of the support photo.
+// This keeps the extruded sides in the same family as the actual cartridge:
+// white UMD rims stay white, translucent Pokémon shells keep their colour,
+// instead of every cart getting the same charcoal back.
+uint32_t Neo_cart3d_shell_from_art(SDL_Surface* art, uint32_t fallback) {
+	if (!art || art->w < 8 || art->h < 8) return fallback;
+
+	int top = art->h, bottom = -1;
+	for (int y = 0; y < art->h; y++) {
+		int lx = -1;
+		for (int x = 0; x < art->w; x++) {
+			if (art_alpha(art, x, y) > 32) { lx = x; break; }
+		}
+		if (lx >= 0) {
+			if (y < top) top = y;
+			bottom = y;
+		}
+	}
+	if (bottom <= top) return fallback;
+
+	int band = MIN(art->w, art->h) / 35;
+	if (band < 3) band = 3;
+	if (band > 12) band = 12;
+
+	typedef struct { int count, r, g, b; } ShellBin;
+	ShellBin* bins = (ShellBin*)calloc(4096, sizeof(ShellBin));
+	if (!bins) return fallback;
+	uint32_t* pixels = (uint32_t*)art->pixels;
+	int stride = art->pitch / 4;
+
+	for (int y = top; y <= bottom; y++) {
+		int lx = -1, rx = -1;
+		for (int x = 0; x < art->w; x++) {
+			if (art_alpha(art, x, y) > 32) {
+				if (lx < 0) lx = x;
+				rx = x;
+			}
+		}
+		if (lx < 0 || rx - lx < band * 2 + 2) continue;
+		int xs[2] = { lx + band, rx - band };
+		for (int k = 0; k < 2; k++) {
+			uint32_t px = pixels[y * stride + xs[k]];
+			int a = (px >> 24) & 0xFF;
+			if (a < 200) continue;
+			int r = (px >> 16) & 0xFF;
+			int g = (px >> 8) & 0xFF;
+			int b = px & 0xFF;
+			int key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
+			bins[key].count++;
+			bins[key].r += r;
+			bins[key].g += g;
+			bins[key].b += b;
+		}
+	}
+
+	// The top and bottom bands are usually pure shell as well, and they give
+	// narrow carts more samples than the left/right edges alone.
+	int rows[2] = { top + band, bottom - band };
+	for (int k = 0; k < 2; k++) {
+		int y = rows[k];
+		if (y < 0 || y >= art->h) continue;
+		for (int x = 0; x < art->w; x++) {
+			uint32_t px = pixels[y * stride + x];
+			int a = (px >> 24) & 0xFF;
+			if (a < 200) continue;
+			int r = (px >> 16) & 0xFF;
+			int g = (px >> 8) & 0xFF;
+			int b = px & 0xFF;
+			int key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
+			bins[key].count++;
+			bins[key].r += r;
+			bins[key].g += g;
+			bins[key].b += b;
+		}
+	}
+
+	int best = -1;
+	for (int i = 0; i < 4096; i++) {
+		if (bins[i].count && (best < 0 || bins[i].count > bins[best].count)) best = i;
+	}
+	if (best < 0 || bins[best].count < 8) {
+		free(bins);
+		return fallback;
+	}
+
+	int count = bins[best].count;
+	// The photo edge is already shaded; lift the base enough that the hard
+	// side lighting still reads as the same colour rather than going black.
+	int r = (bins[best].r * 3 + count) / (count * 2);
+	int g = (bins[best].g * 3 + count) / (count * 2);
+	int b = (bins[best].b * 3 + count) / (count * 2);
+	free(bins);
+	if (r > 255) r = 255;
+	if (g > 255) g = 255;
+	if (b > 255) b = 255;
+	return ARGB(255, r, g, b);
+}
+
 void Neo_cart3d_prepare(NeoCart3D* cart, SDL_Surface* art, uint32_t shell) {
 	if (!cart) return;
 	memset(cart, 0, sizeof(*cart));
@@ -448,7 +546,7 @@ SDL_Surface* Neo_cart3d_render(const NeoCart3D* cart, const NeoCart3DPlacement* 
 		V3 normal = rotate_point(v3_norm((V3){edge.y, -edge.x, 0}), &rot);
 		float lambert = v3_dot(normal, light);
 		if (lambert < 0) lambert = 0;
-		uint32_t side = shade_color(shell, 0.60f + 0.40f * lambert, dim);
+		uint32_t side = shade_color(shell, 0.66f + 0.34f * lambert, dim);
 		add_flat_tri(tris, &tri_count, front_pts[i], front_pts[j], back_pts[j], side);
 		add_flat_tri(tris, &tri_count, front_pts[i], back_pts[j], back_pts[i], side);
 	}
@@ -458,13 +556,13 @@ SDL_Surface* Neo_cart3d_render(const NeoCart3D* cart, const NeoCart3DPlacement* 
 		float rim_z = -0.002f;
 		ProjVert rim_inner[NEO_CART_OUTLINE_MAX];
 		const float inset = 0.965f;
-		uint32_t rim_color = shade_color(shell, 0.88f, dim);
+		uint32_t rim_color = shade_color(shell, 0.98f, dim);
 		for (int i = 0; i < n; i++) {
 			rim_outer[i] = project((V3){ox[i], oy[i], rim_z}, &rot, cam_z, focal, cx, cy, 0, 0);
 			rim_inner[i] = project((V3){ox[i] * inset, oy[i] * inset, rim_z}, &rot, cam_z, focal, cx, cy, 0, 0);
 		}
 		ProjVert face_center = project((V3){0, 0, rim_z}, &rot, cam_z, focal, cx, cy, 0, 0);
-		uint32_t face_color = shade_color(shell, 0.82f, dim);
+		uint32_t face_color = shade_color(shell, 0.94f, dim);
 		for (int i = 0; i < n; i++) {
 			int j = (i + 1) % n;
 			add_flat_tri(tris, &tri_count, face_center, rim_outer[i], rim_outer[j], face_color);
@@ -510,7 +608,7 @@ SDL_Surface* Neo_cart3d_render(const NeoCart3D* cart, const NeoCart3DPlacement* 
 		}
 		ccx /= n;
 		ccy /= n;
-		uint32_t seam = shade_color(shell, 0.72f, dim);
+		uint32_t seam = shade_color(shell, 0.82f, dim);
 		float band_in = 0.8f * ss;
 		float band_out = 1.6f * ss;
 		for (int i = 0; i < n; i++) {
@@ -654,7 +752,7 @@ void Neo_cart3d_draw_gpu(const NeoCart3D* cart, SDL_Texture* art_texture,
 		V3 normal = rotate_point(v3_norm((V3){ edge.y, -edge.x, 0 }), &rot);
 		float lambert = v3_dot(normal, light);
 		if (lambert < 0) lambert = 0;
-		SDL_Color side = gpu_shade(shell, 0.60f + 0.40f * lambert, dim);
+		SDL_Color side = gpu_shade(shell, 0.66f + 0.34f * lambert, dim);
 		SDL_Vertex f0 = gpu_vertex(front[i], side);
 		SDL_Vertex f1 = gpu_vertex(front[j], side);
 		SDL_Vertex b0 = gpu_vertex(back[i], side);
@@ -663,7 +761,7 @@ void Neo_cart3d_draw_gpu(const NeoCart3D* cart, SDL_Texture* art_texture,
 		gpu_push(flat, &fv, f0, b1, b0);
 	}
 
-	SDL_Color face = gpu_shade(shell, 0.82f, dim);
+	SDL_Color face = gpu_shade(shell, 0.94f, dim);
 	ProjVert face_center = project((V3){ 0, 0, -0.002f }, &rot, NEO_CART_CAM_Z, focal, cx, cy, 0, 0);
 	SDL_Vertex fc = gpu_vertex(face_center, face);
 	for (int i = 0; i < n; i++) {
@@ -671,7 +769,7 @@ void Neo_cart3d_draw_gpu(const NeoCart3D* cart, SDL_Texture* art_texture,
 		gpu_push(flat, &fv, fc, gpu_vertex(rim_outer[i], face), gpu_vertex(rim_outer[j], face));
 	}
 
-	SDL_Color rim = gpu_shade(shell, 0.88f, dim);
+	SDL_Color rim = gpu_shade(shell, 0.98f, dim);
 	for (int i = 0; i < n; i++) {
 		int j = (i + 1) % n;
 		SDL_Vertex o0 = gpu_vertex(rim_outer[i], rim);
@@ -711,7 +809,7 @@ void Neo_cart3d_draw_gpu(const NeoCart3D* cart, SDL_Texture* art_texture,
 		}
 		ccx /= n;
 		ccy /= n;
-		SDL_Color seam = gpu_shade(shell, 0.72f, dim);
+		SDL_Color seam = gpu_shade(shell, 0.82f, dim);
 		fv = 0;
 		for (int i = 0; i < n; i++) {
 			int j = (i + 1) % n;

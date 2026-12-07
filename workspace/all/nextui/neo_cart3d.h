@@ -29,6 +29,10 @@ typedef struct {
 // Build the extrusion silhouette from the artwork's alpha channel.
 void Neo_cart3d_prepare(NeoCart3D* cart, SDL_Surface* art, uint32_t shell);
 
+// Estimate a shell colour from the opaque edge of the artwork. Used so the
+// extruded sides match white discs and coloured cartridges.
+uint32_t Neo_cart3d_shell_from_art(SDL_Surface* art, uint32_t fallback);
+
 // Render one static 3D cartridge into a new transparent ARGB8888 surface.
 // The caller owns and frees the result.
 SDL_Surface* Neo_cart3d_render(const NeoCart3D* cart, const NeoCart3DPlacement* placement);
