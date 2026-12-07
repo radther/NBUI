@@ -76,6 +76,14 @@ On the Brick the release copies the binary to
 adb shell /.system/tg5040/bin/scraper.elf --system GBA
 ```
 
+The device must be online before running a real scrape. The scraper uses the
+same curl/DNS path as the rest of NextUI; if Wi-Fi is disconnected it reports
+`HTTP -1`. `--dry-run` still works offline and is a quick check that the
+credentials file and folder mappings are correct.
+
+Credentials for the current device are at
+`/.userdata/shared/screenscraper.txt`; they are not part of the release.
+
 ## Limitations / next steps
 
 - No UI or Tools entry yet; it is a headless backend.
