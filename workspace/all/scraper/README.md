@@ -60,6 +60,13 @@ Do not commit this file. A different location can be passed with
 
 ## Usage
 
+On the Brick, launch **Tools → Scraper**. The tool lists the ROM folders on
+the card, shows Wi-Fi and credential status, and streams the backend's progress
+into a Neo-styled screen. Choose **All systems** or one system, press A, and
+press B to stop a running scrape.
+
+The same backend can still be run over adb:
+
 ```sh
 scraper.elf                        # all mapped systems
 scraper.elf --system GBA           # one folder or suffix

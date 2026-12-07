@@ -695,6 +695,10 @@ static void print_usage(const char* program) {
 }
 
 int main(int argc, char** argv) {
+	// The tool UI streams this process through a pipe. Without line buffering,
+	// stdio would hold progress lines until the buffer filled or the process
+	// exited, making the on-device progress screen look frozen.
+	setvbuf(stdout, NULL, _IOLBF, 0);
 	Options options;
 	memset(&options, 0, sizeof(options));
 	options.credentials_path = SC_CREDENTIALS_FILE;
