@@ -128,18 +128,21 @@ static inline V3 v3_norm(V3 v) {
 
 static V3 rotate_point(V3 p, const Rot* r) {
 	V3 q = p;
-	float x = q.x * r->cr - q.y * r->sr;
-	float y = q.x * r->sr + q.y * r->cr;
-	q.x = x;
-	q.y = y;
-	x = q.x * r->cy + q.z * r->sy;
-	float z = -q.x * r->sy + q.z * r->cy;
-	q.x = x;
-	q.z = z;
-	y = q.y * r->cp - q.z * r->sp;
-	z = q.y * r->sp + q.z * r->cp;
+	// Pitch first, in the cartridge's local frame. Applying yaw first would
+	// turn a pitch into an apparent roll for a yawed cart: the screen-space
+	// top and bottom edges would rotate instead of exposing more of them.
+	float y = q.y * r->cp - q.z * r->sp;
+	float z = q.y * r->sp + q.z * r->cp;
 	q.y = y;
 	q.z = z;
+	float x = q.x * r->cy + q.z * r->sy;
+	z = -q.x * r->sy + q.z * r->cy;
+	q.x = x;
+	q.z = z;
+	x = q.x * r->cr - q.y * r->sr;
+	y = q.x * r->sr + q.y * r->cr;
+	q.x = x;
+	q.y = y;
 	return q;
 }
 
