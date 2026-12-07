@@ -29,6 +29,7 @@ ifeq ($(PLATFORM), desktop)
 	cd ./all/minput/ && make
 	cd ./all/nextval/ && make
 	cd ./all/settings/ && make
+	cd ./all/scraper/ && make
 else 
 ifeq ($(PLATFORM), tg5040)
 	cd ./$(PLATFORM)/rfkill && make all
@@ -54,6 +55,7 @@ endif
 	cd ./all/syncsettings/ && make
 	cd ./all/nextval/ && make
 	cd ./all/settings/ && make
+	cd ./all/scraper/ && make
 ifneq (,$(filter $(PLATFORM),tg5040 tg5050 h700))
 	cd ./all/ledcontrol/ && make
 endif
@@ -112,5 +114,6 @@ endif
 	cd ./all/minput/ && make clean
 	cd ./all/nextval/ && make clean
 	cd ./all/settings/ && make clean
+	cd ./all/scraper/ && make clean
 	cd ./all/audiomon/ && make clean
 	cd ./$(PLATFORM) && make clean

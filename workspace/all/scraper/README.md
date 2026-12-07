@@ -1,0 +1,88 @@
+# ScreenScraper backend
+
+Headless ScreenScraper client for the NBUI ROM library. This first pass only
+fetches data; nothing in the launcher renders it yet.
+
+## What it does
+
+- Walks `Roms/<system>/` recursively and skips sidecars such as saves,
+  screenshots and existing artwork.
+- Maps NextUI system folders to ScreenScraper system ids.
+- Hashes raw cartridge ROMs with CRC32, MD5 and SHA-1. Disc images and
+  archives are matched by filename/size because their on-disk hash is not the
+  hash ScreenScraper indexes.
+- Calls `jeuInfos.php` and stores a normalized metadata sidecar.
+- Downloads the `support-2D` media: the 2D cartridge label or disc scan.
+  Multi-disc games get one image per disc.
+- Never stores raw ScreenScraper responses. They contain the API credentials
+  in `commandRequested` and in media URLs.
+
+## Output
+
+For `Roms/Game Boy Advance (GBA)/Metroid Fusion (USA).gba`:
+
+```text
+Roms/Game Boy Advance (GBA)/.media/Metroid Fusion (USA).json
+Roms/Game Boy Advance (GBA)/.media/Metroid Fusion (USA).support.png
+```
+
+Multi-disc example:
+
+```text
+Roms/Sony PlayStation (PS)/Final Fantasy VII.m3u
+Roms/Sony PlayStation (PS)/.media/Final Fantasy VII.json
+Roms/Sony PlayStation (PS)/.media/Final Fantasy VII.support-1.png
+Roms/Sony PlayStation (PS)/.media/Final Fantasy VII.support-2.png
+Roms/Sony PlayStation (PS)/.media/Final Fantasy VII.support-3.png
+```
+
+The metadata file contains the matched game id/rom id, selected title, release
+date, developer, publisher, players, rating, genres, English synopsis (falling
+back to another language) and the downloaded media entries. A lookup with no
+match writes a small `not_found` sidecar so it is not retried on every run.
+
+## Credentials
+
+Create `/.userdata/shared/screenscraper.txt` on the SD card:
+
+```text
+devid=your_developer_id
+devpassword=your_developer_password
+softname=NBUI
+
+# Optional: a personal ScreenScraper account raises the request rate.
+ssid=your_user_id
+sspassword=your_user_password
+```
+
+Do not commit this file. A different location can be passed with
+`--credentials`.
+
+## Usage
+
+```sh
+scraper.elf                        # all mapped systems
+scraper.elf --system GBA           # one folder or suffix
+scraper.elf --force                # overwrite existing metadata/images
+scraper.elf --no-media             # metadata only
+scraper.elf --dry-run --verbose    # list candidates without network calls
+scraper.elf --limit 5              # stop after five ROMs
+```
+
+On the Brick the release copies the binary to
+`/.system/tg5040/bin/scraper.elf`, so it can be run over adb:
+
+```sh
+adb shell /.system/tg5040/bin/scraper.elf --system GBA
+```
+
+## Limitations / next steps
+
+- No UI or Tools entry yet; it is a headless backend.
+- Only `support-2D` is downloaded. Box art, screenshots, wheels and manuals are
+  not fetched yet.
+- The system table covers the bundled NextUI systems and common suffixes.
+  Unknown folders are skipped; add their suffix to `system_suffixes` in
+  `scraper.c`.
+- Disc hashing (CHD/CUE/BIN/M3U) is not implemented; those are matched by
+  filename so a heavily renamed or translated disc may miss.
