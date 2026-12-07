@@ -2083,15 +2083,21 @@ static void Neo_cart_tick(Entry* entry) {
 	NeoCartCacheEntry* cart = Neo_get_cart_entry(entry, target_w, target_h);
 	if (!cart || !cart->texture) return;
 
-	// Two-stage float. The vertical sine is slow and tall; the tilt is a
-	// separate, sharply saturating curve so it snaps up at the bottom of the
-	// travel and snaps down at the top, then holds for the rest of the ride.
+	// Float and tilt share one slow phase, but the tilt follows the vertical
+	// velocity (the "force" lifting it) through a gentle low-pass. It starts
+	// leaning as the cart starts moving, peaks mid-travel and eases through
+	// level near the top/bottom instead of snapping and holding.
 	float phase = (float)(SDL_GetTicks() % 100000) / 1000.0f * 0.95f;
 	float bob = sinf(phase) * SCALE1(7.0f);
-	float tilt = -cosf(phase) * 6.0f;
-	if (tilt > 1.0f) tilt = 1.0f;
-	if (tilt < -1.0f) tilt = -1.0f;
-	float pitch = tilt * (10.0f * (float)M_PI / 180.0f);
+	static Uint32 tilt_last_tick = 0;
+	static float tilt_state = 0.0f;
+	Uint32 tilt_now = SDL_GetTicks();
+	float dt = tilt_last_tick ? (float)(tilt_now - tilt_last_tick) / 1000.0f : 1.0f / 60.0f;
+	tilt_last_tick = tilt_now;
+	if (dt > 0.10f) dt = 0.10f;
+	float target = -cosf(phase);
+	tilt_state += (target - tilt_state) * (1.0f - expf(-dt / 0.55f));
+	float pitch = tilt_state * (10.0f * (float)M_PI / 180.0f);
 
 	int top = NEO_LIST_TOP;
 	int bottom = screen->h - SCALE1(PADDING + PILL_SIZE) - SCALE1(8);
