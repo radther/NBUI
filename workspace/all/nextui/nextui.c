@@ -2095,7 +2095,7 @@ static void Neo_cart_tick(Entry* entry) {
 	float dt = tilt_last_tick ? (float)(tilt_now - tilt_last_tick) / 1000.0f : 1.0f / 60.0f;
 	tilt_last_tick = tilt_now;
 	if (dt > 0.10f) dt = 0.10f;
-	float target = -cosf(phase);
+	float target = cosf(phase);
 	tilt_state += (target - tilt_state) * (1.0f - expf(-dt / 0.55f));
 	float pitch = tilt_state * (10.0f * (float)M_PI / 180.0f);
 
