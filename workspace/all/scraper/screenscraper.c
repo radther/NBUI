@@ -592,6 +592,18 @@ int SC_lookup(const SC_Credentials* creds, int system_id, const char* rom_name,
 	}
 
 	int root = 0;
+	int header = object_get(response->data, tokens, parsed, root, "header");
+	if (header >= 0) {
+		char success[16] = {0};
+		object_get_text(response->data, tokens, parsed, header, "success", success, sizeof(success));
+		if (!strcasecmp(success, "false")) {
+			free(tokens);
+			HTTP_freeResponse(response);
+			if (error) snprintf(error, error_size, "ScreenScraper rejected the request");
+			return -1;
+		}
+	}
+
 	int root_response = object_get(response->data, tokens, parsed, root, "response");
 	int game_token = -1;
 	if (root_response >= 0) {

@@ -26,6 +26,14 @@ SOURCE = $(TARGET).c screenscraper.c ../common/utils.c ../common/http.c
 CC = $(CROSS_COMPILE)gcc
 CFLAGS  += $(OPT)
 CFLAGS  += $(INCDIR) -DPLATFORM=\"$(PLATFORM)\" -std=gnu99
+ifeq ($(UNAME_S),Linux)
+# The shared toolchain flags pull in SDL_image/SDL_ttf/GLES for the UI apps;
+# a CLI only needs the libraries it actually references.
+LDFLAGS := -Wl,--as-needed $(LDFLAGS)
+endif
+ifneq ($(PLATFORM), desktop)
+LDFLAGS += -Wl,-rpath,/mnt/SDCARD/.system/$(PLATFORM)/lib
+endif
 LDFLAGS += -lz -lcrypto
 
 PRODUCT= build/$(PLATFORM)/$(TARGET).elf

@@ -529,11 +529,13 @@ static int download_support_images(ScrapeContext* context, const char* directory
 		char error[256];
 		if (SC_download(media->url, destination, error, sizeof(error)) != 0) {
 			printf("  support %d: %s\n", i + 1, error);
+			context->stats.errors++;
 			continue;
 		}
 		if (!png_file_valid(destination)) {
 			unlink(destination);
 			printf("  support %d: downloaded file was not a PNG\n", i + 1);
+			context->stats.errors++;
 			continue;
 		}
 		media_files[i] = strdup(filename);
