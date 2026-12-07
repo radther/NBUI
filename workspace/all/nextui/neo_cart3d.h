@@ -1,0 +1,36 @@
+#ifndef __NEO_CART3D_H__
+#define __NEO_CART3D_H__
+
+#include "sdl.h"
+#include <stdint.h>
+
+#define NEO_CART_OUTLINE_MAX 64
+
+typedef struct {
+	SDL_Surface* art;      // ARGB8888 artwork, owned by the caller
+	float aspect;
+	int outline_count;
+	float outline_x[NEO_CART_OUTLINE_MAX];
+	float outline_y[NEO_CART_OUTLINE_MAX];
+	uint32_t shell;
+} NeoCart3D;
+
+typedef struct {
+	int x;
+	int y;
+	int width;             // target on-screen width in px
+	float yaw;
+	float pitch;
+	float roll;
+	float dim;
+	float pixel_scale;
+} NeoCart3DPlacement;
+
+// Build the extrusion silhouette from the artwork's alpha channel.
+void Neo_cart3d_prepare(NeoCart3D* cart, SDL_Surface* art, uint32_t shell);
+
+// Render one static 3D cartridge into a new transparent ARGB8888 surface.
+// The caller owns and frees the result.
+SDL_Surface* Neo_cart3d_render(const NeoCart3D* cart, const NeoCart3DPlacement* placement);
+
+#endif

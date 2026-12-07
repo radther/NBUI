@@ -12,6 +12,7 @@
 #include "utils.h"
 #include "config.h"
 #include "neo.h"
+#include "neo_cart3d.h"
 #include <sys/resource.h>
 #include <pthread.h>
 #include <assert.h>
@@ -1951,6 +1952,152 @@ static const char* Neo_short_action(const char* name) {
 	return name;
 }
 
+///////////////////////////////////////
+// Cached 3D cartridge art for the game list
+
+#define NEO_CART_CACHE_MAX 6
+
+typedef struct {
+	char key[1200];
+	SDL_Surface* surface;
+	unsigned int stamp;
+} NeoCartCacheEntry;
+
+static NeoCartCacheEntry neo_cart_cache[NEO_CART_CACHE_MAX];
+static int neo_cart_cache_count = 0;
+static unsigned int neo_cart_stamp = 0;
+
+static int Neo_entry_support_path(Entry* entry, char* out, size_t out_size) {
+	if (!entry || entry->type != ENTRY_ROM || !entry->path) return 0;
+	char copy[MAX_PATH];
+	snprintf(copy, sizeof(copy), "%s", entry->path);
+	char* folder = dirname(copy);
+	char* base = removeExtension(baseName(entry->path));
+	if (!base) return 0;
+	int found = 0;
+	snprintf(out, out_size, "%s/.media/%s.support.png", folder, base);
+	if (exists(out)) found = 1;
+	else {
+		snprintf(out, out_size, "%s/.media/%s.support-1.png", folder, base);
+		if (exists(out)) found = 1;
+	}
+	free(base);
+	return found;
+}
+
+static void Neo_cart_cache_clear(void) {
+	for (int i = 0; i < neo_cart_cache_count; i++) {
+		if (neo_cart_cache[i].surface) SDL_FreeSurface(neo_cart_cache[i].surface);
+		neo_cart_cache[i].surface = NULL;
+		neo_cart_cache[i].key[0] = '\0';
+	}
+	neo_cart_cache_count = 0;
+}
+
+static SDL_Surface* Neo_get_cart_surface(Entry* entry, int target_w, int target_h) {
+	if (!entry || entry->type != ENTRY_ROM || !CFG_getShowGameArt()) return NULL;
+	char path[MAX_PATH];
+	if (!Neo_entry_support_path(entry, path, sizeof(path))) return NULL;
+	if (target_w < SCALE1(80)) target_w = SCALE1(80);
+	if (target_h < SCALE1(80)) target_h = SCALE1(80);
+
+	char key[1200];
+	snprintf(key, sizeof(key), "%s@%d", path, target_w);
+	unsigned int stamp = ++neo_cart_stamp;
+	for (int i = 0; i < neo_cart_cache_count; i++) {
+		if (!strcmp(neo_cart_cache[i].key, key)) {
+			neo_cart_cache[i].stamp = stamp;
+			return neo_cart_cache[i].surface;
+		}
+	}
+
+	SDL_Surface* raw = IMG_Load(path);
+	if (!raw) return NULL;
+	SDL_Surface* art = SDL_ConvertSurfaceFormat(raw, SDL_PIXELFORMAT_ARGB8888, 0);
+	SDL_FreeSurface(raw);
+	if (!art) return NULL;
+
+	NeoCart3D cart;
+	uint32_t shell = CFG_getDarkMode() ? 0xFF0b0c10 : 0xFF26262a;
+	Neo_cart3d_prepare(&cart, art, shell);
+	if (cart.outline_count < 4) {
+		SDL_FreeSurface(art);
+		return NULL;
+	}
+
+	float aspect = cart.aspect > 0 ? cart.aspect : 1.69f;
+	int w = target_w;
+	int h = (int)(w / aspect);
+	if (h > target_h) {
+		h = target_h;
+		w = (int)(h * aspect);
+	}
+	NeoCart3DPlacement placement = {
+		.width = w,
+		.yaw = -0.40f,
+		.pitch = 0.025f,
+		.roll = -0.045f,
+		.dim = 1.0f,
+		.pixel_scale = strcmp(PLATFORM, "desktop") == 0 ? 1.35f : 1.15f,
+	};
+	SDL_Surface* surface = Neo_cart3d_render(&cart, &placement);
+	SDL_FreeSurface(art);
+	if (!surface) return NULL;
+
+	if (neo_cart_cache_count >= NEO_CART_CACHE_MAX) {
+		int oldest = 0;
+		for (int i = 1; i < neo_cart_cache_count; i++) {
+			if (neo_cart_cache[i].stamp < neo_cart_cache[oldest].stamp) oldest = i;
+		}
+		if (neo_cart_cache[oldest].surface) SDL_FreeSurface(neo_cart_cache[oldest].surface);
+		neo_cart_cache[oldest].surface = NULL;
+		neo_cart_cache[oldest].key[0] = '\0';
+		neo_cart_cache[oldest].stamp = stamp;
+		neo_cart_cache[oldest].surface = surface;
+		snprintf(neo_cart_cache[oldest].key, sizeof(neo_cart_cache[oldest].key), "%s", key);
+		return surface;
+	}
+
+	int slot = neo_cart_cache_count++;
+	neo_cart_cache[slot].stamp = stamp;
+	neo_cart_cache[slot].surface = surface;
+	snprintf(neo_cart_cache[slot].key, sizeof(neo_cart_cache[slot].key), "%s", key);
+	return surface;
+}
+
+static void Neo_draw_game_art(SDL_Surface* dst, Entry* entry) {
+	if (!dst || !entry || entry->type != ENTRY_ROM || !CFG_getShowGameArt()) return;
+	double frac = CFG_getGameArtWidth();
+	if (frac < 0.22) frac = 0.22;
+	if (frac > 0.44) frac = 0.44;
+	int pane_w = (int)(screen->w * frac);
+	int target_w = (int)(pane_w * 0.92);
+	int target_h = (int)(screen->h * 0.62);
+	SDL_Surface* cart = Neo_get_cart_surface(entry, target_w, target_h);
+	if (!cart) return;
+
+	int top = NEO_LIST_TOP;
+	int bottom = screen->h - SCALE1(PADDING + PILL_SIZE) - SCALE1(8);
+	if (bottom <= top) return;
+	int cx = screen->w - SCALE1(PADDING) - pane_w / 2;
+	int cy = top + (bottom - top) / 2;
+	int x = cx - cart->w / 2;
+	int y = cy - cart->h / 2;
+	if (x < 0) x = 0;
+	if (x + cart->w > screen->w) x = screen->w - cart->w;
+	if (y < top) y = top;
+	if (y + cart->h > bottom) y = bottom - cart->h;
+
+	SDL_Rect old_clip;
+	SDL_GetClipRect(dst, &old_clip);
+	SDL_Rect clip = {0, top, screen->w, bottom - top};
+	SDL_SetClipRect(dst, &clip);
+	SDL_SetSurfaceBlendMode(cart, SDL_BLENDMODE_BLEND);
+	SDL_Rect target = {x, y, cart->w, cart->h};
+	SDL_BlitSurface(cart, NULL, dst, &target);
+	SDL_SetClipRect(dst, &old_clip);
+}
+
 static void Neo_fit_text(TTF_Font* font, const char* in, char* out, int maxw) {
 	if (!in) { out[0] = '\0'; return; }
 	if (NEO_text_width(font, in) <= maxw) {
@@ -3203,9 +3350,19 @@ int main (int argc, char *argv[]) {
 					// Safeguard: If no background is available, still render the text to leave the user a way out
 					list_show_entry_names = true;
 				}
-				// Full-width list: no right-hand poster or art column.
+				// The list stays full-width; the 3D cart sits behind it on the
+				// right. Unselected rows are drawn into the screen before the
+				// cart, while the selected card is a higher layer.
 				int neo_pad = SCALE1(PADDING);
 				int neo_list_w = screen->w - neo_pad * 2;
+				char cart_path[MAX_PATH];
+				int has_cart = (entry->type == ENTRY_ROM) && CFG_getShowGameArt() &&
+					Neo_entry_support_path(entry, cart_path, sizeof(cart_path));
+				double art_frac = CFG_getGameArtWidth();
+				if (art_frac < 0.22) art_frac = 0.22;
+				if (art_frac > 0.44) art_frac = 0.44;
+				int art_pane_w = (int)(screen->w * art_frac);
+				int art_pane_left = screen->w - neo_pad - art_pane_w;
 
 				// buttons
 				if (show_setting && !GetHDMI()) Neo_blitHardwareHints(screen, show_setting);
@@ -3279,6 +3436,10 @@ int main (int argc, char *argv[]) {
 							int row_y = NEO_LIST_TOP + j * NEO_ROW_H;
 							int text_x = SCALE1(PADDING + 8);
 							int text_w = neo_list_w - SCALE1(8);
+							if (has_cart) {
+								int art_limit = art_pane_left - SCALE1(8);
+								text_w = art_limit > text_x ? art_limit - text_x : SCALE1(40);
+							}
 							char fitted[256];
 							Neo_fit_text(font.neo, name, fitted, text_w);
 							SDL_LockMutex(fontMutex);
@@ -3292,6 +3453,7 @@ int main (int argc, char *argv[]) {
 							}
 						}
 					}
+					Neo_draw_game_art(screen, entry);
 					if(lastScreen==SCREEN_GAMESWITCHER) {
 						if(switcherSur) {
 							// update cpu surface here first
@@ -3531,6 +3693,7 @@ int main (int argc, char *argv[]) {
 
 	if (neo_bg) SDL_FreeSurface(neo_bg);
 	neo_bg = NULL;
+	Neo_cart_cache_clear();
 
 	GFX_quit(); // Cleanup video subsystem first to stop GPU threads
 
