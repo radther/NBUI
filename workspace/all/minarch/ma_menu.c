@@ -382,7 +382,7 @@ static void Menu_present(SDL_Surface* dst) {
 		int dir = menu_pending_transition;
 		menu_pending_transition = 0;
 		GFX_prepareSpringTransition();
-		int duration = (CFG_getMenuTransitions() == TRANSITION_COMFY) ? 240 : 170;
+		int duration = CFG_getMenuTransitionDuration();
 		GFX_animateSpringTransition(dir, 0, duration, LAYER_THUMBNAIL, NEO_color(NEO_BG));
 	}
 	else {

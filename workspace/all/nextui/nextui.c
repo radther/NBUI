@@ -3801,7 +3801,7 @@ int main (int argc, char *argv[]) {
 				GFX_clearLayers(LAYER_THUMBNAIL);
 				GFX_clearLayers(LAYER_IDK2);
 				if (live_transition) {
-					int duration = (CFG_getMenuTransitions() == TRANSITION_COMFY) ? 240 : 170;
+					int duration = CFG_getMenuTransitionDuration();
 					Neo_transition_start((Uint32)now, animationdirection, duration, currentScreen);
 					animationdirection = ANIM_NONE;
 				}
@@ -3839,7 +3839,7 @@ int main (int argc, char *argv[]) {
 					else if (animationdirection == SLIDE_RIGHT) dx = -1;
 					else if (animationdirection == SLIDE_UP) dy = -1;
 					else if (animationdirection == SLIDE_DOWN) dy = 1;
-					int duration = (CFG_getMenuTransitions() == TRANSITION_COMFY) ? 240 : 170;
+					int duration = CFG_getMenuTransitionDuration();
 					GFX_animateSpringTransition(dx, dy, duration, LAYER_THUMBNAIL, NEO_color(NEO_BG));
 					if (currentScreen == SCREEN_GAMELIST && top && top->entries->count > 0 &&
 							top->selected >= 0 && top->selected < top->entries->count) {
