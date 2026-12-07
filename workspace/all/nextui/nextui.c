@@ -2088,7 +2088,7 @@ static void Neo_cart_tick(Entry* entry) {
 	// face becomes visible instead of the whole sprite rolling in-plane.
 	float phase = (float)(SDL_GetTicks() % 100000) / 1000.0f * 1.38f;
 	float bob = sinf(phase) * SCALE1(3.5f);
-	float pitch = -sinf(phase) * (10.0f * (float)M_PI / 180.0f);
+	float pitch = sinf(phase) * (10.0f * (float)M_PI / 180.0f);
 
 	int top = NEO_LIST_TOP;
 	int bottom = screen->h - SCALE1(PADDING + PILL_SIZE) - SCALE1(8);
