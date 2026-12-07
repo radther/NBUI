@@ -2083,12 +2083,15 @@ static void Neo_cart_tick(Entry* entry) {
 	NeoCartCacheEntry* cart = Neo_get_cart_entry(entry, target_w, target_h);
 	if (!cart || !cart->texture) return;
 
-	// True 3D float: the cartridge geometry is redrawn on the GPU each frame
-	// with a 10-degree pitch linked to the vertical bob, so the top or bottom
-	// face becomes visible instead of the whole sprite rolling in-plane.
-	float phase = (float)(SDL_GetTicks() % 100000) / 1000.0f * 1.38f;
-	float bob = sinf(phase) * SCALE1(3.5f);
-	float pitch = sinf(phase) * (10.0f * (float)M_PI / 180.0f);
+	// Two-stage float. The vertical sine is slow and tall; the tilt is a
+	// separate, sharply saturating curve so it snaps up at the bottom of the
+	// travel and snaps down at the top, then holds for the rest of the ride.
+	float phase = (float)(SDL_GetTicks() % 100000) / 1000.0f * 0.95f;
+	float bob = sinf(phase) * SCALE1(7.0f);
+	float tilt = -cosf(phase) * 6.0f;
+	if (tilt > 1.0f) tilt = 1.0f;
+	if (tilt < -1.0f) tilt = -1.0f;
+	float pitch = tilt * (10.0f * (float)M_PI / 180.0f);
 
 	int top = NEO_LIST_TOP;
 	int bottom = screen->h - SCALE1(PADDING + PILL_SIZE) - SCALE1(8);
