@@ -2132,6 +2132,7 @@ static Uint32 neo_cart_yaw_epoch = 0;
 static Uint32 neo_cart_bump_start = 0;
 static int neo_cart_bump_dir = 0;
 static int neo_cart_bump_active = 0;
+static int neo_cart_target_layer = -1;
 static int neo_cart_last_row = -1;
 static int neo_cart_last_start = -1;
 
@@ -2184,9 +2185,9 @@ static void Neo_cart_tick(Entry* entry) {
 	int cart_row = (top && top->start >= 0) ? top->selected - top->start : -1;
 	int list_start = top ? top->start : -1;
 	if (!neo_cart_current_path[0]) {
-		// Start the first appearance at the base left-facing pose, not at a
-		// random point in the sway cycle.
-		neo_cart_float_epoch = now;
+		// Start the first appearance centred, at the base left-facing pose,
+		// rather than at the bottom of the float cycle.
+		neo_cart_float_epoch = now - NEO_CART_FLOAT_CENTER_MS;
 		neo_cart_yaw_epoch = now;
 		neo_cart_last_row = cart_row;
 		neo_cart_last_start = list_start;
@@ -2238,6 +2239,14 @@ static void Neo_cart_tick(Entry* entry) {
 		// The pop is anchored at the centre of the float, not at the bottom.
 		bob = 0;
 	}
+	if (neo_cart_target_layer >= 0) {
+		// The incoming page is being composed for the spring transition. Put
+		// the cart on a spare layer so it slides in with the list instead of
+		// appearing only after the transition.
+		bob = 0;
+		bump = 0;
+		neo_cart_bump_active = 0;
+	}
 	if (!cart || !cart->texture) {
 		Neo_cart_overlay_hide();
 		return;
@@ -2255,6 +2264,15 @@ static void Neo_cart_tick(Entry* entry) {
 	if (cy - h / 2 < list_top) cy = list_top + h / 2;
 	if (cy + h / 2 > bottom) cy = bottom - h / 2;
 
+	if (neo_cart_target_layer >= 0) {
+		Neo_cart3d_draw_gpu(&cart->cart, cart->texture, cx, cy, w, yaw, pitch,
+			0.0f, 1.0f, neo_cart_target_layer);
+		neo_cart_overlay_visible = 0;
+		neo_cart_overlay_cart = NULL;
+		neo_cart_float_epoch = now - NEO_CART_FLOAT_CENTER_MS;
+		return;
+	}
+
 	neo_cart_overlay_cart = cart;
 	neo_cart_overlay_cx = cx;
 	neo_cart_overlay_cy = cy;
@@ -2262,6 +2280,12 @@ static void Neo_cart_tick(Entry* entry) {
 	neo_cart_overlay_pitch = pitch;
 	neo_cart_overlay_yaw = yaw;
 	neo_cart_overlay_visible = 1;
+}
+
+static void Neo_cart_bake(Entry* entry, int layer) {
+	neo_cart_target_layer = layer;
+	Neo_cart_tick(entry);
+	neo_cart_target_layer = -1;
 }
 
 static void Neo_fit_text(TTF_Font* font, const char* in, char* out, int maxw) {
@@ -3608,11 +3632,13 @@ int main (int argc, char *argv[]) {
 							}
 						}
 					}
-					// Do not paint the cart into the first frame of a screen
-					// transition: the transition clears layer 5, which makes
-					// the cartridge blink once before the page settles. Wait
-					// for the idle animation tick after the pan.
-					if (animationdirection == ANIM_NONE && lastScreen == SCREEN_GAMELIST) {
+					// Bake the cart into the incoming page when a spring
+					// transition is about to capture it, so the cartridge
+					// slides in with the list instead of appearing afterwards.
+					if (spring_transition) {
+						Neo_cart_bake(entry, LAYER_IDK2);
+					}
+					else if (animationdirection == ANIM_NONE || !CFG_getMenuTransitions()) {
 						Neo_cart_tick(entry);
 					}
 					else {
@@ -3678,6 +3704,11 @@ int main (int argc, char *argv[]) {
 					else if (animationdirection == SLIDE_DOWN) dy = 1;
 					int duration = (CFG_getMenuTransitions() == TRANSITION_COMFY) ? 240 : 170;
 					GFX_animateSpringTransition(dx, dy, duration, LAYER_THUMBNAIL, NEO_color(NEO_BG));
+					if (currentScreen == SCREEN_GAMELIST && top && top->entries->count > 0 &&
+							top->selected >= 0 && top->selected < top->entries->count) {
+						neo_cart_float_epoch = SDL_GetTicks() - NEO_CART_FLOAT_CENTER_MS;
+						Neo_cart_tick(top->entries->items[top->selected]);
+					}
 				}
 				// animation done
 				animationdirection = ANIM_NONE;
