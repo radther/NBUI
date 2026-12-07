@@ -1250,6 +1250,14 @@ void PLAT_drawTextureOnLayer(SDL_Texture* texture, int x, int y, int w, int h, d
 	SDL_SetRenderTarget(vid.renderer, NULL);
 }
 
+void PLAT_drawGeometryOnLayer(SDL_Texture* texture, const SDL_Vertex* vertices, int count, int layer) {
+	if (!vertices || count <= 0 || !vid.renderer) return;
+	PLAT_setLayerTarget(layer);
+	SDL_SetRenderDrawBlendMode(vid.renderer, SDL_BLENDMODE_BLEND);
+	SDL_RenderGeometry(vid.renderer, texture, vertices, count, NULL, 0);
+	SDL_SetRenderTarget(vid.renderer, NULL);
+}
+
 void PLAT_animateSurface(
 	SDL_Surface *inputSurface,
 	int x, int y,

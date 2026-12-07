@@ -9,6 +9,8 @@
  */
 
 #include "neo_cart3d.h"
+#include "defines.h"
+#include "api.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -546,4 +548,177 @@ SDL_Surface* Neo_cart3d_render(const NeoCart3D* cart, const NeoCart3DPlacement* 
 	free(rt.color);
 	free(rt.depth);
 	return result;
+}
+
+///////////////////////////////////////
+// GPU path
+
+#define NEO_GPU_MAX_VERTS (NEO_CART_OUTLINE_MAX * 24)
+
+
+static SDL_Color gpu_shade(uint32_t shell, float shade, float dim) {
+	uint32_t r = (uint32_t)clampf(((shell >> 16) & 0xFF) * shade * dim, 0, 255);
+	uint32_t g = (uint32_t)clampf(((shell >> 8) & 0xFF) * shade * dim, 0, 255);
+	uint32_t b = (uint32_t)clampf((shell & 0xFF) * shade * dim, 0, 255);
+	return (SDL_Color){ r, g, b, 255 };
+}
+
+static SDL_Texture* gpu_white_texture(void) {
+	static SDL_Texture* texture = NULL;
+	if (!texture) {
+		SDL_Surface* white = SDL_CreateRGBSurfaceWithFormat(0, 1, 1, 32, SDL_PIXELFORMAT_ARGB8888);
+		if (white) {
+			SDL_FillRect(white, NULL, 0xFFFFFFFF);
+			texture = PLAT_createTextureFromSurface(white);
+			SDL_FreeSurface(white);
+		}
+	}
+	return texture;
+}
+
+static inline SDL_Vertex gpu_vertex(ProjVert p, SDL_Color color) {
+	SDL_Vertex out;
+	out.position.x = p.x;
+	out.position.y = p.y;
+	out.color = color;
+	out.tex_coord.x = p.u;
+	out.tex_coord.y = p.v;
+	return out;
+}
+
+static inline void gpu_push(SDL_Vertex* vertices, int* count, SDL_Vertex a, SDL_Vertex b, SDL_Vertex c) {
+	vertices[(*count)++] = a;
+	vertices[(*count)++] = b;
+	vertices[(*count)++] = c;
+}
+
+void Neo_cart3d_draw_gpu(const NeoCart3D* cart, SDL_Texture* art_texture,
+		int cx, int cy, int width, float yaw, float pitch, float roll, float dim) {
+	if (!cart || width <= 0) return;
+	float aspect = cart->aspect > 0 ? cart->aspect : 1.69f;
+	if (aspect < 0.5f) aspect = 0.5f;
+	float h = 1.0f / aspect;
+
+	const float* ox = cart->outline_x;
+	const float* oy = cart->outline_y;
+	int n = cart->outline_count;
+	float fallback_x[4] = { -0.5f, 0.5f, 0.5f, -0.5f };
+	float fallback_y[4] = { -h * 0.5f, -h * 0.5f, h * 0.5f, h * 0.5f };
+	if (n < 4) {
+		ox = fallback_x;
+		oy = fallback_y;
+		n = 4;
+	}
+
+	float focal = (float)width * NEO_CART_CAM_Z;
+	dim = clampf(dim <= 0 ? 1.0f : dim, 0.0f, 1.0f);
+
+	Rot rot;
+	rot.sy = sinf(yaw);
+	rot.cy = cosf(yaw);
+	rot.sp = sinf(pitch);
+	rot.cp = cosf(pitch);
+	rot.sr = sinf(roll);
+	rot.cr = cosf(roll);
+
+	V3 light = v3_norm((V3){ -0.35f, -0.55f, -0.76f });
+	uint32_t shell = cart->shell;
+
+	ProjVert front[NEO_CART_OUTLINE_MAX];
+	ProjVert back[NEO_CART_OUTLINE_MAX];
+	ProjVert rim_outer[NEO_CART_OUTLINE_MAX];
+	ProjVert rim_inner[NEO_CART_OUTLINE_MAX];
+	for (int i = 0; i < n; i++) {
+		front[i] = project((V3){ ox[i], oy[i], 0 }, &rot, NEO_CART_CAM_Z, focal, cx, cy, 0, 0);
+		back[i] = project((V3){ ox[i], oy[i], NEO_CART_DEPTH }, &rot, NEO_CART_CAM_Z, focal, cx, cy, 0, 0);
+		rim_outer[i] = project((V3){ ox[i], oy[i], -0.002f }, &rot, NEO_CART_CAM_Z, focal, cx, cy, 0, 0);
+		rim_inner[i] = project((V3){ ox[i] * 0.965f, oy[i] * 0.965f, -0.002f }, &rot, NEO_CART_CAM_Z, focal, cx, cy, 0, 0);
+	}
+
+	static SDL_Vertex flat[NEO_GPU_MAX_VERTS];
+	int fv = 0;
+	for (int i = 0; i < n; i++) {
+		int j = (i + 1) % n;
+		V3 a = { ox[i], oy[i], 0 };
+		V3 b = { ox[j], oy[j], 0 };
+		V3 edge = v3_sub(b, a);
+		V3 normal = rotate_point(v3_norm((V3){ edge.y, -edge.x, 0 }), &rot);
+		float lambert = v3_dot(normal, light);
+		if (lambert < 0) lambert = 0;
+		SDL_Color side = gpu_shade(shell, 0.60f + 0.40f * lambert, dim);
+		SDL_Vertex f0 = gpu_vertex(front[i], side);
+		SDL_Vertex f1 = gpu_vertex(front[j], side);
+		SDL_Vertex b0 = gpu_vertex(back[i], side);
+		SDL_Vertex b1 = gpu_vertex(back[j], side);
+		gpu_push(flat, &fv, f0, f1, b1);
+		gpu_push(flat, &fv, f0, b1, b0);
+	}
+
+	SDL_Color face = gpu_shade(shell, 0.82f, dim);
+	ProjVert face_center = project((V3){ 0, 0, -0.002f }, &rot, NEO_CART_CAM_Z, focal, cx, cy, 0, 0);
+	SDL_Vertex fc = gpu_vertex(face_center, face);
+	for (int i = 0; i < n; i++) {
+		int j = (i + 1) % n;
+		gpu_push(flat, &fv, fc, gpu_vertex(rim_outer[i], face), gpu_vertex(rim_outer[j], face));
+	}
+
+	SDL_Color rim = gpu_shade(shell, 0.88f, dim);
+	for (int i = 0; i < n; i++) {
+		int j = (i + 1) % n;
+		SDL_Vertex o0 = gpu_vertex(rim_outer[i], rim);
+		SDL_Vertex o1 = gpu_vertex(rim_outer[j], rim);
+		SDL_Vertex i0 = gpu_vertex(rim_inner[i], rim);
+		SDL_Vertex i1 = gpu_vertex(rim_inner[j], rim);
+		gpu_push(flat, &fv, o0, o1, i1);
+		gpu_push(flat, &fv, o0, i1, i0);
+	}
+	PLAT_drawGeometryOnLayer(gpu_white_texture(), flat, fv, LAYER_IDK2);
+
+	if (art_texture) {
+		float z = -0.004f;
+		float hw = 0.5f;
+		float hh = h * 0.5f;
+		SDL_Color tint = { 255, 255, 255, 255 };
+		ProjVert tl = project((V3){ -hw, -hh, z }, &rot, NEO_CART_CAM_Z, focal, cx, cy, 0, 0);
+		ProjVert tr = project((V3){ hw, -hh, z }, &rot, NEO_CART_CAM_Z, focal, cx, cy, 1, 0);
+		ProjVert br = project((V3){ hw, hh, z }, &rot, NEO_CART_CAM_Z, focal, cx, cy, 1, 1);
+		ProjVert bl = project((V3){ -hw, hh, z }, &rot, NEO_CART_CAM_Z, focal, cx, cy, 0, 1);
+		SDL_Vertex photo[6] = {
+			gpu_vertex(tl, tint), gpu_vertex(tr, tint), gpu_vertex(br, tint),
+			gpu_vertex(tl, tint), gpu_vertex(br, tint), gpu_vertex(bl, tint),
+		};
+		PLAT_drawGeometryOnLayer(art_texture, photo, 6, LAYER_IDK2);
+
+		float ccx = 0, ccy = 0;
+		for (int i = 0; i < n; i++) {
+			ccx += rim_outer[i].x;
+			ccy += rim_outer[i].y;
+		}
+		ccx /= n;
+		ccy /= n;
+		SDL_Color seam = gpu_shade(shell, 0.72f, dim);
+		fv = 0;
+		for (int i = 0; i < n; i++) {
+			int j = (i + 1) % n;
+			float ax = rim_outer[i].x - ccx;
+			float ay = rim_outer[i].y - ccy;
+			float bx = rim_outer[j].x - ccx;
+			float by = rim_outer[j].y - ccy;
+			float al = sqrtf(ax * ax + ay * ay);
+			float bl = sqrtf(bx * bx + by * by);
+			if (al < 1e-4f) al = 1;
+			if (bl < 1e-4f) bl = 1;
+			ax /= al; ay /= al;
+			bx /= bl; by /= bl;
+			ProjVert ai = rim_outer[i]; ai.x -= ax * 0.5f; ai.y -= ay * 0.5f;
+			ProjVert ao = rim_outer[i]; ao.x += ax * 0.9f; ao.y += ay * 0.9f;
+			ProjVert bi = rim_outer[j]; bi.x -= bx * 0.5f; bi.y -= by * 0.5f;
+			ProjVert bo = rim_outer[j]; bo.x += bx * 0.9f; bo.y += by * 0.9f;
+			SDL_Vertex v0 = gpu_vertex(ai, seam), v1 = gpu_vertex(ao, seam);
+			SDL_Vertex v2 = gpu_vertex(bi, seam), v3 = gpu_vertex(bo, seam);
+			gpu_push(flat, &fv, v0, v1, v3);
+			gpu_push(flat, &fv, v0, v3, v2);
+		}
+		PLAT_drawGeometryOnLayer(gpu_white_texture(), flat, fv, LAYER_IDK2);
+	}
 }

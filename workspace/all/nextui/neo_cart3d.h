@@ -33,4 +33,9 @@ void Neo_cart3d_prepare(NeoCart3D* cart, SDL_Surface* art, uint32_t shell);
 // The caller owns and frees the result.
 SDL_Surface* Neo_cart3d_render(const NeoCart3D* cart, const NeoCart3DPlacement* placement);
 
+// GPU path: draw the extruded silhouette straight into a render layer. The
+// photo is a texture created from the original ARGB artwork.
+void Neo_cart3d_draw_gpu(const NeoCart3D* cart, SDL_Texture* art_texture,
+	int cx, int cy, int width, float yaw, float pitch, float roll, float dim);
+
 #endif

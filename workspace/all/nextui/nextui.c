@@ -1960,8 +1960,10 @@ static const char* Neo_short_action(const char* name) {
 
 typedef struct {
 	char key[1200];
-	SDL_Surface* surface;
+	NeoCart3D cart;
 	SDL_Texture* texture;
+	int draw_width;
+	int draw_height;
 	unsigned int stamp;
 } NeoCartCacheEntry;
 
@@ -1996,9 +1998,7 @@ static int Neo_cart_available(Entry* entry) {
 static void Neo_cart_cache_clear(void) {
 	for (int i = 0; i < neo_cart_cache_count; i++) {
 		if (neo_cart_cache[i].texture) PLAT_destroyTexture(neo_cart_cache[i].texture);
-		if (neo_cart_cache[i].surface) SDL_FreeSurface(neo_cart_cache[i].surface);
 		neo_cart_cache[i].texture = NULL;
-		neo_cart_cache[i].surface = NULL;
 		neo_cart_cache[i].key[0] = '\0';
 	}
 	neo_cart_cache_count = 0;
@@ -2036,28 +2036,19 @@ static NeoCartCacheEntry* Neo_get_cart_entry(Entry* entry, int target_w, int tar
 	}
 
 	float aspect = cart.aspect > 0 ? cart.aspect : 1.69f;
-	int w = target_w;
-	int h = (int)(w / aspect);
-	if (h > target_h) {
-		h = target_h;
-		w = (int)(h * aspect);
+	int draw_w = target_w;
+	int draw_h = (int)(draw_w / aspect);
+	if (draw_h > target_h) {
+		draw_h = target_h;
+		draw_w = (int)(draw_h * aspect);
 	}
-	NeoCart3DPlacement placement = {
-		.width = w,
-		.yaw = 0.40f,
-		.pitch = 0.025f,
-		.roll = 0.0f,
-		.dim = 1.0f,
-		.pixel_scale = strcmp(PLATFORM, "desktop") == 0 ? 1.35f : 1.15f,
-	};
-	SDL_Surface* surface = Neo_cart3d_render(&cart, &placement);
-	SDL_FreeSurface(art);
-	if (!surface) return NULL;
-	SDL_Texture* texture = PLAT_createTextureFromSurface(surface);
+	SDL_Texture* texture = PLAT_createTextureFromSurface(art);
 	if (!texture) {
-		SDL_FreeSurface(surface);
+		SDL_FreeSurface(art);
 		return NULL;
 	}
+	cart.art = NULL;
+	SDL_FreeSurface(art);
 
 	NeoCartCacheEntry* slot;
 	if (neo_cart_cache_count >= NEO_CART_CACHE_MAX) {
@@ -2067,14 +2058,15 @@ static NeoCartCacheEntry* Neo_get_cart_entry(Entry* entry, int target_w, int tar
 		}
 		slot = &neo_cart_cache[oldest];
 		if (slot->texture) PLAT_destroyTexture(slot->texture);
-		if (slot->surface) SDL_FreeSurface(slot->surface);
 	}
 	else {
 		slot = &neo_cart_cache[neo_cart_cache_count++];
 	}
 	slot->stamp = stamp;
-	slot->surface = surface;
+	slot->cart = cart;
 	slot->texture = texture;
+	slot->draw_width = draw_w;
+	slot->draw_height = draw_h;
 	snprintf(slot->key, sizeof(slot->key), "%s", key);
 	return slot;
 }
@@ -2091,29 +2083,25 @@ static void Neo_cart_tick(Entry* entry) {
 	NeoCartCacheEntry* cart = Neo_get_cart_entry(entry, target_w, target_h);
 	if (!cart || !cart->texture) return;
 
-	// The Cartridge carousel's selected-cart float: a slow bob, a small roll
-	// and a barely visible breathing scale. The 3D cart itself is cached, so
-	// this only redraws one rotated quad on the top layer each frame.
+	// True 3D float: the cartridge geometry is redrawn on the GPU each frame
+	// with a small pitch linked to the vertical bob. A couple of degrees of
+	// pitch is enough to read as the cartridge tipping up and down.
 	float phase = (float)(SDL_GetTicks() % 100000) / 1000.0f * 1.38f;
 	float bob = sinf(phase) * SCALE1(3.5f);
-	// Positive SDL rotation raises the left edge. Point the left-facing cart up
-	// on the upstroke and down on the downstroke, capped at two degrees.
-	float angle = -sinf(phase) * 2.0f;
+	float pitch = -sinf(phase) * (2.0f * (float)M_PI / 180.0f);
 
 	int top = NEO_LIST_TOP;
 	int bottom = screen->h - SCALE1(PADDING + PILL_SIZE) - SCALE1(8);
 	if (bottom <= top) return;
 	int cx = screen->w - SCALE1(PADDING) - pane_w / 2;
 	int cy = top + (bottom - top) / 2 + (int)bob;
-	int w = cart->surface->w;
-	int h = cart->surface->h;
-	int x = cx - w / 2;
-	int y = cy - h / 2;
-	if (x < 0) x = 0;
-	if (x + w > screen->w) x = screen->w - w;
-	if (y < top) y = top;
-	if (y + h > bottom) y = bottom - h;
-	PLAT_drawTextureOnLayer(cart->texture, x, y, w, h, angle, 255, LAYER_IDK2);
+	int w = cart->draw_width;
+	int h = cart->draw_height;
+	if (cx - w / 2 < 0) cx = w / 2;
+	if (cx + w / 2 > screen->w) cx = screen->w - w / 2;
+	if (cy - h / 2 < top) cy = top + h / 2;
+	if (cy + h / 2 > bottom) cy = bottom - h / 2;
+	Neo_cart3d_draw_gpu(&cart->cart, cart->texture, cx, cy, w, 0.40f, pitch, 0.0f, 1.0f);
 }
 
 static void Neo_fit_text(TTF_Font* font, const char* in, char* out, int maxw) {
