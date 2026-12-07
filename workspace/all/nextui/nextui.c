@@ -3912,6 +3912,7 @@ int main (int argc, char *argv[]) {
 			}
 			if (neo_transition_active) {
 				Neo_transition_draw((Uint32)now, currentScreen);
+				GFX_sync();
 			}
 			else if(!startgame) { // dont flip if game gonna start
 				GFX_flip(screen);
@@ -3925,6 +3926,7 @@ int main (int argc, char *argv[]) {
 			else dirty = 0;
 		} else if (neo_transition_active) {
 			Neo_transition_draw((Uint32)now, currentScreen);
+			GFX_sync();
 		} else if(neo_pill_bump_animating || Neo_pill_text_fading() || folderbgchanged || thumbchanged) {
 			// Selection card and background updates.
 			SDL_LockMutex(bgMutex);
