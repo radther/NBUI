@@ -1206,6 +1206,50 @@ void PLAT_drawOnLayer(SDL_Surface *inputSurface, int x, int y, int w, int h, flo
 }
 
 
+SDL_Texture* PLAT_createTextureFromSurface(SDL_Surface* surface) {
+	if (!surface || !vid.renderer) return NULL;
+	SDL_Texture* texture = SDL_CreateTexture(vid.renderer, SDL_PIXELFORMAT_ARGB8888,
+		SDL_TEXTUREACCESS_STATIC, surface->w, surface->h);
+	if (!texture) return NULL;
+	if (SDL_UpdateTexture(texture, NULL, surface->pixels, surface->pitch) != 0) {
+		SDL_DestroyTexture(texture);
+		return NULL;
+	}
+	SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
+	return texture;
+}
+
+void PLAT_destroyTexture(SDL_Texture* texture) {
+	if (texture) SDL_DestroyTexture(texture);
+}
+
+static void PLAT_setLayerTarget(int layer) {
+	switch (layer) {
+		case 1: SDL_SetRenderTarget(vid.renderer, vid.target_layer1); break;
+		case 2: SDL_SetRenderTarget(vid.renderer, vid.target_layer2); break;
+		case 3: SDL_SetRenderTarget(vid.renderer, vid.target_layer3); break;
+		case 4: SDL_SetRenderTarget(vid.renderer, vid.target_layer4); break;
+		case 5: SDL_SetRenderTarget(vid.renderer, vid.target_layer5); break;
+		default: SDL_SetRenderTarget(vid.renderer, vid.target_layer1); break;
+	}
+}
+
+void PLAT_clearLayer(int layer) {
+	if (!vid.renderer) return;
+	PLAT_setLayerTarget(layer);
+	SDL_RenderClear(vid.renderer);
+	SDL_SetRenderTarget(vid.renderer, NULL);
+}
+
+void PLAT_drawTextureOnLayer(SDL_Texture* texture, int x, int y, int w, int h, double angle, Uint8 alpha, int layer) {
+	if (!texture || !vid.renderer) return;
+	PLAT_setLayerTarget(layer);
+	SDL_SetTextureAlphaMod(texture, alpha);
+	SDL_Rect dst = {x, y, w, h};
+	SDL_RenderCopyEx(vid.renderer, texture, NULL, &dst, angle, NULL, SDL_FLIP_NONE);
+	SDL_SetRenderTarget(vid.renderer, NULL);
+}
+
 void PLAT_animateSurface(
 	SDL_Surface *inputSurface,
 	int x, int y,

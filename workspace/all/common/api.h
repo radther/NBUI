@@ -685,6 +685,10 @@ void PLAT_setOverlay(const char* filename, const char* tag);
 void PLAT_setOffsetX(int x);
 void PLAT_setOffsetY(int y);
 void PLAT_drawOnLayer(SDL_Surface *inputSurface, int x, int y, int w, int h, float brightness, bool maintainAspectRatio,int layer);
+SDL_Texture* PLAT_createTextureFromSurface(SDL_Surface* surface);
+void PLAT_destroyTexture(SDL_Texture* texture);
+void PLAT_drawTextureOnLayer(SDL_Texture* texture, int x, int y, int w, int h, double angle, Uint8 alpha, int layer);
+void PLAT_clearLayer(int layer);
 void PLAT_clearLayers(int layer);
 SDL_Surface* PLAT_captureRendererToSurface();
 

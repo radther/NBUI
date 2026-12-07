@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <math.h>
 #include <stdlib.h>
 #include <msettings.h>
 #include <sys/types.h>
@@ -1960,6 +1961,7 @@ static const char* Neo_short_action(const char* name) {
 typedef struct {
 	char key[1200];
 	SDL_Surface* surface;
+	SDL_Texture* texture;
 	unsigned int stamp;
 } NeoCartCacheEntry;
 
@@ -1985,16 +1987,24 @@ static int Neo_entry_support_path(Entry* entry, char* out, size_t out_size) {
 	return found;
 }
 
+static int Neo_cart_available(Entry* entry) {
+	char path[MAX_PATH];
+	return entry && entry->type == ENTRY_ROM && CFG_getShowGameArt() &&
+		Neo_entry_support_path(entry, path, sizeof(path));
+}
+
 static void Neo_cart_cache_clear(void) {
 	for (int i = 0; i < neo_cart_cache_count; i++) {
+		if (neo_cart_cache[i].texture) PLAT_destroyTexture(neo_cart_cache[i].texture);
 		if (neo_cart_cache[i].surface) SDL_FreeSurface(neo_cart_cache[i].surface);
+		neo_cart_cache[i].texture = NULL;
 		neo_cart_cache[i].surface = NULL;
 		neo_cart_cache[i].key[0] = '\0';
 	}
 	neo_cart_cache_count = 0;
 }
 
-static SDL_Surface* Neo_get_cart_surface(Entry* entry, int target_w, int target_h) {
+static NeoCartCacheEntry* Neo_get_cart_entry(Entry* entry, int target_w, int target_h) {
 	if (!entry || entry->type != ENTRY_ROM || !CFG_getShowGameArt()) return NULL;
 	char path[MAX_PATH];
 	if (!Neo_entry_support_path(entry, path, sizeof(path))) return NULL;
@@ -2007,7 +2017,7 @@ static SDL_Surface* Neo_get_cart_surface(Entry* entry, int target_w, int target_
 	for (int i = 0; i < neo_cart_cache_count; i++) {
 		if (!strcmp(neo_cart_cache[i].key, key)) {
 			neo_cart_cache[i].stamp = stamp;
-			return neo_cart_cache[i].surface;
+			return &neo_cart_cache[i];
 		}
 	}
 
@@ -2043,59 +2053,66 @@ static SDL_Surface* Neo_get_cart_surface(Entry* entry, int target_w, int target_
 	SDL_Surface* surface = Neo_cart3d_render(&cart, &placement);
 	SDL_FreeSurface(art);
 	if (!surface) return NULL;
+	SDL_Texture* texture = PLAT_createTextureFromSurface(surface);
+	if (!texture) {
+		SDL_FreeSurface(surface);
+		return NULL;
+	}
 
+	NeoCartCacheEntry* slot;
 	if (neo_cart_cache_count >= NEO_CART_CACHE_MAX) {
 		int oldest = 0;
 		for (int i = 1; i < neo_cart_cache_count; i++) {
 			if (neo_cart_cache[i].stamp < neo_cart_cache[oldest].stamp) oldest = i;
 		}
-		if (neo_cart_cache[oldest].surface) SDL_FreeSurface(neo_cart_cache[oldest].surface);
-		neo_cart_cache[oldest].surface = NULL;
-		neo_cart_cache[oldest].key[0] = '\0';
-		neo_cart_cache[oldest].stamp = stamp;
-		neo_cart_cache[oldest].surface = surface;
-		snprintf(neo_cart_cache[oldest].key, sizeof(neo_cart_cache[oldest].key), "%s", key);
-		return surface;
+		slot = &neo_cart_cache[oldest];
+		if (slot->texture) PLAT_destroyTexture(slot->texture);
+		if (slot->surface) SDL_FreeSurface(slot->surface);
 	}
-
-	int slot = neo_cart_cache_count++;
-	neo_cart_cache[slot].stamp = stamp;
-	neo_cart_cache[slot].surface = surface;
-	snprintf(neo_cart_cache[slot].key, sizeof(neo_cart_cache[slot].key), "%s", key);
-	return surface;
+	else {
+		slot = &neo_cart_cache[neo_cart_cache_count++];
+	}
+	slot->stamp = stamp;
+	slot->surface = surface;
+	slot->texture = texture;
+	snprintf(slot->key, sizeof(slot->key), "%s", key);
+	return slot;
 }
 
-static void Neo_draw_game_art(SDL_Surface* dst, Entry* entry) {
-	if (!dst || !entry || entry->type != ENTRY_ROM || !CFG_getShowGameArt()) return;
+static void Neo_cart_tick(Entry* entry) {
+	GFX_clearLayers(LAYER_IDK2);
+	if (!entry || entry->type != ENTRY_ROM || !CFG_getShowGameArt()) return;
 	double frac = CFG_getGameArtWidth();
 	if (frac < 0.22) frac = 0.22;
 	if (frac > 0.44) frac = 0.44;
 	int pane_w = (int)(screen->w * frac);
 	int target_w = (int)(pane_w * 0.92);
 	int target_h = (int)(screen->h * 0.62);
-	SDL_Surface* cart = Neo_get_cart_surface(entry, target_w, target_h);
-	if (!cart) return;
+	NeoCartCacheEntry* cart = Neo_get_cart_entry(entry, target_w, target_h);
+	if (!cart || !cart->texture) return;
+
+	// The Cartridge carousel's selected-cart float: a slow bob, a small roll
+	// and a barely visible breathing scale. The 3D cart itself is cached, so
+	// this only redraws one rotated quad on the top layer each frame.
+	float t = (float)(SDL_GetTicks() % 100000) / 1000.0f;
+	float bob = sinf(t * 1.38f) * SCALE1(4.5f);
+	float angle = sinf(t * 0.73f + 0.6f) * 2.9f;
+	float scale = 1.0f + 0.012f * sinf(t * 0.83f + 0.2f);
 
 	int top = NEO_LIST_TOP;
 	int bottom = screen->h - SCALE1(PADDING + PILL_SIZE) - SCALE1(8);
 	if (bottom <= top) return;
 	int cx = screen->w - SCALE1(PADDING) - pane_w / 2;
-	int cy = top + (bottom - top) / 2;
-	int x = cx - cart->w / 2;
-	int y = cy - cart->h / 2;
+	int cy = top + (bottom - top) / 2 + (int)bob;
+	int w = (int)(cart->surface->w * scale);
+	int h = (int)(cart->surface->h * scale);
+	int x = cx - w / 2;
+	int y = cy - h / 2;
 	if (x < 0) x = 0;
-	if (x + cart->w > screen->w) x = screen->w - cart->w;
+	if (x + w > screen->w) x = screen->w - w;
 	if (y < top) y = top;
-	if (y + cart->h > bottom) y = bottom - cart->h;
-
-	SDL_Rect old_clip;
-	SDL_GetClipRect(dst, &old_clip);
-	SDL_Rect clip = {0, top, screen->w, bottom - top};
-	SDL_SetClipRect(dst, &clip);
-	SDL_SetSurfaceBlendMode(cart, SDL_BLENDMODE_BLEND);
-	SDL_Rect target = {x, y, cart->w, cart->h};
-	SDL_BlitSurface(cart, NULL, dst, &target);
-	SDL_SetClipRect(dst, &old_clip);
+	if (y + h > bottom) y = bottom - h;
+	PLAT_drawTextureOnLayer(cart->texture, x, y, w, h, angle, 255, LAYER_IDK2);
 }
 
 static void Neo_fit_text(TTF_Font* font, const char* in, char* out, int maxw) {
@@ -3029,6 +3046,7 @@ int main (int argc, char *argv[]) {
 		}
 
 		if(dirty) {
+			if (currentScreen != SCREEN_GAMELIST) GFX_clearLayers(LAYER_IDK2);
 			SDL_Surface *tmpOldScreen = NULL;
 			SDL_Surface * switcherSur = NULL;
 			// Spring transitions compose the outgoing frame on the GPU; the
@@ -3350,19 +3368,9 @@ int main (int argc, char *argv[]) {
 					// Safeguard: If no background is available, still render the text to leave the user a way out
 					list_show_entry_names = true;
 				}
-				// The list stays full-width; the 3D cart sits behind it on the
-				// right. Unselected rows are drawn into the screen before the
-				// cart, while the selected card is a higher layer.
+				// Full-width list; the 3D cart is drawn on the top layer.
 				int neo_pad = SCALE1(PADDING);
 				int neo_list_w = screen->w - neo_pad * 2;
-				char cart_path[MAX_PATH];
-				int has_cart = (entry->type == ENTRY_ROM) && CFG_getShowGameArt() &&
-					Neo_entry_support_path(entry, cart_path, sizeof(cart_path));
-				double art_frac = CFG_getGameArtWidth();
-				if (art_frac < 0.22) art_frac = 0.22;
-				if (art_frac > 0.44) art_frac = 0.44;
-				int art_pane_w = (int)(screen->w * art_frac);
-				int art_pane_left = screen->w - neo_pad - art_pane_w;
 
 				// buttons
 				if (show_setting && !GetHDMI()) Neo_blitHardwareHints(screen, show_setting);
@@ -3436,10 +3444,6 @@ int main (int argc, char *argv[]) {
 							int row_y = NEO_LIST_TOP + j * NEO_ROW_H;
 							int text_x = SCALE1(PADDING + 8);
 							int text_w = neo_list_w - SCALE1(8);
-							if (has_cart) {
-								int art_limit = art_pane_left - SCALE1(8);
-								text_w = art_limit > text_x ? art_limit - text_x : SCALE1(40);
-							}
 							char fitted[256];
 							Neo_fit_text(font.neo, name, fitted, text_w);
 							SDL_LockMutex(fontMutex);
@@ -3453,7 +3457,7 @@ int main (int argc, char *argv[]) {
 							}
 						}
 					}
-					Neo_draw_game_art(screen, entry);
+					Neo_cart_tick(entry);
 					if(lastScreen==SCREEN_GAMESWITCHER) {
 						if(switcherSur) {
 							// update cpu surface here first
@@ -3504,6 +3508,7 @@ int main (int argc, char *argv[]) {
 					// page at their final screen position.
 					GFX_clearLayers(LAYER_SCROLLTEXT);
 					GFX_clearLayers(LAYER_THUMBNAIL);
+					GFX_clearLayers(LAYER_IDK2);
 					int dx = 0;
 					int dy = 0;
 					if (animationdirection == SLIDE_LEFT) dx = 1;
@@ -3637,12 +3642,21 @@ int main (int argc, char *argv[]) {
 					Neo_draw_pill_text(pill_y);
 				}
 				SDL_UnlockMutex(animMutex);
+				if (currentScreen == SCREEN_GAMELIST && top && top->entries->count > 0 &&
+						Neo_cart_available(top->entries->items[top->selected])) {
+					Neo_cart_tick(top->entries->items[top->selected]);
+				}
 				PLAT_GPU_Flip();
 			}
 			else {
 				GFX_sync();
 			}
 			dirty = 0;
+		}
+		else if (currentScreen == SCREEN_GAMELIST && top && top->entries->count > 0 &&
+				Neo_cart_available(top->entries->items[top->selected])) {
+			Neo_cart_tick(top->entries->items[top->selected]);
+			PLAT_GPU_Flip();
 		}
 		else {
 			// want to draw only if needed

@@ -298,6 +298,13 @@ static void add_flat_tri(DrawTri* tris, int* count, ProjVert a, ProjVert b, Proj
 	t->color = color;
 }
 
+static void add_overlay_tri(DrawTri* tris, int* count, ProjVert a, ProjVert b, ProjVert c, uint32_t color) {
+	// The seam band is a 2D cover pass, like the Cartridge GPU renderer. A
+	// closest-depth value lets it paint over the photo's alpha edge.
+	a.iz = b.iz = c.iz = 1.0e9f;
+	add_flat_tri(tris, count, a, b, c, color);
+}
+
 static SDL_Surface* downsample_rgba(const RT* rt, float scale) {
 	int w = (int)ceilf((float)rt->w / scale);
 	int h = (int)ceilf((float)rt->h / scale);
@@ -410,7 +417,7 @@ SDL_Surface* Neo_cart3d_render(const NeoCart3D* cart, const NeoCart3DPlacement* 
 	V3 light = v3_norm((V3){-0.35f, -0.55f, -0.76f});
 	uint32_t shell = cart->shell;
 
-	int max_tris = n * 6 + 8;
+	int max_tris = n * 8 + 8;
 	DrawTri* tris = malloc(sizeof(DrawTri) * (size_t)max_tris);
 	if (!tris) {
 		free(rt.color);
@@ -441,9 +448,9 @@ SDL_Surface* Neo_cart3d_render(const NeoCart3D* cart, const NeoCart3DPlacement* 
 		add_flat_tri(tris, &tri_count, front_pts[i], back_pts[j], back_pts[i], side);
 	}
 
+	ProjVert rim_outer[NEO_CART_OUTLINE_MAX];
 	{
 		float rim_z = -0.002f;
-		ProjVert rim_outer[NEO_CART_OUTLINE_MAX];
 		ProjVert rim_inner[NEO_CART_OUTLINE_MAX];
 		const float inset = 0.965f;
 		uint32_t rim_color = shade_color(shell, 0.88f, dim);
@@ -485,6 +492,51 @@ SDL_Surface* Neo_cart3d_render(const NeoCart3D* cart, const NeoCart3DPlacement* 
 		t->v[2] = bl;
 		t->tex = cart->art;
 		t->color = tint;
+	}
+
+	// Cover the thin transparent fringe where the support-2D photo meets the
+	// extruded shell. Without this the light background shows through the
+	// antialiased front edge at grazing angles.
+	{
+		float ccx = 0, ccy = 0;
+		for (int i = 0; i < n; i++) {
+			ccx += rim_outer[i].x;
+			ccy += rim_outer[i].y;
+		}
+		ccx /= n;
+		ccy /= n;
+		uint32_t seam = shade_color(shell, 0.72f, dim);
+		float band_in = 0.8f * ss;
+		float band_out = 1.6f * ss;
+		for (int i = 0; i < n; i++) {
+			int j = (i + 1) % n;
+			float ax = rim_outer[i].x - ccx;
+			float ay = rim_outer[i].y - ccy;
+			float bx = rim_outer[j].x - ccx;
+			float by = rim_outer[j].y - ccy;
+			float al = sqrtf(ax * ax + ay * ay);
+			float bl = sqrtf(bx * bx + by * by);
+			if (al < 1e-4f) al = 1;
+			if (bl < 1e-4f) bl = 1;
+			ax /= al; ay /= al;
+			bx /= bl; by /= bl;
+
+			ProjVert ai = rim_outer[i];
+			ai.x -= ax * band_in;
+			ai.y -= ay * band_in;
+			ProjVert ao = rim_outer[i];
+			ao.x += ax * band_out;
+			ao.y += ay * band_out;
+			ProjVert bi = rim_outer[j];
+			bi.x -= bx * band_in;
+			bi.y -= by * band_in;
+			ProjVert bo = rim_outer[j];
+			bo.x += bx * band_out;
+			bo.y += by * band_out;
+
+			add_overlay_tri(tris, &tri_count, ai, ao, bo, seam);
+			add_overlay_tri(tris, &tri_count, ai, bo, bi, seam);
+		}
 	}
 
 	for (int i = 0; i < tri_count; i++) raster_tri(&rt, &tris[i]);
