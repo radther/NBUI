@@ -683,7 +683,13 @@ void Neo_cart3d_draw_gpu(const NeoCart3D* cart, SDL_Texture* art_texture,
 	}
 	gpu_geometry(gpu_white_texture(), flat, fv, layer);
 
-	if (art_texture) {
+	// A support-2D photo is only meaningful from the front. During the
+	// selection spin the back-facing half shows the shell instead of a
+	// mirrored label.
+	V3 face_normal = rotate_point((V3){ 0, 0, -1 }, &rot);
+	int show_photo = face_normal.z < 0.0f;
+
+	if (art_texture && show_photo) {
 		float z = -0.004f;
 		float hw = 0.5f;
 		float hh = h * 0.5f;
