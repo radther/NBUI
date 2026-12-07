@@ -2018,7 +2018,7 @@ static SDL_Surface* Neo_get_cart_surface(Entry* entry, int target_w, int target_
 	if (!art) return NULL;
 
 	NeoCart3D cart;
-	uint32_t shell = CFG_getDarkMode() ? 0xFF0b0c10 : 0xFF26262a;
+	uint32_t shell = 0xFF2a2c31;
 	Neo_cart3d_prepare(&cart, art, shell);
 	if (cart.outline_count < 4) {
 		SDL_FreeSurface(art);
