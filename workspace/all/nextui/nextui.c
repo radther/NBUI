@@ -2086,6 +2086,9 @@ static NeoCartCacheEntry* neo_cart_spin_to = NULL;
 static Uint32 neo_cart_spin_start = 0;
 static int neo_cart_spin_active = 0;
 static float neo_cart_spin_progress = 0;
+static Uint32 neo_cart_float_epoch = 0;
+static float neo_cart_spin_start_bob = 0;
+static float neo_cart_last_bob = 0;
 
 static void Neo_cart_overlay_hide(void) {
 	neo_cart_overlay_visible = 0;
@@ -2095,6 +2098,8 @@ static void Neo_cart_overlay_hide(void) {
 	neo_cart_spin_active = 0;
 	neo_cart_spin_from = NULL;
 	neo_cart_spin_to = NULL;
+	neo_cart_float_epoch = SDL_GetTicks();
+	neo_cart_last_bob = 0;
 }
 
 static void Neo_cart_overlay_draw(void) {
@@ -2127,10 +2132,15 @@ static void Neo_cart_tick(Entry* entry) {
 	}
 
 	Uint32 now = SDL_GetTicks();
+	float lowest = SCALE1(4.5f);
+	float phase = (float)(now - neo_cart_float_epoch) / 1000.0f * 1.7f + (float)M_PI / 2.0f;
+	float normal_bob = sinf(phase) * lowest;
+
 	int changed = neo_cart_current_path[0] && strcmp(neo_cart_current_path, path) != 0;
 	if (changed) {
+		int was_spinning = neo_cart_spin_active;
 		NeoCartCacheEntry* from = neo_cart_current_cart;
-		if (neo_cart_spin_active) {
+		if (was_spinning) {
 			from = neo_cart_spin_progress >= 0.5f ? neo_cart_spin_to : neo_cart_spin_from;
 		}
 		if (from && from != cart) {
@@ -2139,6 +2149,7 @@ static void Neo_cart_tick(Entry* entry) {
 			neo_cart_spin_start = now;
 			neo_cart_spin_active = 1;
 			neo_cart_spin_progress = 0;
+			neo_cart_spin_start_bob = was_spinning ? neo_cart_last_bob : normal_bob;
 		}
 		else {
 			neo_cart_spin_active = 0;
@@ -2147,9 +2158,8 @@ static void Neo_cart_tick(Entry* entry) {
 	snprintf(neo_cart_current_path, sizeof(neo_cart_current_path), "%s", path);
 	neo_cart_current_cart = cart;
 
-	float t = (float)(now % 1000000) / 1000.0f;
-	float bob = sinf(t * 1.7f) * SCALE1(4.5f);
-	float pitch = 3.0f * (float)M_PI / 180.0f;
+	float bob = normal_bob;
+	float pitch = -3.0f * (float)M_PI / 180.0f;
 	float yaw = 0.40f;
 	NeoCartCacheEntry* visual = cart;
 
@@ -2160,13 +2170,18 @@ static void Neo_cart_tick(Entry* entry) {
 			neo_cart_spin_active = 0;
 			visual = neo_cart_spin_to;
 			neo_cart_spin_progress = 1.0f;
+			bob = lowest;
+			neo_cart_float_epoch = now;
 		}
 		else {
 			float eased = progress * progress * (3.0f - 2.0f * progress);
+			float jump = -SCALE1(9.0f) * sinf(progress * (float)M_PI);
+			bob = neo_cart_spin_start_bob + (lowest - neo_cart_spin_start_bob) * eased + jump;
 			yaw = 0.40f + 2.0f * (float)M_PI * eased;
 			visual = progress < 0.5f ? neo_cart_spin_from : neo_cart_spin_to;
 		}
 	}
+	neo_cart_last_bob = bob;
 	if (!visual || !visual->texture) {
 		Neo_cart_overlay_hide();
 		return;
