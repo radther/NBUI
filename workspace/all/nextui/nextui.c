@@ -2083,29 +2083,37 @@ static void Neo_cart_tick(Entry* entry) {
 	NeoCartCacheEntry* cart = Neo_get_cart_entry(entry, target_w, target_h);
 	if (!cart || !cart->texture) return;
 
-	// Float and tilt share one slow phase, but the tilt follows the vertical
-	// velocity (the "force" lifting it) through a gentle low-pass. It starts
-	// leaning as the cart starts moving, peaks mid-travel and eases through
-	// level near the top/bottom instead of snapping and holding.
-	float phase = (float)(SDL_GetTicks() % 100000) / 1000.0f * 0.95f;
-	float bob = sinf(phase) * SCALE1(7.0f);
+	// Layered, non-repeating drift. A single sine has an obvious full stop at
+	// each endpoint; combining two vertical frequencies with a little
+	// horizontal sway keeps the cart in motion while the tilt follows the
+	// vertical velocity through a slow filter and a small independent wobble.
+	float t = (float)(SDL_GetTicks() % 1000000) / 1000.0f;
+	float bob = sinf(0.78f * t) * SCALE1(5.0f)
+		+ sinf(1.17f * t + 1.7f) * SCALE1(1.5f);
+	float sway = sinf(0.43f * t + 2.1f) * SCALE1(2.0f)
+		+ sinf(0.71f * t + 0.4f) * SCALE1(0.8f);
+
+	float lead = t + 0.55f;
+	float vy = 0.78f * cosf(0.78f * lead) * SCALE1(5.0f)
+		+ 1.17f * cosf(1.17f * lead + 1.7f) * SCALE1(1.5f);
+	float target = vy / SCALE1(5.5f);
+	if (target > 1.0f) target = 1.0f;
+	if (target < -1.0f) target = -1.0f;
+	target += 0.10f * sinf(0.31f * t + 0.9f);
+
 	static Uint32 tilt_last_tick = 0;
 	static float tilt_state = 0.0f;
 	Uint32 tilt_now = SDL_GetTicks();
 	float dt = tilt_last_tick ? (float)(tilt_now - tilt_last_tick) / 1000.0f : 1.0f / 60.0f;
 	tilt_last_tick = tilt_now;
 	if (dt > 0.10f) dt = 0.10f;
-	// Lead the velocity target so the next tilt starts while the cart is
-	// still slowing into the end of its travel, rather than waiting for the
-	// exact apex.
-	float target = cosf(phase + 0.60f);
-	tilt_state += (target - tilt_state) * (1.0f - expf(-dt / 0.55f));
-	float pitch = tilt_state * (10.0f * (float)M_PI / 180.0f);
+	tilt_state += (target - tilt_state) * (1.0f - expf(-dt / 0.65f));
+	float pitch = tilt_state * (8.0f * (float)M_PI / 180.0f);
 
 	int top = NEO_LIST_TOP;
 	int bottom = screen->h - SCALE1(PADDING + PILL_SIZE) - SCALE1(8);
 	if (bottom <= top) return;
-	int cx = screen->w - SCALE1(PADDING) - pane_w / 2;
+	int cx = screen->w - SCALE1(PADDING) - pane_w / 2 + (int)sway;
 	int cy = top + (bottom - top) / 2 + (int)bob;
 	int w = cart->draw_width;
 	int h = cart->draw_height;
