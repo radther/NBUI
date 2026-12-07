@@ -1957,6 +1957,11 @@ static const char* Neo_short_action(const char* name) {
 // Cached 3D cartridge art for the game list
 
 #define NEO_CART_CACHE_MAX 6
+// Match the selected-row pop exactly: 160 ms, 4 px * scale, sin(pi*t).
+#define NEO_SELECT_BUMP_MS 160
+#define NEO_SELECT_BUMP_PX 4
+#define NEO_CART_FLOAT_RATE 1.7f
+#define NEO_CART_FLOAT_CENTER_MS ((Uint32)((M_PI * 0.5 / NEO_CART_FLOAT_RATE) * 1000.0))
 
 typedef struct {
 	char key[1200];
@@ -2122,28 +2127,25 @@ static float neo_cart_overlay_pitch = 0;
 static float neo_cart_overlay_yaw = 0.40f;
 
 static char neo_cart_current_path[MAX_PATH];
-static NeoCartCacheEntry* neo_cart_current_cart = NULL;
-static NeoCartCacheEntry* neo_cart_spin_from = NULL;
-static NeoCartCacheEntry* neo_cart_spin_to = NULL;
-static Uint32 neo_cart_spin_start = 0;
-static int neo_cart_spin_active = 0;
-static float neo_cart_spin_progress = 0;
 static Uint32 neo_cart_float_epoch = 0;
 static Uint32 neo_cart_yaw_epoch = 0;
-static float neo_cart_spin_start_bob = 0;
-static float neo_cart_last_bob = 0;
+static Uint32 neo_cart_bump_start = 0;
+static int neo_cart_bump_dir = 0;
+static int neo_cart_bump_active = 0;
+static int neo_cart_last_row = -1;
+static int neo_cart_last_start = -1;
 
 static void Neo_cart_overlay_hide(void) {
 	neo_cart_overlay_visible = 0;
 	neo_cart_overlay_cart = NULL;
 	neo_cart_current_path[0] = '\0';
-	neo_cart_current_cart = NULL;
-	neo_cart_spin_active = 0;
-	neo_cart_spin_from = NULL;
-	neo_cart_spin_to = NULL;
+	neo_cart_bump_active = 0;
+	neo_cart_bump_dir = 0;
+	neo_cart_bump_start = 0;
+	neo_cart_last_row = -1;
+	neo_cart_last_start = -1;
 	neo_cart_float_epoch = SDL_GetTicks();
 	neo_cart_yaw_epoch = neo_cart_float_epoch;
-	neo_cart_last_bob = 0;
 }
 
 static void Neo_cart_overlay_draw(void) {
@@ -2179,14 +2181,18 @@ static void Neo_cart_tick(Entry* entry) {
 	}
 
 	Uint32 now = SDL_GetTicks();
+	int cart_row = (top && top->start >= 0) ? top->selected - top->start : -1;
+	int list_start = top ? top->start : -1;
 	if (!neo_cart_current_path[0]) {
 		// Start the first appearance at the base left-facing pose, not at a
 		// random point in the sway cycle.
 		neo_cart_float_epoch = now;
 		neo_cart_yaw_epoch = now;
+		neo_cart_last_row = cart_row;
+		neo_cart_last_start = list_start;
 	}
 	float lowest = SCALE1(4.5f);
-	float phase = (float)(now - neo_cart_float_epoch) / 1000.0f * 1.7f + (float)M_PI / 2.0f;
+	float phase = (float)(now - neo_cart_float_epoch) / 1000.0f * NEO_CART_FLOAT_RATE + (float)M_PI / 2.0f;
 	float normal_bob = sinf(phase) * lowest;
 	// The yaw sway is intentionally on a different cycle from the bob, so the
 	// two motions drift in and out of sync. At t=0 it is exactly the old
@@ -2196,68 +2202,60 @@ static void Neo_cart_tick(Entry* entry) {
 
 	int changed = neo_cart_current_path[0] && strcmp(neo_cart_current_path, identity) != 0;
 	if (changed) {
-		int was_spinning = neo_cart_spin_active;
-		NeoCartCacheEntry* from = neo_cart_current_cart;
-		if (was_spinning) {
-			from = neo_cart_spin_progress >= 0.5f ? neo_cart_spin_to : neo_cart_spin_from;
+		int dir = 0;
+		if (neo_cart_last_row >= 0 && cart_row >= 0) {
+			// Same direction rules as the yellow selection pill.
+			if (cart_row > neo_cart_last_row) dir = 1;
+			else if (cart_row < neo_cart_last_row) dir = -1;
+			else if (list_start > neo_cart_last_start) dir = 1;
+			else if (list_start < neo_cart_last_start) dir = -1;
 		}
-		if (from) {
-			neo_cart_spin_from = from;
-			neo_cart_spin_to = cart;
-			neo_cart_spin_start = now;
-			neo_cart_spin_active = 1;
-			neo_cart_spin_progress = 0;
-			neo_cart_spin_start_bob = was_spinning ? neo_cart_last_bob : normal_bob;
-		}
-		else {
-			neo_cart_spin_active = 0;
+		if (dir != 0 && CFG_getMenuAnimations()) {
+			neo_cart_bump_start = now;
+			neo_cart_bump_dir = dir;
+			neo_cart_bump_active = 1;
 		}
 	}
+	neo_cart_last_row = cart_row;
+	neo_cart_last_start = list_start;
 	snprintf(neo_cart_current_path, sizeof(neo_cart_current_path), "%s", identity);
-	neo_cart_current_cart = cart;
 
 	float bob = normal_bob;
+	int bump = 0;
 	float pitch = -3.0f * (float)M_PI / 180.0f;
 	float yaw = yaw_base;
-	NeoCartCacheEntry* visual = cart;
 
-	if (neo_cart_spin_active && neo_cart_spin_from && neo_cart_spin_to) {
-		float progress = (float)(now - neo_cart_spin_start) / 240.0f;
-		neo_cart_spin_progress = progress;
-		if (progress >= 1.0f) {
-			neo_cart_spin_active = 0;
-			visual = neo_cart_spin_to;
-			neo_cart_spin_progress = 1.0f;
-			bob = lowest;
-			neo_cart_float_epoch = now;
+	if (neo_cart_bump_active) {
+		float t = (float)(now - neo_cart_bump_start) / (float)NEO_SELECT_BUMP_MS;
+		if (t >= 1.0f) {
+			neo_cart_bump_active = 0;
+			neo_cart_float_epoch = now - NEO_CART_FLOAT_CENTER_MS;
 		}
 		else {
-			float eased = progress * progress * (3.0f - 2.0f * progress);
-			float jump = -SCALE1(12.0f) * sinf(progress * (float)M_PI);
-			bob = neo_cart_spin_start_bob + (lowest - neo_cart_spin_start_bob) * eased + jump;
-			yaw = yaw_base + 2.0f * (float)M_PI * eased;
-			visual = progress < 0.5f ? neo_cart_spin_from : neo_cart_spin_to;
+			float e = sinf(t * (float)M_PI);
+			bump = neo_cart_bump_dir * (int)(SCALE1(NEO_SELECT_BUMP_PX) * e);
 		}
+		// The pop is anchored at the centre of the float, not at the bottom.
+		bob = 0;
 	}
-	neo_cart_last_bob = bob;
-	if (!visual || !visual->texture) {
+	if (!cart || !cart->texture) {
 		Neo_cart_overlay_hide();
 		return;
 	}
 
-	int top = NEO_LIST_TOP;
+	int list_top = NEO_LIST_TOP;
 	int bottom = screen->h - SCALE1(PADDING + PILL_SIZE) - SCALE1(8);
-	if (bottom <= top) return;
+	if (bottom <= list_top) return;
 	int cx = screen->w - SCALE1(PADDING) - pane_w / 2;
-	int cy = top + (bottom - top) / 2 + (int)bob;
+	int cy = list_top + (bottom - list_top) / 2 + (int)bob + bump;
 	int w = cart->draw_width;
 	int h = cart->draw_height;
 	if (cx - w / 2 < 0) cx = w / 2;
 	if (cx + w / 2 > screen->w) cx = screen->w - w / 2;
-	if (cy - h / 2 < top) cy = top + h / 2;
+	if (cy - h / 2 < list_top) cy = list_top + h / 2;
 	if (cy + h / 2 > bottom) cy = bottom - h / 2;
 
-	neo_cart_overlay_cart = visual;
+	neo_cart_overlay_cart = cart;
 	neo_cart_overlay_cx = cx;
 	neo_cart_overlay_cy = cy;
 	neo_cart_overlay_w = w;
@@ -2332,14 +2330,14 @@ static int neo_pill_bump_animating = 0;
 
 static int Neo_pill_bump_offset(void) {
 	if (!neo_pill_bump_animating) return 0;
-	float t = (float)(SDL_GetTicks() - neo_pill_bump_start) / 160.0f;
+	float t = (float)(SDL_GetTicks() - neo_pill_bump_start) / (float)NEO_SELECT_BUMP_MS;
 	if (t >= 1.0f) {
 		t = 1.0f;
 		neo_pill_bump_animating = 0;
 		return 0;
 	}
 	float e = sinf(t * 3.14159265f);
-	return neo_pill_bump_dir * (int)(SCALE1(4) * e);
+	return neo_pill_bump_dir * (int)(SCALE1(NEO_SELECT_BUMP_PX) * e);
 }
 
 static int Neo_pill_render_y(void) {
