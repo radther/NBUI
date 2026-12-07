@@ -2044,9 +2044,9 @@ static NeoCartCacheEntry* Neo_get_cart_entry(Entry* entry, int target_w, int tar
 	}
 	NeoCart3DPlacement placement = {
 		.width = w,
-		.yaw = -0.40f,
+		.yaw = 0.40f,
 		.pitch = 0.025f,
-		.roll = -0.045f,
+		.roll = 0.0f,
 		.dim = 1.0f,
 		.pixel_scale = strcmp(PLATFORM, "desktop") == 0 ? 1.35f : 1.15f,
 	};
@@ -2094,18 +2094,19 @@ static void Neo_cart_tick(Entry* entry) {
 	// The Cartridge carousel's selected-cart float: a slow bob, a small roll
 	// and a barely visible breathing scale. The 3D cart itself is cached, so
 	// this only redraws one rotated quad on the top layer each frame.
-	float t = (float)(SDL_GetTicks() % 100000) / 1000.0f;
-	float bob = sinf(t * 1.38f) * SCALE1(4.5f);
-	float angle = sinf(t * 0.73f + 0.6f) * 2.9f;
-	float scale = 1.0f + 0.012f * sinf(t * 0.83f + 0.2f);
+	float phase = (float)(SDL_GetTicks() % 100000) / 1000.0f * 1.38f;
+	float bob = sinf(phase) * SCALE1(3.5f);
+	// Positive SDL rotation raises the left edge. Point the left-facing cart up
+	// on the upstroke and down on the downstroke, capped at two degrees.
+	float angle = -sinf(phase) * 2.0f;
 
 	int top = NEO_LIST_TOP;
 	int bottom = screen->h - SCALE1(PADDING + PILL_SIZE) - SCALE1(8);
 	if (bottom <= top) return;
 	int cx = screen->w - SCALE1(PADDING) - pane_w / 2;
 	int cy = top + (bottom - top) / 2 + (int)bob;
-	int w = (int)(cart->surface->w * scale);
-	int h = (int)(cart->surface->h * scale);
+	int w = cart->surface->w;
+	int h = cart->surface->h;
 	int x = cx - w / 2;
 	int y = cy - h / 2;
 	if (x < 0) x = 0;
