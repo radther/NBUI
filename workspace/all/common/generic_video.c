@@ -1281,8 +1281,6 @@ void PLAT_drawGeometryOnScreen(SDL_Texture* texture, const SDL_Vertex* vertices,
 }
 
 static PLAT_OverlayCallback overlay_callback = NULL;
-static int spring_skip_overlay_layers;
-
 void PLAT_setOverlayCallback(PLAT_OverlayCallback callback) {
 	overlay_callback = callback;
 }
@@ -1453,10 +1451,8 @@ void PLAT_GPU_Flip() {
 	SDL_RenderCopy(vid.renderer, vid.target_layer2, NULL, NULL);
 	SDL_RenderCopy(vid.renderer, vid.stream_layer1, NULL, NULL);
 	SDL_RenderCopy(vid.renderer, vid.target_layer3, NULL, NULL);
-	if (!spring_skip_overlay_layers) {
-		SDL_RenderCopy(vid.renderer, vid.target_layer4, NULL, NULL);
-		SDL_RenderCopy(vid.renderer, vid.target_layer5, NULL, NULL);
-	}
+	SDL_RenderCopy(vid.renderer, vid.target_layer4, NULL, NULL);
+	SDL_RenderCopy(vid.renderer, vid.target_layer5, NULL, NULL);
 	presentWithOverlay();
 }
 
@@ -1722,50 +1718,21 @@ void PLAT_springTransitionOffset(float progress, int dx, int dy, int* out_x, int
 	if (out_y) *out_y = y;
 }
 
-// Draw one frame of the prepared spring transition and present it. The caller
-// can drive this from the main loop, which keeps the incoming screen live and
-// interactive while the pan is still running.
-// Live variant: only upload the freshly rendered screen. The incoming page is
-// drawn layer-by-layer at the pan offset, so a dirty list scroll does not pay
-// for a full-screen composition every time.
-void PLAT_prepareSpringTransitionLive(void) {
-	if (!spring_old_tex || !vid.renderer || !vid.screen) return;
+// Build the incoming base page used by live transitions. Only the background
+// and the freshly rendered screen are composed; the pill layer stays live and
+// the cartridge is an overlay. This avoids copying five unneeded layers on
+// every list scroll.
+void PLAT_prepareSpringTransitionLiveBase(void) {
+	if (!spring_old_tex || !spring_new_tex || !vid.renderer || !vid.screen) return;
 	resizeVideo(device_width, device_height, FIXED_PITCH);
 	SDL_UpdateTexture(vid.stream_layer1, NULL, vid.screen->pixels, vid.screen->pitch);
-	spring_new_ready = 1;
-}
-
-void PLAT_drawSpringTransitionLive(float progress, int dx, int dy, uint32_t bg) {
-	if (!spring_old_tex || !spring_new_ready || !vid.renderer || !vid.screen) return;
-	if (progress < 0.0f) progress = 0.0f;
-	if (progress > 1.0f) progress = 1.0f;
-
-	int w = vid.screen->w;
-	int h = vid.screen->h;
-	float e = spring_ease(progress);
-	int ox = (int)(-dx * e * w);
-	int oy = (int)(-dy * e * h);
-	SDL_Rect oldDst = {ox, oy, w, h};
-	SDL_Rect newDst = {ox + dx * w, oy + dy * h, w, h};
-
-	SDL_SetRenderTarget(vid.renderer, NULL);
-	SDL_SetRenderDrawColor(vid.renderer, 0, 0, 0, 0);
+	SDL_SetRenderTarget(vid.renderer, spring_new_tex);
+	SDL_SetRenderDrawColor(vid.renderer, 0, 0, 0, 255);
 	SDL_RenderClear(vid.renderer);
-	render_color(vid.renderer, bg);
-	SDL_RenderFillRect(vid.renderer, NULL);
-
-	SDL_RenderCopy(vid.renderer, spring_old_tex, NULL, &oldDst);
-	SDL_RenderCopy(vid.renderer, vid.target_layer1, NULL, &newDst);
-	SDL_RenderCopy(vid.renderer, vid.target_layer2, NULL, &newDst);
-	SDL_RenderCopy(vid.renderer, vid.stream_layer1, NULL, &newDst);
-	SDL_RenderCopy(vid.renderer, vid.target_layer3, NULL, &newDst);
-	SDL_RenderCopy(vid.renderer, vid.target_layer4, NULL, &newDst);
-	SDL_RenderCopy(vid.renderer, vid.target_layer5, NULL, &newDst);
-	presentWithOverlay();
-}
-
-void PLAT_endSpringTransitionLive(void) {
-	spring_new_ready = 0;
+	SDL_RenderCopy(vid.renderer, vid.target_layer1, NULL, NULL);
+	SDL_RenderCopy(vid.renderer, vid.stream_layer1, NULL, NULL);
+	SDL_SetRenderTarget(vid.renderer, NULL);
+	spring_new_ready = 1;
 }
 
 void PLAT_drawSpringTransition(float progress, int dx, int dy, int layer, uint32_t bg) {
@@ -1800,9 +1767,10 @@ void PLAT_drawSpringTransition(float progress, int dx, int dy, int layer, uint32
 	SDL_RenderCopy(vid.renderer, vid.target_layer5, NULL, &newDst);
 
 	SDL_SetRenderTarget(vid.renderer, NULL);
-	spring_skip_overlay_layers = 1;
-	PLAT_GPU_Flip();
-	spring_skip_overlay_layers = 0;
+	SDL_SetRenderDrawColor(vid.renderer, 0, 0, 0, 255);
+	SDL_RenderClear(vid.renderer);
+	SDL_RenderCopy(vid.renderer, target, NULL, NULL);
+	presentWithOverlay();
 }
 
 int PLAT_promoteSpringTransition(void) {

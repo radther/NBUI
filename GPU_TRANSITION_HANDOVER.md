@@ -313,25 +313,31 @@ int  PLAT_promoteSpringTransition(void);
 `nextui.c` keeps the live transition state (`neo_transition_*`) and clears
 `animationdirection` as soon as the pan starts. While the state is active:
 
-1. Input is handled normally for the incoming directory.
-2. A dirty render rebuilds the UI layers. The live path only calls
-   `GFX_prepareSpringTransitionLive()` to upload the new `screen` surface; it
-   does **not** compose another full-screen frame.
-3. `GFX_drawSpringTransitionLive()` draws the outgoing composed frame and the
-   incoming layers (background, screen, pill/cart layers) directly at their
-   pan offsets, then presents. A scrolling list therefore pays roughly the
-   same cost as a normal non-transition scroll, plus one fixed outgoing image.
+1. Input is handled normally for the incoming directory. List-window moves
+   ask for one full UI render; selection-only moves update the pill and cart
+   overlays without repainting the screen.
+2. A dirty render uploads the new `screen` surface and composes the incoming
+   base page (background + screen) into `spring_new_tex`. Idle frames reuse
+   that composition.
+3. `GFX_drawSpringTransition()` draws the frozen outgoing page and the new
+   base page at the pan offset, copies the live pill layer at the incoming
+   offset, and presents the strip directly. A scroll frame therefore pays the
+   normal UI render plus one upload and one two-layer composition, instead of
+   rebuilding the whole strip from scratch.
 
 Ordering details:
 
 - The animation target layer (currently `LAYER_THUMBNAIL`) contains the last
-  presented transition frame. Clear it **before** `prepare` when re-rendering
-  the incoming page, or the previous transition frame is composed back into the
-  new page.
-- Do not draw the selection pill onto `LAYER_SCROLLTEXT` after `prepare` while
-  the pan is live. `PLAT_GPU_Flip` draws that layer above the transition strip,
-  so the pill would stay fixed at its final position instead of sliding with
-  the page. The pill is baked into the incoming composition instead.
+  presented transition frame. The strip draw overwrites it each frame.
+- Draw the selection pill onto `LAYER_SCROLLTEXT` before the strip draw;
+  `PLAT_drawSpringTransition()` copies that layer at the incoming page offset
+  so it slides with the page instead of staying fixed at its final position.
+- The first live frame prepares the incoming composition but does not present;
+  the previous frame is already the outgoing page at t=0. The spring clock is
+  reset after that preparation so the first visible frame starts cleanly.
+- Cartridge PNG decoding runs on a worker thread. A 200 ms settle timer keeps
+  decode contention out of scroll bursts; the previous cart stays visible until
+  the settled selection's art is ready.
 - When the pan finishes, queue one normal dirty render so the pill/thumbnail
   layers are present for the following idle frames.
 - Transitions to screens other than `SCREEN_GAMELIST` still use the blocking
@@ -344,8 +350,7 @@ cartridge. They remain live:
 
 - `Neo_transition_draw()` redraws the pill layer while the bump/text-fade is
   active (or after a selection change). `PLAT_drawSpringTransition()` copies
-  that layer at the incoming page offset, then `PLAT_GPU_Flip()` skips the
-  normal fixed-position copy.
+  that layer at the incoming page offset before presenting the strip.
 - The 3D cart stays on the overlay callback, with the incoming page offset
   added in `Neo_cart_overlay_draw()`. `Neo_cart_tick()` runs every transition
   frame, so the float, yaw sway and selection pop keep animating while the page
