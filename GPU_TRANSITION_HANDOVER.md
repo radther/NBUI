@@ -146,6 +146,8 @@ In this repository the call site is in `workspace/all/nextui/nextui.c`:
 - `GFX_beginSpringTransition()` before the dirty/render pass clears `screen`.
 - `GFX_prepareSpringTransition()` after the incoming screen and overlays are
   rendered, followed by the layer clears and `GFX_animateSpringTransition()`.
+  This remains the blocking path for non-live transitions; the live path uses
+  the layer-direct functions below.
 
 The old `GFX_flipHidden()` / `GFX_captureRendererToSurface()` pair is **not**
 called on this path. `prepare` replaces both for transition purposes.
@@ -312,10 +314,13 @@ int  PLAT_promoteSpringTransition(void);
 `animationdirection` as soon as the pan starts. While the state is active:
 
 1. Input is handled normally for the incoming directory.
-2. A dirty render rebuilds the incoming page, re-bakes the pill/cart into their
-   layers, and calls `GFX_prepareSpringTransition()` again.
-3. `GFX_drawSpringTransition()` presents the same pan at the current wall-clock
-   progress.
+2. A dirty render rebuilds the UI layers. The live path only calls
+   `GFX_prepareSpringTransitionLive()` to upload the new `screen` surface; it
+   does **not** compose another full-screen frame.
+3. `GFX_drawSpringTransitionLive()` draws the outgoing composed frame and the
+   incoming layers (background, screen, pill/cart layers) directly at their
+   pan offsets, then presents. A scrolling list therefore pays roughly the
+   same cost as a normal non-transition scroll, plus one fixed outgoing image.
 
 Ordering details:
 

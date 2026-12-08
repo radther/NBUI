@@ -2287,7 +2287,6 @@ static Uint32 neo_transition_start = 0;
 static int neo_transition_duration = 0;
 static int neo_transition_dx = 0;
 static int neo_transition_dy = 0;
-static int neo_transition_layer = LAYER_THUMBNAIL;
 static uint32_t neo_transition_bg = 0;
 static int neo_transition_screen = SCREEN_OFF;
 static Directory* neo_transition_top = NULL;
@@ -2331,7 +2330,6 @@ static void Neo_transition_start(Uint32 now, int direction, int duration, int sc
 	else if (direction == SLIDE_RIGHT) neo_transition_dx = -1;
 	else if (direction == SLIDE_UP) neo_transition_dy = -1;
 	else if (direction == SLIDE_DOWN) neo_transition_dy = 1;
-	neo_transition_layer = LAYER_THUMBNAIL;
 	neo_transition_bg = NEO_color(NEO_BG);
 	neo_transition_screen = screen_id;
 	neo_transition_top = top;
@@ -2383,11 +2381,11 @@ static void Neo_transition_draw(Uint32 now, int screen_id) {
 
 	GFX_springTransitionOffset(t, neo_transition_dx, neo_transition_dy,
 		&neo_transition_page_x, &neo_transition_page_y);
-	GFX_drawSpringTransition(t, neo_transition_dx, neo_transition_dy,
-		neo_transition_layer, neo_transition_bg);
+	GFX_drawSpringTransitionLive(t, neo_transition_dx, neo_transition_dy,
+		neo_transition_bg);
 	if (t < 1.0f) return;
 
-	GFX_endSpringTransition(neo_transition_layer);
+	GFX_endSpringTransitionLive();
 	neo_transition_active = 0;
 	neo_transition_page_x = 0;
 	neo_transition_page_y = 0;
@@ -2401,14 +2399,14 @@ static void Neo_transition_draw(Uint32 now, int screen_id) {
 
 // Land the current pan immediately. Used when the user requests another screen
 // before this one has finished; the new page becomes the outgoing frame.
-static int Neo_transition_finish_instant(int promote) {
-	if (!neo_transition_active) return 0;
-	GFX_drawSpringTransition(1.0f, neo_transition_dx, neo_transition_dy,
-		neo_transition_layer, neo_transition_bg);
-	GFX_endSpringTransition(neo_transition_layer);
-	int promoted = promote ? GFX_promoteSpringTransition() : 0;
+static void Neo_transition_finish_instant(void) {
+	if (!neo_transition_active) return;
+	GFX_drawSpringTransitionLive(1.0f, neo_transition_dx, neo_transition_dy,
+		neo_transition_bg);
+	GFX_endSpringTransitionLive();
 	neo_transition_active = 0;
-	return promoted;
+	neo_transition_page_x = 0;
+	neo_transition_page_y = 0;
 }
 
 static int Neo_transition_screen_changed(int screen_id) {
@@ -3424,15 +3422,14 @@ int main (int argc, char *argv[]) {
 			// changed again (a new directory, Back, quick menu, or a game
 			// launch), land it first and use that page as the next outgoing
 			// frame.
-			int promoted_old = 0;
 			if (neo_transition_active &&
 					(Neo_transition_screen_changed(currentScreen) || startgame ||
 					 (spring_transition && !live_transition))) {
-				promoted_old = Neo_transition_finish_instant(spring_transition);
+				Neo_transition_finish_instant();
 			}
 			if (spring_transition) {
-				if (neo_transition_active) promoted_old = Neo_transition_finish_instant(1);
-				if (!promoted_old) GFX_beginSpringTransition();
+				if (neo_transition_active) Neo_transition_finish_instant();
+				GFX_beginSpringTransition();
 			}
 			else if (animationdirection == ANIM_NONE && lastScreen==SCREEN_GAMELIST && currentScreen == SCREEN_GAMESWITCHER) {
 				tmpOldScreen = GFX_captureRendererToSurface();
@@ -3862,23 +3859,14 @@ int main (int argc, char *argv[]) {
 				SDL_UnlockMutex(bgMutex);
 				folderbgchanged = 1;
 				GFX_clearLayers(LAYER_TRANSITION);
-				// This layer is the animation target. When the incoming page is
-				// re-rendered live it still holds the previous transition frame,
-				// which must not be composed into the new incoming frame.
-				GFX_clearLayers(neo_transition_layer);
-				// The pill and cart stay live on their own layers during a live
-				// transition, so keep them out of the static incoming composition.
-				GFX_clearLayers(LAYER_SCROLLTEXT);
-				GFX_clearLayers(LAYER_IDK2);
+				// Keep stale thumbnail content out of the live incoming page.
+				GFX_clearLayers(LAYER_THUMBNAIL);
 				neo_transition_show_pill = (currentScreen == SCREEN_GAMELIST && total > 0 &&
 					globalpill && list_show_entry_names);
 				neo_transition_pill_dirty = 1;
-				GFX_prepareSpringTransition();
-				// These layers are animated/added after the composition; clear
-				// them so they do not appear fixed above the moving page.
-				GFX_clearLayers(LAYER_SCROLLTEXT);
-				GFX_clearLayers(LAYER_THUMBNAIL);
-				GFX_clearLayers(LAYER_IDK2);
+				// Live transitions draw the incoming layers directly at the
+				// pan offset; only the screen surface needs uploading.
+				GFX_prepareSpringTransitionLive();
 				if (live_transition) {
 					int duration = CFG_getMenuTransitionDuration();
 					Neo_transition_start((Uint32)now, animationdirection, duration, currentScreen);
