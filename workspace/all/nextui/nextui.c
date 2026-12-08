@@ -2295,14 +2295,31 @@ static int neo_transition_depth = 0;
 static int neo_transition_settle = 0;
 static int neo_transition_show_pill = 0;
 static int neo_transition_pill_dirty = 0;
+static SDL_Texture* neo_transition_pill_tex = NULL;
+static SDL_Texture* neo_transition_pill_text_tex = NULL;
 
 // Pill layer helpers are defined below; the live transition draws that layer
 // every frame so the bump and text fade keep animating on the incoming page.
 static int neo_pill_to_y;
 static int neo_pill_bump_animating;
+static SDL_Surface* globalpill_text;
 static int Neo_pill_render_y(void);
 static int Neo_pill_text_fading(void);
+static float Neo_pill_text_mix(void);
 static void Neo_draw_pill_text(int y);
+
+static void Neo_transition_refresh_pill_textures(void) {
+	if (neo_transition_pill_tex) {
+		PLAT_destroyTexture(neo_transition_pill_tex);
+		neo_transition_pill_tex = NULL;
+	}
+	if (neo_transition_pill_text_tex) {
+		PLAT_destroyTexture(neo_transition_pill_text_tex);
+		neo_transition_pill_text_tex = NULL;
+	}
+	if (globalpill) neo_transition_pill_tex = PLAT_createTextureFromSurface(globalpill);
+	if (globalpill_text) neo_transition_pill_text_tex = PLAT_createTextureFromSurface(globalpill_text);
+}
 
 static void Neo_transition_start(Uint32 now, int direction, int duration, int screen_id) {
 	neo_transition_active = 1;
@@ -2330,15 +2347,33 @@ static void Neo_transition_draw(Uint32 now, int screen_id) {
 	if (t > 1.0f) t = 1.0f;
 
 	if (screen_id == SCREEN_GAMELIST) {
-		if (neo_transition_show_pill && globalpill &&
-				(neo_transition_pill_dirty || neo_pill_bump_animating || Neo_pill_text_fading())) {
-			SDL_LockMutex(animMutex);
-			GFX_clearLayers(LAYER_SCROLLTEXT);
-			int pill_y = Neo_pill_render_y();
-			GFX_drawOnLayer(globalpill, SCALE1(PADDING), pill_y, globalpill->w, globalpill->h, 1.0f, 0, LAYER_SCROLLTEXT);
-			Neo_draw_pill_text(pill_y);
-			SDL_UnlockMutex(animMutex);
-			neo_transition_pill_dirty = 0;
+		if (neo_transition_show_pill && globalpill) {
+			int draw_pill = neo_transition_pill_dirty || neo_pill_bump_animating || Neo_pill_text_fading();
+			if (neo_transition_pill_dirty) {
+				Neo_transition_refresh_pill_textures();
+				neo_transition_pill_dirty = 0;
+			}
+			if (draw_pill) {
+				SDL_LockMutex(animMutex);
+				GFX_clearLayers(LAYER_SCROLLTEXT);
+				int pill_y = Neo_pill_render_y();
+				if (neo_transition_pill_tex) {
+					PLAT_drawTextureOnLayer(neo_transition_pill_tex, SCALE1(PADDING), pill_y,
+						globalpill->w, globalpill->h, 0.0, 255, LAYER_SCROLLTEXT);
+				}
+				else {
+					GFX_drawOnLayer(globalpill, SCALE1(PADDING), pill_y, globalpill->w, globalpill->h, 1.0f, 0, LAYER_SCROLLTEXT);
+				}
+				if (neo_transition_pill_text_tex && globalpill_text) {
+					Uint8 alpha = (Uint8)(255.0f * Neo_pill_text_mix());
+					PLAT_drawTextureOnLayer(neo_transition_pill_text_tex, SCALE1(PADDING), pill_y,
+						globalpill_text->w, globalpill_text->h, 0.0, alpha, LAYER_SCROLLTEXT);
+				}
+				else {
+					Neo_draw_pill_text(pill_y);
+				}
+				SDL_UnlockMutex(animMutex);
+			}
 		}
 		if (top && top->entries->count > 0 &&
 				top->selected >= 0 && top->selected < top->entries->count) {
@@ -2520,6 +2555,41 @@ static void Neo_render_pill(const char* entry_name, int card_w, int card_h, bool
 	neo_pill_text_fade = fade_text ? 1 : 0;
 	SDL_UnlockMutex(animMutex);
 }
+
+// Shared by the normal list render and the live-transition selection shortcut.
+static void Neo_update_selection_pill(const char* name, int selected_row, int list_start,
+		int depth, int card_w, int card_h) {
+	bool same_depth = (neo_pill_last_depth == depth);
+	bool selection_changed = (selected_row != neo_pill_last_row) ||
+		(list_start != neo_pill_last_start) ||
+		!same_depth;
+	bool content_changed = (card_w != neo_pill_last_w) || strcmp(name, neo_pill_last_name);
+	if (!(selection_changed || content_changed)) return;
+
+	int target_y = NEO_LIST_TOP + selected_row * NEO_ROW_H;
+	int dir = 0;
+	if (selection_changed && same_depth && neo_pill_last_row >= 0) {
+		if (selected_row > neo_pill_last_row) dir = 1;
+		else if (selected_row < neo_pill_last_row) dir = -1;
+		else if (list_start > neo_pill_last_start) dir = 1;
+		else if (list_start < neo_pill_last_start) dir = -1;
+	}
+	neo_pill_to_y = target_y;
+	neo_pill_bump_animating = 0;
+	if (selection_changed && dir != 0 && CFG_getMenuAnimations()) {
+		neo_pill_bump_start = SDL_GetTicks();
+		neo_pill_bump_dir = dir;
+		neo_pill_bump_animating = 1;
+	}
+	Neo_render_pill(name, card_w, card_h, selection_changed && same_depth);
+	neo_pill_last_row = selected_row;
+	neo_pill_last_start = list_start;
+	neo_pill_last_depth = depth;
+	neo_pill_last_w = card_w;
+	snprintf(neo_pill_last_name, sizeof(neo_pill_last_name), "%s", name);
+	neo_transition_pill_dirty = 1;
+}
+
 int folderbgchanged=0;
 int thumbchanged=0;
 
@@ -3289,7 +3359,25 @@ int main (int argc, char *argv[]) {
 			Neo_adjust_list_window(top, total, selected);
 			if (selected!=top->selected || top->start!=prev_start || top->end!=prev_end) {
 				top->selected = selected;
-				dirty = 1;
+				// Moving inside the visible window during a live transition
+				// only changes the pill/cart overlays. The base list already
+				// contains every row label, so skip the expensive full repaint.
+				if (neo_transition_active && currentScreen == SCREEN_GAMELIST &&
+						top->start == prev_start && top->end == prev_end) {
+					Entry* live_entry = top->entries->items[top->selected];
+					char* live_name = live_entry->name;
+					char* live_unique = live_entry->unique;
+					trimSortingMeta(&live_name);
+					if (live_unique) trimSortingMeta(&live_unique);
+					const char* name = live_unique ? live_unique : live_name;
+					int card_w = screen->w - SCALE1(PADDING) * 2;
+					Neo_update_selection_pill(name, top->selected - top->start,
+						top->start, stack->count, card_w, NEO_ROW_H);
+					Neo_cart_tick(live_entry);
+				}
+				else {
+					dirty = 1;
+				}
 			}
 
 			Entry* entry = top->entries->items[top->selected];
@@ -3702,39 +3790,11 @@ int main (int argc, char *argv[]) {
 						if (entry_unique) trimSortingMeta(&entry_unique);
 						char* name = entry_unique ? entry_unique : entry_name;
 
-						if (row_is_selected) {
-							int card_w = neo_list_w;
-							int card_h = NEO_ROW_H;
-							bool same_depth = (neo_pill_last_depth == stack->count);
-							bool selection_changed = (selected_row != neo_pill_last_row) ||
-								(top->start != neo_pill_last_start) ||
-								!same_depth;
-							bool content_changed = (card_w != neo_pill_last_w) || strcmp(name, neo_pill_last_name);
-							if (selection_changed || content_changed) {
-								int target_y = NEO_LIST_TOP + selected_row * NEO_ROW_H;
-								int dir = 0;
-								if (selection_changed && same_depth && neo_pill_last_row >= 0) {
-									if (selected_row > neo_pill_last_row) dir = 1;
-									else if (selected_row < neo_pill_last_row) dir = -1;
-									else if (top->start > neo_pill_last_start) dir = 1;
-									else if (top->start < neo_pill_last_start) dir = -1;
-								}
-								neo_pill_to_y = target_y;
-								neo_pill_bump_animating = 0;
-								if (selection_changed && dir != 0 && CFG_getMenuAnimations()) {
-									neo_pill_bump_start = SDL_GetTicks();
-									neo_pill_bump_dir = dir;
-									neo_pill_bump_animating = 1;
-								}
-								Neo_render_pill(name, card_w, card_h, selection_changed && same_depth);
-								neo_pill_last_row = selected_row;
-								neo_pill_last_start = top->start;
-								neo_pill_last_depth = stack->count;
-								neo_pill_last_w = card_w;
-								snprintf(neo_pill_last_name, sizeof(neo_pill_last_name), "%s", name);
-							}
-						}
-						else if (list_show_entry_names) {
+						// Draw every row's text into the base screen. The
+						// selected row keeps its regular label underneath the
+						// opaque pill card, which lets a live transition move
+						// the selection without re-rendering the whole screen.
+						if (list_show_entry_names) {
 							int row_y = NEO_LIST_TOP + j * NEO_ROW_H;
 							int text_x = SCALE1(PADDING + 8);
 							int text_w = neo_list_w - SCALE1(8);
@@ -3749,6 +3809,10 @@ int main (int argc, char *argv[]) {
 								SDL_BlitSurface(text, NULL, screen, &dst);
 								SDL_FreeSurface(text);
 							}
+						}
+						if (row_is_selected) {
+							Neo_update_selection_pill(name, selected_row, top->start,
+								stack->count, neo_list_w, NEO_ROW_H);
 						}
 					}
 					// During a live transition the cart stays on the overlay:

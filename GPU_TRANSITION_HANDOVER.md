@@ -349,4 +349,9 @@ cartridge. They remain live:
   by the composition so overlays stay registered with the page.
 
 This keeps the full animations live without re-rendering the whole UI every
-frame. A full dirty render still happens only on input or state changes.
+frame. To avoid a hitch when the cursor moves during the early part of the pan,
+the game list now draws every row label into the base screen (the selected row
+label sits underneath the opaque pill). Moving the selection inside the visible
+window then only updates the pill and cartridge overlays; the expensive screen
+repaint/composition is deferred until the window scrolls, another UI state
+changes, or the transition settles.
