@@ -336,6 +336,7 @@ SDL_Surface* GFX_init(int mode);
 #define GFX_drawSpringTransition PLAT_drawSpringTransition //(float progress, int dx, int dy, int layer, bg)
 #define GFX_endSpringTransition PLAT_endSpringTransition //(int layer)
 #define GFX_promoteSpringTransition PLAT_promoteSpringTransition //(void)
+#define GFX_springTransitionOffset PLAT_springTransitionOffset //(float progress, int dx, int dy, int* x, int* y)
 #define GFX_textShouldScroll PLAT_textShouldScroll // (TTF_Font* font, const char* in_name,int max_width, SDL_mutex* fontMutex);
 #define GFX_resetScrollText PLAT_resetScrollText // (void);
 #define GFX_scrollTextTexture PLAT_scrollTextTexture // (TTF_Font* font, const char* in_name,int x, int y, int w, int h, SDL_Color color, float transparency, SDL_mutex* fontMutex);
@@ -736,6 +737,7 @@ void PLAT_animateSpringTransition(int dx, int dy, int duration_ms, int layer, ui
 void PLAT_drawSpringTransition(float progress, int dx, int dy, int layer, uint32_t bg);
 void PLAT_endSpringTransition(int layer);
 int PLAT_promoteSpringTransition(void);
+void PLAT_springTransitionOffset(float progress, int dx, int dy, int* out_x, int* out_y);
 
 void PLAT_animateSurfaceOpacity(SDL_Surface *inputSurface, int x, int y, int w, int h,
 	int start_opacity, int target_opacity, int duration_ms, int layer);

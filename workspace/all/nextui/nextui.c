@@ -2126,13 +2126,17 @@ static int neo_cart_overlay_w = 0;
 static float neo_cart_overlay_pitch = 0;
 static float neo_cart_overlay_yaw = 0.40f;
 
+// Live transition state used by both the overlay cart and the main loop.
+static int neo_transition_active = 0;
+static int neo_transition_page_x = 0;
+static int neo_transition_page_y = 0;
+
 static char neo_cart_current_path[MAX_PATH];
 static Uint32 neo_cart_float_epoch = 0;
 static Uint32 neo_cart_yaw_epoch = 0;
 static Uint32 neo_cart_bump_start = 0;
 static int neo_cart_bump_dir = 0;
 static int neo_cart_bump_active = 0;
-static int neo_cart_target_layer = -1;
 static int neo_cart_last_row = -1;
 static int neo_cart_last_start = -1;
 
@@ -2151,8 +2155,14 @@ static void Neo_cart_overlay_hide(void) {
 
 static void Neo_cart_overlay_draw(void) {
 	if (!neo_cart_overlay_visible || !neo_cart_overlay_cart || !neo_cart_overlay_cart->texture) return;
+	int cx = neo_cart_overlay_cx;
+	int cy = neo_cart_overlay_cy;
+	if (neo_transition_active) {
+		cx += neo_transition_page_x;
+		cy += neo_transition_page_y;
+	}
 	Neo_cart3d_draw_gpu(&neo_cart_overlay_cart->cart, neo_cart_overlay_cart->texture,
-		neo_cart_overlay_cx, neo_cart_overlay_cy, neo_cart_overlay_w,
+		cx, cy, neo_cart_overlay_w,
 		neo_cart_overlay_yaw, neo_cart_overlay_pitch, 0.0f, 1.0f, -1);
 }
 
@@ -2239,14 +2249,6 @@ static void Neo_cart_tick(Entry* entry) {
 		// The pop is anchored at the centre of the float, not at the bottom.
 		bob = 0;
 	}
-	if (neo_cart_target_layer >= 0) {
-		// The incoming page is being composed for the spring transition. Put
-		// the cart on a spare layer so it slides in with the list instead of
-		// appearing only after the transition.
-		bob = 0;
-		bump = 0;
-		neo_cart_bump_active = 0;
-	}
 	if (!cart || !cart->texture) {
 		Neo_cart_overlay_hide();
 		return;
@@ -2264,15 +2266,6 @@ static void Neo_cart_tick(Entry* entry) {
 	if (cy - h / 2 < list_top) cy = list_top + h / 2;
 	if (cy + h / 2 > bottom) cy = bottom - h / 2;
 
-	if (neo_cart_target_layer >= 0) {
-		Neo_cart3d_draw_gpu(&cart->cart, cart->texture, cx, cy, w, yaw, pitch,
-			0.0f, 1.0f, neo_cart_target_layer);
-		neo_cart_overlay_visible = 0;
-		neo_cart_overlay_cart = NULL;
-		neo_cart_float_epoch = now - NEO_CART_FLOAT_CENTER_MS;
-		return;
-	}
-
 	neo_cart_overlay_cart = cart;
 	neo_cart_overlay_cx = cx;
 	neo_cart_overlay_cy = cy;
@@ -2280,12 +2273,6 @@ static void Neo_cart_tick(Entry* entry) {
 	neo_cart_overlay_pitch = pitch;
 	neo_cart_overlay_yaw = yaw;
 	neo_cart_overlay_visible = 1;
-}
-
-static void Neo_cart_bake(Entry* entry, int layer) {
-	neo_cart_target_layer = layer;
-	Neo_cart_tick(entry);
-	neo_cart_target_layer = -1;
 }
 
 ///////////////////////////////////////
@@ -2296,7 +2283,6 @@ static void Neo_cart_bake(Entry* entry, int layer) {
 // and the next transition frame picks it up. Only the outgoing composition is
 // frozen.
 
-static int neo_transition_active = 0;
 static Uint32 neo_transition_start = 0;
 static int neo_transition_duration = 0;
 static int neo_transition_dx = 0;
@@ -2307,6 +2293,16 @@ static int neo_transition_screen = SCREEN_OFF;
 static Directory* neo_transition_top = NULL;
 static int neo_transition_depth = 0;
 static int neo_transition_settle = 0;
+static int neo_transition_show_pill = 0;
+static int neo_transition_pill_dirty = 0;
+
+// Pill layer helpers are defined below; the live transition draws that layer
+// every frame so the bump and text fade keep animating on the incoming page.
+static int neo_pill_to_y;
+static int neo_pill_bump_animating;
+static int Neo_pill_render_y(void);
+static int Neo_pill_text_fading(void);
+static void Neo_draw_pill_text(int y);
 
 static void Neo_transition_start(Uint32 now, int direction, int duration, int screen_id) {
 	neo_transition_active = 1;
@@ -2332,12 +2328,34 @@ static void Neo_transition_draw(Uint32 now, int screen_id) {
 		: 1.0f;
 	if (t < 0.0f) t = 0.0f;
 	if (t > 1.0f) t = 1.0f;
+
+	if (screen_id == SCREEN_GAMELIST) {
+		if (neo_transition_show_pill && globalpill &&
+				(neo_transition_pill_dirty || neo_pill_bump_animating || Neo_pill_text_fading())) {
+			SDL_LockMutex(animMutex);
+			GFX_clearLayers(LAYER_SCROLLTEXT);
+			int pill_y = Neo_pill_render_y();
+			GFX_drawOnLayer(globalpill, SCALE1(PADDING), pill_y, globalpill->w, globalpill->h, 1.0f, 0, LAYER_SCROLLTEXT);
+			Neo_draw_pill_text(pill_y);
+			SDL_UnlockMutex(animMutex);
+			neo_transition_pill_dirty = 0;
+		}
+		if (top && top->entries->count > 0 &&
+				top->selected >= 0 && top->selected < top->entries->count) {
+			Neo_cart_tick(top->entries->items[top->selected]);
+		}
+	}
+
+	GFX_springTransitionOffset(t, neo_transition_dx, neo_transition_dy,
+		&neo_transition_page_x, &neo_transition_page_y);
 	GFX_drawSpringTransition(t, neo_transition_dx, neo_transition_dy,
 		neo_transition_layer, neo_transition_bg);
 	if (t < 1.0f) return;
 
 	GFX_endSpringTransition(neo_transition_layer);
 	neo_transition_active = 0;
+	neo_transition_page_x = 0;
+	neo_transition_page_y = 0;
 	neo_transition_settle = 1;
 	if (screen_id == SCREEN_GAMELIST && top && top->entries->count > 0 &&
 			top->selected >= 0 && top->selected < top->entries->count) {
@@ -3733,11 +3751,11 @@ int main (int argc, char *argv[]) {
 							}
 						}
 					}
-					// Bake the cart into the incoming page when a spring
-					// transition is about to capture it, so the cartridge
-					// slides in with the list instead of appearing afterwards.
+					// During a live transition the cart stays on the overlay:
+					// it slides with the incoming page and keeps floating,
+					// turning and popping instead of being a baked still.
 					if (transition_incoming) {
-						Neo_cart_bake(entry, LAYER_IDK2);
+						Neo_cart_tick(entry);
 					}
 					else if (animationdirection == ANIM_NONE || !CFG_getMenuTransitions()) {
 						Neo_cart_tick(entry);
@@ -3784,19 +3802,16 @@ int main (int argc, char *argv[]) {
 				// re-rendered live it still holds the previous transition frame,
 				// which must not be composed into the new incoming frame.
 				GFX_clearLayers(neo_transition_layer);
-				// Draw the selection pill at its target position before capturing the new
-				// screen, so the cursor is present in the incoming slide surface rather than
-				// blinking in after the transition animation ends.
-				if (currentScreen == SCREEN_GAMELIST && total > 0 && globalpill && list_show_entry_names) {
-					SDL_LockMutex(animMutex);
-					GFX_drawOnLayer(globalpill, SCALE1(PADDING), neo_pill_to_y, globalpill->w, globalpill->h, 1.0f, 0, LAYER_SCROLLTEXT);
-					Neo_draw_pill_text_full(neo_pill_to_y);
-					SDL_UnlockMutex(animMutex);
-				}
+				// The pill and cart stay live on their own layers during a live
+				// transition, so keep them out of the static incoming composition.
+				GFX_clearLayers(LAYER_SCROLLTEXT);
+				GFX_clearLayers(LAYER_IDK2);
+				neo_transition_show_pill = (currentScreen == SCREEN_GAMELIST && total > 0 &&
+					globalpill && list_show_entry_names);
+				neo_transition_pill_dirty = 1;
 				GFX_prepareSpringTransition();
-				// These layers are baked into the incoming frame. Clear them
-				// before the pan starts so they do not float above the moving
-				// page at their final screen position.
+				// These layers are animated/added after the composition; clear
+				// them so they do not appear fixed above the moving page.
 				GFX_clearLayers(LAYER_SCROLLTEXT);
 				GFX_clearLayers(LAYER_THUMBNAIL);
 				GFX_clearLayers(LAYER_IDK2);
@@ -3900,15 +3915,17 @@ int main (int argc, char *argv[]) {
 				SDL_UnlockMutex(thumbMutex);
 
 				GFX_clearLayers(LAYER_TRANSITION);
-				GFX_clearLayers(LAYER_SCROLLTEXT);
 
-				SDL_LockMutex(animMutex);
-				if (!neo_transition_active && list_show_entry_names && globalpill) {
-					int pill_y = Neo_pill_render_y();
-					GFX_drawOnLayer(globalpill, SCALE1(PADDING), pill_y, globalpill->w, globalpill->h, 1.0f, 0, LAYER_SCROLLTEXT);
-					Neo_draw_pill_text(pill_y);
+				if (!neo_transition_active) {
+					GFX_clearLayers(LAYER_SCROLLTEXT);
+					SDL_LockMutex(animMutex);
+					if (list_show_entry_names && globalpill) {
+						int pill_y = Neo_pill_render_y();
+						GFX_drawOnLayer(globalpill, SCALE1(PADDING), pill_y, globalpill->w, globalpill->h, 1.0f, 0, LAYER_SCROLLTEXT);
+						Neo_draw_pill_text(pill_y);
+					}
+					SDL_UnlockMutex(animMutex);
 				}
-				SDL_UnlockMutex(animMutex);
 			}
 			if (neo_transition_active) {
 				Neo_transition_draw((Uint32)now, currentScreen);

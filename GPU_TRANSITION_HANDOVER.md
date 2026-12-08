@@ -331,3 +331,22 @@ Ordering details:
   layers are present for the following idle frames.
 - Transitions to screens other than `SCREEN_GAMELIST` still use the blocking
   `PLAT_animateSpringTransition()` path.
+
+### Fully live overlays
+
+The incoming composition intentionally excludes the selection pill and the 3D
+cartridge. They remain live:
+
+- `Neo_transition_draw()` redraws the pill layer while the bump/text-fade is
+  active (or after a selection change). `PLAT_drawSpringTransition()` copies
+  that layer at the incoming page offset, then `PLAT_GPU_Flip()` skips the
+  normal fixed-position copy.
+- The 3D cart stays on the overlay callback, with the incoming page offset
+  added in `Neo_cart_overlay_draw()`. `Neo_cart_tick()` runs every transition
+  frame, so the float, yaw sway and selection pop keep animating while the page
+  slides.
+- `PLAT_springTransitionOffset()` exposes the exact incoming-page offset used
+  by the composition so overlays stay registered with the page.
+
+This keeps the full animations live without re-rendering the whole UI every
+frame. A full dirty render still happens only on input or state changes.

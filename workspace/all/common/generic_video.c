@@ -1281,6 +1281,7 @@ void PLAT_drawGeometryOnScreen(SDL_Texture* texture, const SDL_Vertex* vertices,
 }
 
 static PLAT_OverlayCallback overlay_callback = NULL;
+static int spring_skip_overlay_layers;
 
 void PLAT_setOverlayCallback(PLAT_OverlayCallback callback) {
 	overlay_callback = callback;
@@ -1452,8 +1453,10 @@ void PLAT_GPU_Flip() {
 	SDL_RenderCopy(vid.renderer, vid.target_layer2, NULL, NULL);
 	SDL_RenderCopy(vid.renderer, vid.stream_layer1, NULL, NULL);
 	SDL_RenderCopy(vid.renderer, vid.target_layer3, NULL, NULL);
-	SDL_RenderCopy(vid.renderer, vid.target_layer4, NULL, NULL);
-	SDL_RenderCopy(vid.renderer, vid.target_layer5, NULL, NULL);
+	if (!spring_skip_overlay_layers) {
+		SDL_RenderCopy(vid.renderer, vid.target_layer4, NULL, NULL);
+		SDL_RenderCopy(vid.renderer, vid.target_layer5, NULL, NULL);
+	}
 	presentWithOverlay();
 }
 
@@ -1704,6 +1707,21 @@ static SDL_Texture* spring_target_for_layer(int layer) {
 	}
 }
 
+// Offset of the incoming page at a given spring progress. The live overlays
+// (selection pill and 3D cartridge) use the same offset as the composed page.
+void PLAT_springTransitionOffset(float progress, int dx, int dy, int* out_x, int* out_y) {
+	int x = 0, y = 0;
+	if (vid.screen) {
+		if (progress < 0.0f) progress = 0.0f;
+		if (progress > 1.0f) progress = 1.0f;
+		float e = spring_ease(progress);
+		x = (int)((1.0f - e) * dx * vid.screen->w);
+		y = (int)((1.0f - e) * dy * vid.screen->h);
+	}
+	if (out_x) *out_x = x;
+	if (out_y) *out_y = y;
+}
+
 // Draw one frame of the prepared spring transition and present it. The caller
 // can drive this from the main loop, which keeps the incoming screen live and
 // interactive while the pan is still running.
@@ -1732,9 +1750,16 @@ void PLAT_drawSpringTransition(float progress, int dx, int dy, int layer, uint32
 	SDL_RenderCopy(vid.renderer, spring_old_tex, NULL, &oldDst);
 	SDL_Rect newDst = {ox + dx * w, oy + dy * h, w, h};
 	SDL_RenderCopy(vid.renderer, spring_new_tex, NULL, &newDst);
+	// Live incoming overlays (selection pill, etc.) move with the incoming
+	// page. They are drawn here and then skipped by PLAT_GPU_Flip so they do
+	// not also appear fixed at their final screen position.
+	SDL_RenderCopy(vid.renderer, vid.target_layer4, NULL, &newDst);
+	SDL_RenderCopy(vid.renderer, vid.target_layer5, NULL, &newDst);
 
 	SDL_SetRenderTarget(vid.renderer, NULL);
+	spring_skip_overlay_layers = 1;
 	PLAT_GPU_Flip();
+	spring_skip_overlay_layers = 0;
 }
 
 int PLAT_promoteSpringTransition(void) {
