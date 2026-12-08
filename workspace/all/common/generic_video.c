@@ -1773,15 +1773,6 @@ void PLAT_drawSpringTransition(float progress, int dx, int dy, int layer, uint32
 	presentWithOverlay();
 }
 
-int PLAT_promoteSpringTransition(void) {
-	if (!spring_old_tex || !spring_new_tex) return 0;
-	SDL_Texture* tmp = spring_old_tex;
-	spring_old_tex = spring_new_tex;
-	spring_new_tex = tmp;
-	spring_new_ready = 0;
-	return 1;
-}
-
 void PLAT_endSpringTransition(int layer) {
 	if (!vid.renderer) return;
 	SDL_Texture* target = spring_target_for_layer(layer);

@@ -295,20 +295,22 @@ therefore keep polling input while the two prepared frames pan.
 Additional API:
 
 ```c
+void PLAT_prepareSpringTransitionLiveBase(void);
 void PLAT_drawSpringTransition(float progress, int dx, int dy,
                                int layer, uint32_t bg);
 void PLAT_endSpringTransition(int layer);
-int  PLAT_promoteSpringTransition(void);
+void PLAT_springTransitionOffset(float progress, int dx, int dy,
+                                 int* out_x, int* out_y);
 ```
 
-- `draw` — present one frame of the already-prepared old/new strip. It does not
-  sleep, prepare textures or clear the target afterwards.
+- `prepareLiveBase` — upload the freshly rendered screen and compose the
+  incoming base page (background + screen) into `spring_new_tex`.
+- `draw` — draw and present one frame of the old/new strip. It does not sleep
+  or prepare textures.
 - `end` — clear the transition target and mark the incoming composition
   unready.
-- `promote` — swap the old/new composition textures. Used when the user
-  requests another screen while a live pan is running: the current incoming
-  page becomes the outgoing page for the next pan, including any baked overlays
-  such as the selection pill and 3D cartridge.
+- `springTransitionOffset` — return the incoming page offset so live overlays
+  (pill, cartridge) stay registered with the moving page.
 
 `nextui.c` keeps the live transition state (`neo_transition_*`) and clears
 `animationdirection` as soon as the pan starts. While the state is active:
@@ -332,6 +334,8 @@ Ordering details:
 - Draw the selection pill onto `LAYER_SCROLLTEXT` before the strip draw;
   `PLAT_drawSpringTransition()` copies that layer at the incoming page offset
   so it slides with the page instead of staying fixed at its final position.
+  The layer persists between frames and is only redrawn when the selection or
+  the pill bump/text fade changes, not on every scroll frame.
 - The first live frame prepares the incoming composition but does not present;
   the previous frame is already the outgoing page at t=0. The spring clock is
   reset after that preparation so the first visible frame starts cleanly.

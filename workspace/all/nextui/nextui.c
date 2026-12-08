@@ -2105,7 +2105,7 @@ static NeoCartCacheEntry* Neo_cart_cache_store(const char* key, SDL_Surface* art
 	return slot;
 }
 
-static NeoCartCacheEntry* Neo_get_cart_entry(Entry* entry, int target_w, int target_h, int wait) {
+static NeoCartCacheEntry* Neo_get_cart_entry(Entry* entry, int target_w, int target_h) {
 	if (!entry || entry->type != ENTRY_ROM || !CFG_getShowGameArt()) return NULL;
 	char path[MAX_PATH];
 	int has_art = Neo_entry_support_path(entry, path, sizeof(path));
@@ -2113,8 +2113,8 @@ static NeoCartCacheEntry* Neo_get_cart_entry(Entry* entry, int target_w, int tar
 	if (target_h < SCALE1(80)) target_h = SCALE1(80);
 
 	char key[1200];
-	if (has_art) snprintf(key, sizeof(key), "%s@%d", path, target_w);
-	else snprintf(key, sizeof(key), "@blank@%d", target_w);
+	if (has_art) snprintf(key, sizeof(key), "%s@%d@%d", path, target_w, target_h);
+	else snprintf(key, sizeof(key), "@blank@%d@%d", target_w, target_h);
 	unsigned int stamp = ++neo_cart_stamp;
 	for (int i = 0; i < neo_cart_cache_count; i++) {
 		if (!strcmp(neo_cart_cache[i].key, key)) {
@@ -2122,30 +2122,20 @@ static NeoCartCacheEntry* Neo_get_cart_entry(Entry* entry, int target_w, int tar
 			return &neo_cart_cache[i];
 		}
 	}
-	if (has_art && !wait) {
+	if (has_art) {
 		Neo_cart_enqueue(path, key, target_w, target_h);
 		return NULL;
 	}
 
-	SDL_Surface* art = has_art ? IMG_Load(path) : Neo_cart_make_blank_art();
+	// No support image: the generated blank shell is cheap, so build it now.
+	SDL_Surface* art = Neo_cart_make_blank_art();
 	if (!art) return NULL;
-	if (has_art) {
-		SDL_Surface* converted = SDL_ConvertSurfaceFormat(art, SDL_PIXELFORMAT_ARGB8888, 0);
-		SDL_FreeSurface(art);
-		art = converted;
-		if (!art) return NULL;
-	}
-
 	NeoCart3D cart;
-	uint32_t shell = has_art
-		? Neo_cart3d_shell_from_art(art, 0xFF2a2c31)
-		: 0xFF3f434d;
-	Neo_cart3d_prepare(&cart, art, shell);
+	Neo_cart3d_prepare(&cart, art, 0xFF3f434d);
 	if (cart.outline_count < 4) {
 		SDL_FreeSurface(art);
 		return NULL;
 	}
-
 	return Neo_cart_cache_store(key, art, &cart, target_w, target_h);
 }
 
@@ -2404,19 +2394,15 @@ static void Neo_cart_tick(Entry* entry) {
 	int first = (neo_cart_overlay_cart == NULL);
 	if (changed || !neo_cart_change_time) neo_cart_change_time = now;
 
-	// Do not decode a new cartridge while the user is scrolling. Keep the
-	// previous cart for a beat, then load the settled selection on the worker.
-	// This removes PNG decode contention from normal and transition scrolls.
-	NeoCartCacheEntry* cart = NULL;
-	if (first) {
-		// Decode the first cart on the worker too. The overlay appears a
-		// frame or two later instead of stalling the transition start on a
-		// 20-50 ms PNG load.
-		cart = Neo_get_cart_entry(entry, target_w, target_h, 0);
-	}
-	else if (!changed && (Uint32)(now - neo_cart_change_time) >= NEO_CART_SETTLE_MS) {
-		cart = Neo_get_cart_entry(entry, target_w, target_h, 0);
-	}
+	// Decode on the worker and keep the previous cart visible until the
+	// settled selection's art is ready. The short settle delay keeps PNG
+	// decodes out of rapid scroll bursts. Even the first cart is async so
+	// entering a folder never stalls on image decode.
+	int should_load = first ||
+		(!changed && (Uint32)(now - neo_cart_change_time) >= NEO_CART_SETTLE_MS);
+	NeoCartCacheEntry* cart = should_load
+		? Neo_get_cart_entry(entry, target_w, target_h)
+		: NULL;
 	NeoCartCacheEntry* visual = cart;
 	if (!visual && neo_cart_overlay_cart && neo_cart_overlay_visible) {
 		visual = neo_cart_overlay_cart;
@@ -2507,8 +2493,7 @@ static void Neo_cart_tick(Entry* entry) {
 //
 // The incoming screen stays current while the pan runs. Input keeps updating
 // the directory/list state; a dirty render rebuilds the incoming composition
-// and the next transition frame picks it up. Only the outgoing composition is
-// frozen.
+// before that frame is drawn. Only the outgoing composition is frozen.
 
 static Uint32 neo_transition_start = 0;
 static int neo_transition_duration = 0;
@@ -2521,7 +2506,7 @@ static int neo_transition_depth = 0;
 static int neo_transition_settle = 0;
 static int neo_transition_show_pill = 0;
 static int neo_transition_pill_dirty = 0;
-static int neo_transition_skip_first = 0;
+static int neo_transition_first_frame = 0;
 static int neo_transition_compose_pending = 0;
 static int neo_transition_bg_ready = 0;
 static SDL_Texture* neo_transition_pill_tex = NULL;
@@ -2537,7 +2522,7 @@ static int Neo_pill_text_fading(void);
 static float Neo_pill_text_mix(void);
 static void Neo_draw_pill_text(int y);
 
-static void Neo_transition_refresh_pill_textures(void) {
+static void Neo_transition_destroy_pill_textures(void) {
 	if (neo_transition_pill_tex) {
 		PLAT_destroyTexture(neo_transition_pill_tex);
 		neo_transition_pill_tex = NULL;
@@ -2546,23 +2531,36 @@ static void Neo_transition_refresh_pill_textures(void) {
 		PLAT_destroyTexture(neo_transition_pill_text_tex);
 		neo_transition_pill_text_tex = NULL;
 	}
+}
+
+static void Neo_transition_refresh_pill_textures(void) {
+	Neo_transition_destroy_pill_textures();
 	if (globalpill) neo_transition_pill_tex = PLAT_createTextureFromSurface(globalpill);
 	if (globalpill_text) neo_transition_pill_text_tex = PLAT_createTextureFromSurface(globalpill_text);
+}
+
+static void Neo_transition_cleanup(void) {
+	Neo_transition_destroy_pill_textures();
+}
+
+static void Neo_transition_direction(int direction, int* dx, int* dy) {
+	*dx = 0;
+	*dy = 0;
+	if (direction == SLIDE_LEFT) *dx = 1;
+	else if (direction == SLIDE_RIGHT) *dx = -1;
+	else if (direction == SLIDE_UP) *dy = -1;
+	else if (direction == SLIDE_DOWN) *dy = 1;
 }
 
 static void Neo_transition_start(Uint32 now, int direction, int duration, int screen_id) {
 	neo_transition_active = 1;
 	neo_transition_compose_pending = 1;
-	neo_transition_skip_first = 1;
+	neo_transition_first_frame = 1;
 	neo_transition_bg_ready = 0;
+	neo_transition_pill_dirty = 1;
 	neo_transition_start = now;
 	neo_transition_duration = duration;
-	neo_transition_dx = 0;
-	neo_transition_dy = 0;
-	if (direction == SLIDE_LEFT) neo_transition_dx = 1;
-	else if (direction == SLIDE_RIGHT) neo_transition_dx = -1;
-	else if (direction == SLIDE_UP) neo_transition_dy = -1;
-	else if (direction == SLIDE_DOWN) neo_transition_dy = 1;
+	Neo_transition_direction(direction, &neo_transition_dx, &neo_transition_dy);
 	neo_transition_bg = NEO_color(NEO_BG);
 	neo_transition_screen = screen_id;
 	neo_transition_top = top;
@@ -2586,12 +2584,13 @@ static void Neo_transition_draw(Uint32 now, int screen_id) {
 	// screen. Idle frames reuse that composition and only redraw the moving
 	// strip, so a scroll always lands on the frame that produced it.
 	if (neo_transition_compose_pending) {
-		GFX_clearLayers(LAYER_SCROLLTEXT);
+		if (screen_id != SCREEN_GAMELIST || !neo_transition_show_pill) {
+			GFX_clearLayers(LAYER_SCROLLTEXT);
+		}
 		GFX_clearLayers(LAYER_THUMBNAIL);
 		GFX_clearLayers(LAYER_IDK2);
 		GFX_prepareSpringTransitionLiveBase();
 		neo_transition_compose_pending = 0;
-		neo_transition_pill_dirty = 1;
 	}
 
 	if (screen_id == SCREEN_GAMELIST && neo_transition_show_pill && globalpill) {
@@ -2630,8 +2629,8 @@ static void Neo_transition_draw(Uint32 now, int screen_id) {
 	// incoming composition now (it is not visible yet), then start the spring
 	// clock so the first visible frame begins from a clean t=0 instead of
 	// inheriting the preparation time as a stutter.
-	if (neo_transition_skip_first) {
-		neo_transition_skip_first = 0;
+	if (neo_transition_first_frame) {
+		neo_transition_first_frame = 0;
 		neo_transition_start = SDL_GetTicks();
 		return;
 	}
@@ -2643,7 +2642,7 @@ static void Neo_transition_draw(Uint32 now, int screen_id) {
 	GFX_endSpringTransition(LAYER_THUMBNAIL);
 	neo_transition_active = 0;
 	neo_transition_compose_pending = 0;
-	neo_transition_skip_first = 0;
+	neo_transition_first_frame = 0;
 	neo_transition_bg_ready = 0;
 	neo_transition_page_x = 0;
 	neo_transition_page_y = 0;
@@ -2664,7 +2663,7 @@ static void Neo_transition_finish_instant(void) {
 	GFX_endSpringTransition(LAYER_THUMBNAIL);
 	neo_transition_active = 0;
 	neo_transition_compose_pending = 0;
-	neo_transition_skip_first = 0;
+	neo_transition_first_frame = 0;
 	neo_transition_bg_ready = 0;
 	neo_transition_page_x = 0;
 	neo_transition_page_y = 0;
@@ -2748,6 +2747,14 @@ static SDL_Surface* Neo_get_row_text(const char* name, int width) {
 	slot->surf = surf;
 	slot->stamp = stamp;
 	return surf;
+}
+
+static void Neo_row_text_clear(void) {
+	for (int i = 0; i < neo_row_text_count; i++) {
+		if (neo_row_text[i].surf) SDL_FreeSurface(neo_row_text[i].surf);
+		neo_row_text[i].surf = NULL;
+	}
+	neo_row_text_count = 0;
 }
 
 typedef struct { char name[64]; SDL_Surface* surf; } NeoIcon;
@@ -3086,6 +3093,22 @@ void onBackgroundLoaded(SDL_Surface* surface) {
     folderbgbmp = surface;
 	NEO_tint_background(folderbgbmp, NEO_color(NEO_BG), 165);
 	setNeedDraw(1);
+	SDL_UnlockMutex(bgMutex);
+}
+
+// Draw the current folder background into the background layer. `force`
+// redraws even when the async loader has not reported a change.
+static void Neo_refresh_background_layer(int force) {
+	SDL_LockMutex(bgMutex);
+	if (force || folderbgchanged) {
+		if (folderbgbmp) {
+			GFX_drawOnLayer(folderbgbmp, 0, 0, screen->w, screen->h, 1.0f, 0, LAYER_BACKGROUND);
+		}
+		else {
+			GFX_clearLayers(LAYER_BACKGROUND);
+		}
+		folderbgchanged = 0;
+	}
 	SDL_UnlockMutex(bgMutex);
 }
 
@@ -4125,17 +4148,15 @@ int main (int argc, char *argv[]) {
 								stack->count, neo_list_w, NEO_ROW_H);
 						}
 					}
-					// During a live transition the cart stays on the overlay:
-					// it slides with the incoming page and keeps floating,
-					// turning and popping instead of being a baked still.
-					if (transition_incoming) {
-						Neo_cart_tick(entry);
-					}
-					else if (animationdirection == ANIM_NONE || !CFG_getMenuTransitions()) {
-						Neo_cart_tick(entry);
-					}
-					else {
-						Neo_cart_overlay_hide();
+					// Live transitions drive the cart from Neo_transition_draw so
+					// it stays on the overlay and moves with the incoming page.
+					if (!transition_incoming) {
+						if (animationdirection == ANIM_NONE || !CFG_getMenuTransitions()) {
+							Neo_cart_tick(entry);
+						}
+						else {
+							Neo_cart_overlay_hide();
+						}
 					}
 					if(lastScreen==SCREEN_GAMESWITCHER) {
 						if(switcherSur) {
@@ -4163,40 +4184,24 @@ int main (int argc, char *argv[]) {
 			}
 
 			if (transition_incoming) {
-				// The background layer persists between transition frames. Draw
-				// it only when the strip is first built, not on every scroll.
-				if (!neo_transition_bg_ready || folderbgchanged) {
-					SDL_LockMutex(bgMutex);
-					if(folderbgbmp) {
-						GFX_drawOnLayer(folderbgbmp, 0, 0, screen->w, screen->h, 1.0f, 0, LAYER_BACKGROUND);
-					} else {
-						GFX_clearLayers(LAYER_BACKGROUND);
-					}
-					SDL_UnlockMutex(bgMutex);
-					folderbgchanged = 0;
-					neo_transition_bg_ready = 1;
-				}
-				neo_transition_show_pill = (currentScreen == SCREEN_GAMELIST && total > 0 &&
-					globalpill && list_show_entry_names);
-				neo_transition_pill_dirty = 1;
-				// The screen changed, so rebuild the incoming composition on
-				// this frame before the strip is drawn.
-				neo_transition_compose_pending = 1;
 				if (live_transition) {
 					int duration = CFG_getMenuTransitionDuration();
 					Neo_transition_start((Uint32)now, animationdirection, duration, currentScreen);
 					animationdirection = ANIM_NONE;
 				}
+				// The background layer persists between transition frames. Draw
+				// it only when the incoming folder changes, not on every scroll.
+				Neo_refresh_background_layer(!neo_transition_bg_ready);
+				neo_transition_bg_ready = 1;
+				neo_transition_show_pill = (currentScreen == SCREEN_GAMELIST && total > 0 &&
+					globalpill && list_show_entry_names);
+				// The screen changed, so rebuild the incoming composition on
+				// this frame before the strip is drawn.
+				neo_transition_compose_pending = 1;
 			}
 			else if(animationdirection != ANIM_NONE) {
 				if(CFG_getMenuTransitions()) {
-					SDL_LockMutex(bgMutex);
-					if(folderbgbmp) {
-						GFX_drawOnLayer(folderbgbmp, 0, 0, screen->w, screen->h, 1.0f, 0, LAYER_BACKGROUND);
-					} else {
-						GFX_clearLayers(LAYER_BACKGROUND);
-					}
-					SDL_UnlockMutex(bgMutex);
+					Neo_refresh_background_layer(1);
 					folderbgchanged = 1;
 					GFX_clearLayers(LAYER_TRANSITION);
 					// Draw the selection pill at its target position before capturing the new
@@ -4217,10 +4222,7 @@ int main (int argc, char *argv[]) {
 					GFX_clearLayers(LAYER_IDK2);
 					int dx = 0;
 					int dy = 0;
-					if (animationdirection == SLIDE_LEFT) dx = 1;
-					else if (animationdirection == SLIDE_RIGHT) dx = -1;
-					else if (animationdirection == SLIDE_UP) dy = -1;
-					else if (animationdirection == SLIDE_DOWN) dy = 1;
+					Neo_transition_direction(animationdirection, &dx, &dy);
 					int duration = CFG_getMenuTransitionDuration();
 					GFX_animateSpringTransition(dx, dy, duration, LAYER_THUMBNAIL, NEO_color(NEO_BG));
 					if (currentScreen == SCREEN_GAMELIST && top && top->entries->count > 0 &&
@@ -4234,28 +4236,10 @@ int main (int argc, char *argv[]) {
 			}
 
 			if(lastScreen == SCREEN_QUICKMENU) {
-				SDL_LockMutex(bgMutex);
-				if(folderbgchanged) {
-					if(folderbgbmp)
-						GFX_drawOnLayer(folderbgbmp,0, 0, screen->w, screen->h,1.0f,0,LAYER_BACKGROUND);
-					else {
-						GFX_clearLayers(LAYER_BACKGROUND);
-					}
-					folderbgchanged = 0;
-				}
-				SDL_UnlockMutex(bgMutex);
+				Neo_refresh_background_layer(0);
 			}
 			else if(lastScreen == SCREEN_GAMELIST) {
-				SDL_LockMutex(bgMutex);
-				if(folderbgchanged) {
-					if(folderbgbmp)
-						GFX_drawOnLayer(folderbgbmp,0, 0, screen->w, screen->h,1.0f,0,LAYER_BACKGROUND);
-					else {
-						GFX_clearLayers(LAYER_BACKGROUND);
-					}
-					folderbgchanged = 0;
-				}
-				SDL_UnlockMutex(bgMutex);
+				Neo_refresh_background_layer(0);
 				SDL_LockMutex(thumbMutex);
 				if(thumbbmp && thumbchanged) {
 					int new_w = neo_thumb_w;
@@ -4310,16 +4294,7 @@ int main (int argc, char *argv[]) {
 			Neo_transition_draw((Uint32)now, currentScreen);
 		} else if(neo_pill_bump_animating || Neo_pill_text_fading() || folderbgchanged || thumbchanged) {
 			// Selection card and background updates.
-			SDL_LockMutex(bgMutex);
-			if(folderbgchanged) {
-				if(folderbgbmp)
-					GFX_drawOnLayer(folderbgbmp,0, 0, screen->w, screen->h,1.0f,0,LAYER_BACKGROUND);
-				else {
-					GFX_clearLayers(LAYER_BACKGROUND);
-				}
-				folderbgchanged = 0;
-			}
-			SDL_UnlockMutex(bgMutex);
+			Neo_refresh_background_layer(0);
 			SDL_LockMutex(thumbMutex);
 			if(thumbbmp && thumbchanged) {
 				int img_w = thumbbmp->w;
@@ -4431,6 +4406,8 @@ int main (int argc, char *argv[]) {
 	if (neo_bg) SDL_FreeSurface(neo_bg);
 	neo_bg = NULL;
 	Neo_cart_cache_clear();
+	Neo_transition_cleanup();
+	Neo_row_text_clear();
 	PLAT_setOverlayCallback(NULL);
 
 	GFX_quit(); // Cleanup video subsystem first to stop GPU threads

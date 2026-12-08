@@ -131,7 +131,7 @@ typedef struct
 	bool clock24h;
 	bool showBatteryPercent;
 	bool showMenuAnimations;
-	int showMenuTransitions; // 0=off, 1=snappy, 2=comfy
+	int showMenuTransitions; // 0=off, 1=snappy, 2=comfy, 3=debug (3s)
 	bool darkMode;
 	bool showRecents;
 	bool showTools;
