@@ -40,7 +40,11 @@ jobs:
       - name: Get Latest Tag
         id: latest-tag
         run: |
-          echo GIT_LATEST_TAG="$(git describe --tags "$(git rev-list --tags --max-count=1)")" >>"$GITHUB_OUTPUT"
+          GIT_LATEST_TAG="$(git tag --list 'v[0-9]*' --sort=-v:refname --merged HEAD | head -1)"
+          if [ -z "$GIT_LATEST_TAG" ]; then
+            GIT_LATEST_TAG="v0.0.0"
+          fi
+          echo "GIT_LATEST_TAG=$GIT_LATEST_TAG" >> "$GITHUB_OUTPUT"
 
       - name: Compute Next Tag
         id: next-tag
@@ -189,7 +193,7 @@ jobs:
 
       - name: Attest Build Provenance
         uses: actions/attest-build-provenance@v4.2.2
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && github.event.repository.private == false
         with:
           subject-path: |
             releases/${{ env.RELEASE_NAME }}-all.zip

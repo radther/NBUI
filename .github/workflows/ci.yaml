@@ -170,7 +170,7 @@ jobs:
 
       - name: Attest Build Provenance
         uses: actions/attest-build-provenance@v4.2.2
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && github.event.repository.private == false
         with:
           subject-path: |
             releases/${{ env.RELEASE_NAME }}-all.zip

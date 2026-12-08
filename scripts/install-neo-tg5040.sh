@@ -22,7 +22,7 @@ if [ "$current" = "$EXPECTED" ]; then
 fi
 
 # Keep a final data snapshot next to the earlier backups.
-BK=/Users/toomosin/Developer/NextUI-backups/20261130-neo-ui-v2
+BK=${NEO_BACKUP_DIR:-$HOME/NextUI-backups/20261130-neo-ui-v2}
 mkdir -p "$BK"
 adb shell 'cd /mnt/SDCARD && find Roms Saves -type f | sort' > "$BK/files-before.txt"
 adb shell 'cd /mnt/SDCARD && find Saves -type f -exec sha256sum {} + 2>/dev/null' > "$BK/saves-before.sha256"

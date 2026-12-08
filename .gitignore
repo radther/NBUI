@@ -49,3 +49,6 @@ CLAUDE.md
 
 # local UI test SD card
 .ui-sd/
+
+# ScreenScraper credentials live on the SD card, never in the repo
+**/screenscraper.txt
