@@ -659,11 +659,11 @@ SDL_Surface* PLAT_initVideo(void) {
 	// The top-layer 3D cart is drawn directly to the default framebuffer, so
 	// MSAA here removes its jagged silhouette without changing the rest of UI.
 	SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 1);
-	SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 8);
+	SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 4);
 
 	vid.window   = SDL_CreateWindow("", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, w,h, SDL_WINDOW_OPENGL|SDL_WINDOW_SHOWN);
 	if (!vid.window) {
-		// Some GL stacks do not expose an 8x visual. Try 2x before disabling
+		// Some GL stacks do not expose a 4x visual. Try 2x before disabling
 		// MSAA entirely so the cart still gets some edge smoothing.
 		SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 2);
 		vid.window = SDL_CreateWindow("", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, w,h, SDL_WINDOW_OPENGL|SDL_WINDOW_SHOWN);
