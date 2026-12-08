@@ -1957,7 +1957,6 @@ static const char* Neo_short_action(const char* name) {
 // Cached 3D cartridge art for the game list
 
 #define NEO_CART_CACHE_MAX 6
-#define NEO_CART_SETTLE_MS 200
 // Match the selected-row pop exactly: 160 ms, 4 px * scale, sin(pi*t).
 #define NEO_SELECT_BUMP_MS 160
 #define NEO_SELECT_BUMP_PX 4
@@ -2338,7 +2337,6 @@ static Uint32 neo_cart_yaw_epoch = 0;
 static Uint32 neo_cart_bump_start = 0;
 static int neo_cart_bump_dir = 0;
 static int neo_cart_bump_active = 0;
-static Uint32 neo_cart_change_time = 0;
 static int neo_cart_last_row = -1;
 static int neo_cart_last_start = -1;
 
@@ -2349,7 +2347,6 @@ static void Neo_cart_overlay_hide(void) {
 	neo_cart_bump_active = 0;
 	neo_cart_bump_dir = 0;
 	neo_cart_bump_start = 0;
-	neo_cart_change_time = 0;
 	neo_cart_last_row = -1;
 	neo_cart_last_start = -1;
 	neo_cart_float_epoch = SDL_GetTicks();
@@ -2391,18 +2388,11 @@ static void Neo_cart_tick(Entry* entry) {
 	int target_h = (int)(screen->h * 0.62);
 	Uint32 now = SDL_GetTicks();
 	int changed = neo_cart_current_path[0] && strcmp(neo_cart_current_path, identity) != 0;
-	int first = (neo_cart_overlay_cart == NULL);
-	if (changed || !neo_cart_change_time) neo_cart_change_time = now;
 
-	// Decode on the worker and keep the previous cart visible until the
-	// settled selection's art is ready. The short settle delay keeps PNG
-	// decodes out of rapid scroll bursts. Even the first cart is async so
-	// entering a folder never stalls on image decode.
-	int should_load = first ||
-		(!changed && (Uint32)(now - neo_cart_change_time) >= NEO_CART_SETTLE_MS);
-	NeoCartCacheEntry* cart = should_load
-		? Neo_get_cart_entry(entry, target_w, target_h)
-		: NULL;
+	// Resolve the selected cart immediately: cached art swaps on this frame,
+	// while uncached art is decoded on the worker and the previous cart stays
+	// visible until the result arrives.
+	NeoCartCacheEntry* cart = Neo_get_cart_entry(entry, target_w, target_h);
 	NeoCartCacheEntry* visual = cart;
 	if (!visual && neo_cart_overlay_cart && neo_cart_overlay_visible) {
 		visual = neo_cart_overlay_cart;
