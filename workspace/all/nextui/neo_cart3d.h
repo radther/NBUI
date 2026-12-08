@@ -4,7 +4,7 @@
 #include "sdl.h"
 #include <stdint.h>
 
-#define NEO_CART_OUTLINE_MAX 64
+#define NEO_CART_OUTLINE_MAX 128
 
 typedef struct {
 	SDL_Surface* art;      // ARGB8888 artwork, owned by the caller

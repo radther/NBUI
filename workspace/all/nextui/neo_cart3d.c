@@ -18,7 +18,14 @@
 
 #define NEO_CART_CAM_Z 4.6f
 #define NEO_CART_DEPTH 0.10f
-#define NEO_CART_OUTLINE_ROWS 20
+// Scanline samples used to rebuild the artwork silhouette. More rows give the
+// extruded sides a smoother outline on rounded shells (PSP UMD, SNES corners)
+// while the front face still uses the full-resolution photo.
+#define NEO_CART_OUTLINE_ROWS 64
+
+#if (NEO_CART_OUTLINE_ROWS * 2 - 2) > NEO_CART_OUTLINE_MAX
+#error "NEO_CART_OUTLINE_ROWS does not fit in NEO_CART_OUTLINE_MAX"
+#endif
 
 #define ARGB(a, r, g, b) \
 	((uint32_t)(((uint32_t)(a) << 24) | ((uint32_t)(r) << 16) | ((uint32_t)(g) << 8) | (uint32_t)(b)))
