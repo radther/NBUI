@@ -131,7 +131,7 @@ typedef struct
 	bool clock24h;
 	bool showBatteryPercent;
 	bool showMenuAnimations;
-	int showMenuTransitions; // 0=off, 1=snappy, 2=comfy
+	int showMenuTransitions; // 0=off, 1=snappy, 2=comfy, 3=debug (3s)
 	bool darkMode;
 	bool showRecents;
 	bool showTools;
@@ -199,6 +199,7 @@ typedef struct
 #define TRANSITION_OFF    0
 #define TRANSITION_SNAPPY 1
 #define TRANSITION_COMFY  2
+#define TRANSITION_DEBUG  3 // extra-slow timing for testing/debugging
 
 #define CFG_DEFAULT_FONT_FILE "font1.ttf"  // Next
 #define CFG_DEFAULT_FONT_STYLE 0x01 // TTF_STYLE_BOLD (MinUI default)
@@ -276,8 +277,9 @@ typedef struct
 #define CFG_DEFAULT_RA_ACHIEVEMENT_SORT_ORDER RA_SORT_UNLOCKED_FIRST
 
 // Transition animation parameters (fixed per mode)
-#define TRANSITION_SNAPPY_DURATION  150
-#define TRANSITION_COMFY_DURATION   250
+#define TRANSITION_SNAPPY_DURATION  170
+#define TRANSITION_COMFY_DURATION   240
+#define TRANSITION_DEBUG_DURATION   3000
 #define TRANSITION_CURVE            1   // ANIM_EASE_OUT
 #define TRANSITION_INTENSITY        3
 
@@ -345,9 +347,12 @@ void CFG_setShowBatteryPercent(bool show);
 // Show/hide menu animations in main menu.
 bool CFG_getMenuAnimations(void);
 void CFG_setMenuAnimations(bool show);
-// Menu transition mode: TRANSITION_OFF, TRANSITION_SNAPPY, TRANSITION_COMFY.
+// Menu transition mode: TRANSITION_OFF, TRANSITION_SNAPPY, TRANSITION_COMFY,
+// TRANSITION_DEBUG.
 int CFG_getMenuTransitions(void);
 void CFG_setMenuTransitions(int mode);
+// Duration in ms for the current menu transition mode.
+int CFG_getMenuTransitionDuration(void);
 // Use the dark Neo palette across the UI.
 bool CFG_getDarkMode(void);
 void CFG_setDarkMode(bool dark);

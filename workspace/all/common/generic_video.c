@@ -655,8 +655,25 @@ SDL_Surface* PLAT_initVideo(void) {
 	SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY,"1");
 	SDL_SetHint(SDL_HINT_RENDER_DRIVER,"opengl");
 	SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION,"1");
+	// The UI composites through layer textures, which are not multisampled.
+	// The top-layer 3D cart is drawn directly to the default framebuffer, so
+	// MSAA here removes its jagged silhouette without changing the rest of UI.
+	SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 1);
+	SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 4);
 
 	vid.window   = SDL_CreateWindow("", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, w,h, SDL_WINDOW_OPENGL|SDL_WINDOW_SHOWN);
+	if (!vid.window) {
+		// Some GL stacks do not expose a 4x visual. Try 2x before disabling
+		// MSAA entirely so the cart still gets some edge smoothing.
+		SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 2);
+		vid.window = SDL_CreateWindow("", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, w,h, SDL_WINDOW_OPENGL|SDL_WINDOW_SHOWN);
+	}
+	if (!vid.window) {
+		// Fall back cleanly on stacks with no matching multisampled visual.
+		SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 0);
+		SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 0);
+		vid.window = SDL_CreateWindow("", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, w,h, SDL_WINDOW_OPENGL|SDL_WINDOW_SHOWN);
+	}
 	if (!vid.window) {
 		LOG_error("SDL_CreateWindow failed: %s\n", SDL_GetError());
 		exit(1);
@@ -694,6 +711,9 @@ SDL_Surface* PLAT_initVideo(void) {
 	}
 	SDL_GL_MakeCurrent(vid.window, vid.gl_context);
 	glViewport(0, 0, w, h);
+	int msaa_samples = 0;
+	SDL_GL_GetAttribute(SDL_GL_MULTISAMPLESAMPLES, &msaa_samples);
+	LOG_info("MSAA samples: %d\n", msaa_samples);
 
 	vid.stream_layer1 = SDL_CreateTexture(vid.renderer,SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, w,h);
 	vid.target_layer1 = SDL_CreateTexture(vid.renderer,SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET , w,h);
@@ -1206,6 +1226,70 @@ void PLAT_drawOnLayer(SDL_Surface *inputSurface, int x, int y, int w, int h, flo
 }
 
 
+SDL_Texture* PLAT_createTextureFromSurface(SDL_Surface* surface) {
+	if (!surface || !vid.renderer) return NULL;
+	SDL_Texture* texture = SDL_CreateTexture(vid.renderer, SDL_PIXELFORMAT_ARGB8888,
+		SDL_TEXTUREACCESS_STATIC, surface->w, surface->h);
+	if (!texture) return NULL;
+	if (SDL_UpdateTexture(texture, NULL, surface->pixels, surface->pitch) != 0) {
+		SDL_DestroyTexture(texture);
+		return NULL;
+	}
+	SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
+	return texture;
+}
+
+void PLAT_destroyTexture(SDL_Texture* texture) {
+	if (texture) SDL_DestroyTexture(texture);
+}
+
+static void PLAT_setLayerTarget(int layer) {
+	switch (layer) {
+		case 1: SDL_SetRenderTarget(vid.renderer, vid.target_layer1); break;
+		case 2: SDL_SetRenderTarget(vid.renderer, vid.target_layer2); break;
+		case 3: SDL_SetRenderTarget(vid.renderer, vid.target_layer3); break;
+		case 4: SDL_SetRenderTarget(vid.renderer, vid.target_layer4); break;
+		case 5: SDL_SetRenderTarget(vid.renderer, vid.target_layer5); break;
+		default: SDL_SetRenderTarget(vid.renderer, vid.target_layer1); break;
+	}
+}
+
+void PLAT_clearLayer(int layer) {
+	if (!vid.renderer) return;
+	PLAT_setLayerTarget(layer);
+	SDL_RenderClear(vid.renderer);
+	SDL_SetRenderTarget(vid.renderer, NULL);
+}
+
+void PLAT_drawTextureOnLayer(SDL_Texture* texture, int x, int y, int w, int h, double angle, Uint8 alpha, int layer) {
+	if (!texture || !vid.renderer) return;
+	PLAT_setLayerTarget(layer);
+	SDL_SetTextureAlphaMod(texture, alpha);
+	SDL_Rect dst = {x, y, w, h};
+	SDL_RenderCopyEx(vid.renderer, texture, NULL, &dst, angle, NULL, SDL_FLIP_NONE);
+	SDL_SetRenderTarget(vid.renderer, NULL);
+}
+
+void PLAT_drawGeometryOnLayer(SDL_Texture* texture, const SDL_Vertex* vertices, int count, int layer) {
+	if (!vertices || count <= 0 || !vid.renderer) return;
+	PLAT_setLayerTarget(layer);
+	SDL_SetRenderDrawBlendMode(vid.renderer, SDL_BLENDMODE_BLEND);
+	SDL_RenderGeometry(vid.renderer, texture, vertices, count, NULL, 0);
+	SDL_SetRenderTarget(vid.renderer, NULL);
+}
+
+void PLAT_drawGeometryOnScreen(SDL_Texture* texture, const SDL_Vertex* vertices, int count) {
+	if (!vertices || count <= 0 || !vid.renderer) return;
+	SDL_SetRenderTarget(vid.renderer, NULL);
+	SDL_SetRenderDrawBlendMode(vid.renderer, SDL_BLENDMODE_BLEND);
+	SDL_RenderGeometry(vid.renderer, texture, vertices, count, NULL, 0);
+}
+
+static PLAT_OverlayCallback overlay_callback = NULL;
+void PLAT_setOverlayCallback(PLAT_OverlayCallback callback) {
+	overlay_callback = callback;
+}
+
 void PLAT_animateSurface(
 	SDL_Surface *inputSurface,
 	int x, int y,
@@ -1357,6 +1441,14 @@ void PLAT_scrollTextTexture(
 }
 
 
+// The overlay (3D cartridge) must be composited on top of every UI frame,
+// including the frames that upload a freshly redrawn screen. Otherwise the
+// cart blinks out for a frame whenever the list selection animation repaints.
+static void presentWithOverlay(void) {
+	if (overlay_callback) overlay_callback();
+	SDL_RenderPresent(vid.renderer);
+}
+
 // super fast without update_texture to draw screen
 void PLAT_GPU_Flip() {
 	SDL_RenderClear(vid.renderer);
@@ -1366,7 +1458,7 @@ void PLAT_GPU_Flip() {
 	SDL_RenderCopy(vid.renderer, vid.target_layer3, NULL, NULL);
 	SDL_RenderCopy(vid.renderer, vid.target_layer4, NULL, NULL);
 	SDL_RenderCopy(vid.renderer, vid.target_layer5, NULL, NULL);
-	SDL_RenderPresent(vid.renderer);
+	presentWithOverlay();
 }
 
 int PLAT_captureScreenshot(SDL_Surface* out) {
@@ -1605,60 +1697,118 @@ void PLAT_prepareSpringTransition(void) {
 	spring_new_ready = 1;
 }
 
+static SDL_Texture* spring_target_for_layer(int layer) {
+	switch (layer) {
+		case 1: return vid.target_layer1;
+		case 2: return vid.target_layer2;
+		case 3: return vid.target_layer3;
+		case 4: return vid.target_layer4;
+		case 5: return vid.target_layer5;
+		default: return vid.target_layer3;
+	}
+}
+
+// Offset of the incoming page at a given spring progress. The live overlays
+// (selection pill and 3D cartridge) use the same offset as the composed page.
+void PLAT_springTransitionOffset(float progress, int dx, int dy, int* out_x, int* out_y) {
+	int x = 0, y = 0;
+	if (vid.screen) {
+		if (progress < 0.0f) progress = 0.0f;
+		if (progress > 1.0f) progress = 1.0f;
+		float e = spring_ease(progress);
+		x = (int)((1.0f - e) * dx * vid.screen->w);
+		y = (int)((1.0f - e) * dy * vid.screen->h);
+	}
+	if (out_x) *out_x = x;
+	if (out_y) *out_y = y;
+}
+
+// Build the incoming base page used by live transitions. Only the background
+// and the freshly rendered screen are composed; the pill layer stays live and
+// the cartridge is an overlay. This avoids copying five unneeded layers on
+// every list scroll.
+void PLAT_prepareSpringTransitionLiveBase(void) {
+	if (!spring_old_tex || !spring_new_tex || !vid.renderer || !vid.screen) return;
+	resizeVideo(device_width, device_height, FIXED_PITCH);
+	SDL_UpdateTexture(vid.stream_layer1, NULL, vid.screen->pixels, vid.screen->pitch);
+	SDL_SetRenderTarget(vid.renderer, spring_new_tex);
+	SDL_SetRenderDrawColor(vid.renderer, 0, 0, 0, 255);
+	SDL_RenderClear(vid.renderer);
+	SDL_RenderCopy(vid.renderer, vid.target_layer1, NULL, NULL);
+	SDL_RenderCopy(vid.renderer, vid.stream_layer1, NULL, NULL);
+	SDL_SetRenderTarget(vid.renderer, NULL);
+	spring_new_ready = 1;
+}
+
+void PLAT_drawSpringTransition(float progress, int dx, int dy, int layer, uint32_t bg) {
+	if (!spring_old_tex || !spring_new_tex || !spring_new_ready || !vid.renderer || !vid.screen) return;
+	SDL_Texture* target = spring_target_for_layer(layer);
+	if (!target) return;
+	if (progress < 0.0f) progress = 0.0f;
+	if (progress > 1.0f) progress = 1.0f;
+
+	int w = vid.screen->w;
+	int h = vid.screen->h;
+	float e = spring_ease(progress);
+
+	SDL_SetRenderTarget(vid.renderer, target);
+	SDL_SetRenderDrawColor(vid.renderer, 0, 0, 0, 0);
+	SDL_RenderClear(vid.renderer);
+	render_color(vid.renderer, bg);
+	SDL_RenderFillRect(vid.renderer, NULL);
+
+	// One wide strip: the outgoing and incoming screens stay adjacent and move
+	// together. dx/dy select the axis and pan direction.
+	int ox = (int)(-dx * e * w);
+	int oy = (int)(-dy * e * h);
+	SDL_Rect oldDst = {ox, oy, w, h};
+	SDL_RenderCopy(vid.renderer, spring_old_tex, NULL, &oldDst);
+	SDL_Rect newDst = {ox + dx * w, oy + dy * h, w, h};
+	SDL_RenderCopy(vid.renderer, spring_new_tex, NULL, &newDst);
+	// Live incoming overlays (selection pill, etc.) move with the incoming
+	// page. They are drawn here and then skipped by PLAT_GPU_Flip so they do
+	// not also appear fixed at their final screen position.
+	SDL_RenderCopy(vid.renderer, vid.target_layer4, NULL, &newDst);
+	SDL_RenderCopy(vid.renderer, vid.target_layer5, NULL, &newDst);
+
+	SDL_SetRenderTarget(vid.renderer, NULL);
+	SDL_SetRenderDrawColor(vid.renderer, 0, 0, 0, 255);
+	SDL_RenderClear(vid.renderer);
+	SDL_RenderCopy(vid.renderer, target, NULL, NULL);
+	presentWithOverlay();
+}
+
+void PLAT_endSpringTransition(int layer) {
+	if (!vid.renderer) return;
+	SDL_Texture* target = spring_target_for_layer(layer);
+	if (target) {
+		SDL_SetRenderTarget(vid.renderer, target);
+		SDL_SetRenderDrawColor(vid.renderer, 0, 0, 0, 0);
+		SDL_RenderClear(vid.renderer);
+		SDL_SetRenderTarget(vid.renderer, NULL);
+	}
+	spring_new_ready = 0;
+}
+
 void PLAT_animateSpringTransition(int dx, int dy, int duration_ms, int layer, uint32_t bg) {
 	if (!spring_old_tex || !spring_new_tex || !spring_new_ready || !vid.renderer || !vid.screen) return;
 	if (dx == 0 && dy == 0) return;
-
-	SDL_Texture* target = NULL;
-	switch (layer) {
-		case 1: target = vid.target_layer1; break;
-		case 2: target = vid.target_layer2; break;
-		case 3: target = vid.target_layer3; break;
-		case 4: target = vid.target_layer4; break;
-		case 5: target = vid.target_layer5; break;
-		default: target = vid.target_layer3; break;
-	}
-	if (!target) return;
+	if (!spring_target_for_layer(layer)) return;
 
 	const int fps = 60;
 	const int frame_delay = 1000 / fps;
 	int total_frames = duration_ms / frame_delay;
 	if (total_frames < 2) total_frames = 2;
 
-	int w = vid.screen->w;
-	int h = vid.screen->h;
-
 	for (int frame = 0; frame <= total_frames; frame++) {
 		Uint32 frame_start = SDL_GetTicks();
 		float t = (float)frame / (float)total_frames;
-		float e = spring_ease(t);
-
-		SDL_SetRenderTarget(vid.renderer, target);
-		SDL_SetRenderDrawColor(vid.renderer, 0, 0, 0, 0);
-		SDL_RenderClear(vid.renderer);
-		render_color(vid.renderer, bg);
-		SDL_RenderFillRect(vid.renderer, NULL);
-
-		// One wide strip: the outgoing and incoming screens stay adjacent and
-		// move together. dx/dy select the axis and pan direction.
-		int ox = (int)(-dx * e * w);
-		int oy = (int)(-dy * e * h);
-		SDL_Rect oldDst = {ox, oy, w, h};
-		SDL_RenderCopy(vid.renderer, spring_old_tex, NULL, &oldDst);
-		SDL_Rect newDst = {ox + dx * w, oy + dy * h, w, h};
-		SDL_RenderCopy(vid.renderer, spring_new_tex, NULL, &newDst);
-
-		SDL_SetRenderTarget(vid.renderer, NULL);
-		PLAT_GPU_Flip();
+		PLAT_drawSpringTransition(t, dx, dy, layer, bg);
 		Uint32 elapsed = SDL_GetTicks() - frame_start;
 		if (elapsed < (Uint32)frame_delay) SDL_Delay(frame_delay - elapsed);
 	}
 
-	SDL_SetRenderTarget(vid.renderer, target);
-	SDL_SetRenderDrawColor(vid.renderer, 0, 0, 0, 0);
-	SDL_RenderClear(vid.renderer);
-	SDL_SetRenderTarget(vid.renderer, NULL);
-	spring_new_ready = 0;
+	PLAT_endSpringTransition(layer);
 }
 
 static float anim_ease(float t, int easing, float intensity) {
@@ -1875,7 +2025,7 @@ void PLAT_flip(SDL_Surface* IGNORED, int ignored) {
 		SDL_RenderCopy(vid.renderer, vid.target_layer3, NULL, NULL);
 		SDL_RenderCopy(vid.renderer, vid.target_layer4, NULL, NULL);
 		SDL_RenderCopy(vid.renderer, vid.target_layer5, NULL, NULL);
-        SDL_RenderPresent(vid.renderer);
+        presentWithOverlay();
         return;
     }
 
@@ -1891,7 +2041,7 @@ void PLAT_flip(SDL_Surface* IGNORED, int ignored) {
         SDL_RenderCopy(vid.renderer, vid.target_layer3, NULL, NULL);
         SDL_RenderCopy(vid.renderer, vid.target_layer4, NULL, NULL);
         SDL_RenderCopy(vid.renderer, vid.target_layer5, NULL, NULL);
-        SDL_RenderPresent(vid.renderer);
+        presentWithOverlay();
         return;
     }
 
@@ -1921,7 +2071,7 @@ void PLAT_flip(SDL_Surface* IGNORED, int ignored) {
 
     SDL_RenderCopy(vid.renderer, target, src_rect, dst_rect);
 
-    SDL_RenderPresent(vid.renderer);
+    presentWithOverlay();
     vid.blit = NULL;
 }
 

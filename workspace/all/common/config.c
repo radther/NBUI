@@ -845,6 +845,16 @@ void CFG_setMenuTransitions(int mode)
     CFG_sync();
 }
 
+int CFG_getMenuTransitionDuration(void)
+{
+    switch (settings.showMenuTransitions) {
+        case TRANSITION_COMFY: return TRANSITION_COMFY_DURATION;
+        case TRANSITION_DEBUG: return TRANSITION_DEBUG_DURATION;
+        case TRANSITION_SNAPPY:
+        default: return TRANSITION_SNAPPY_DURATION;
+    }
+}
+
 bool CFG_getDarkMode(void)
 {
     return settings.darkMode;

@@ -150,8 +150,8 @@ static const std::vector<std::any> progress_duration_values = {0, 1, 2, 3, 4, 5}
 static const std::vector<std::string> progress_duration_labels = {"Off", "1s", "2s", "3s", "4s", "5s"};
 
 // Menu transition mode options
-static const std::vector<std::any>    transition_mode_values = {(int)TRANSITION_OFF, (int)TRANSITION_SNAPPY, (int)TRANSITION_COMFY};
-static const std::vector<std::string> transition_mode_labels = {"Off", "Snappy", "Comfy"};
+static const std::vector<std::any>    transition_mode_values = {(int)TRANSITION_OFF, (int)TRANSITION_SNAPPY, (int)TRANSITION_COMFY, (int)TRANSITION_DEBUG};
+static const std::vector<std::string> transition_mode_labels = {"Off", "Snappy", "Comfy", "Debug (3s)"};
 
 // Game switcher curtain opacity options (0-100)
 static const std::vector<std::any>    curtain_opacity_values = {0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100};

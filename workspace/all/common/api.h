@@ -333,6 +333,10 @@ SDL_Surface* GFX_init(int mode);
 #define GFX_beginSpringTransition PLAT_beginSpringTransition //(void)
 #define GFX_prepareSpringTransition PLAT_prepareSpringTransition //(void)
 #define GFX_animateSpringTransition PLAT_animateSpringTransition //(int dx, int dy, int duration, int layer, bg)
+#define GFX_drawSpringTransition PLAT_drawSpringTransition //(float progress, int dx, int dy, int layer, bg)
+#define GFX_endSpringTransition PLAT_endSpringTransition //(int layer)
+#define GFX_springTransitionOffset PLAT_springTransitionOffset //(float progress, int dx, int dy, int* x, int* y)
+#define GFX_prepareSpringTransitionLiveBase PLAT_prepareSpringTransitionLiveBase //(void)
 #define GFX_textShouldScroll PLAT_textShouldScroll // (TTF_Font* font, const char* in_name,int max_width, SDL_mutex* fontMutex);
 #define GFX_resetScrollText PLAT_resetScrollText // (void);
 #define GFX_scrollTextTexture PLAT_scrollTextTexture // (TTF_Font* font, const char* in_name,int x, int y, int w, int h, SDL_Color color, float transparency, SDL_mutex* fontMutex);
@@ -685,6 +689,14 @@ void PLAT_setOverlay(const char* filename, const char* tag);
 void PLAT_setOffsetX(int x);
 void PLAT_setOffsetY(int y);
 void PLAT_drawOnLayer(SDL_Surface *inputSurface, int x, int y, int w, int h, float brightness, bool maintainAspectRatio,int layer);
+SDL_Texture* PLAT_createTextureFromSurface(SDL_Surface* surface);
+void PLAT_destroyTexture(SDL_Texture* texture);
+void PLAT_drawTextureOnLayer(SDL_Texture* texture, int x, int y, int w, int h, double angle, Uint8 alpha, int layer);
+void PLAT_drawGeometryOnLayer(SDL_Texture* texture, const SDL_Vertex* vertices, int count, int layer);
+void PLAT_drawGeometryOnScreen(SDL_Texture* texture, const SDL_Vertex* vertices, int count);
+typedef void (*PLAT_OverlayCallback)(void);
+void PLAT_setOverlayCallback(PLAT_OverlayCallback callback);
+void PLAT_clearLayer(int layer);
 void PLAT_clearLayers(int layer);
 SDL_Surface* PLAT_captureRendererToSurface();
 
@@ -722,6 +734,10 @@ void PLAT_animateAndFadeSurface(
 void PLAT_beginSpringTransition(void);
 void PLAT_prepareSpringTransition(void);
 void PLAT_animateSpringTransition(int dx, int dy, int duration_ms, int layer, uint32_t bg);
+void PLAT_drawSpringTransition(float progress, int dx, int dy, int layer, uint32_t bg);
+void PLAT_endSpringTransition(int layer);
+void PLAT_springTransitionOffset(float progress, int dx, int dy, int* out_x, int* out_y);
+void PLAT_prepareSpringTransitionLiveBase(void);
 
 void PLAT_animateSurfaceOpacity(SDL_Surface *inputSurface, int x, int y, int w, int h,
 	int start_opacity, int target_opacity, int duration_ms, int layer);

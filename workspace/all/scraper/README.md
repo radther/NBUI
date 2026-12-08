@@ -60,6 +60,13 @@ Do not commit this file. A different location can be passed with
 
 ## Usage
 
+On the Brick, launch **Tools → Scraper**. The tool lists the ROM folders on
+the card, shows Wi-Fi and credential status, and streams the backend's progress
+into a Neo-styled screen. Choose **All systems** or one system, press A, and
+press B to stop a running scrape.
+
+The same backend can still be run over adb:
+
 ```sh
 scraper.elf                        # all mapped systems
 scraper.elf --system GBA           # one folder or suffix
@@ -75,6 +82,14 @@ On the Brick the release copies the binary to
 ```sh
 adb shell /.system/tg5040/bin/scraper.elf --system GBA
 ```
+
+The device must be online before running a real scrape. The scraper uses the
+same curl/DNS path as the rest of NextUI; if Wi-Fi is disconnected it reports
+`HTTP -1`. `--dry-run` still works offline and is a quick check that the
+credentials file and folder mappings are correct.
+
+Credentials for the current device are at
+`/.userdata/shared/screenscraper.txt`; they are not part of the release.
 
 ## Limitations / next steps
 
