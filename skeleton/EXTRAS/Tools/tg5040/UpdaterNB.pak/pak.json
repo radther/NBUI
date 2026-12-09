@@ -1,0 +1,18 @@
+{
+  "name": "UpdaterNB",
+  "version": "0.2.0",
+  "type": "TOOL",
+  "description": "Update NBUI over-the-air!",
+  "author": "NBUI",
+  "repo_url": "https://github.com/radther/NBUI",
+  "release_filename": "UpdaterNB.pakz",
+  "platforms": [
+    "tg5040", "tg5050", "h700"
+  ],
+  "changelog": {
+    "0.2.0": "Rebuilt on the shared Neo menu UI with base and full update options.",
+    "0.1.0": "NBUI-styled updater using the radther/NBUI release feed."
+  },
+  "update_ignore": [],
+  "launch": "launch.sh"
+}

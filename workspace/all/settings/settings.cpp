@@ -13,6 +13,7 @@ extern "C"
 
 #include <csignal>
 #include <cstdlib>
+#include <cstring>
 #include <dirent.h>
 #include <fstream>
 #include <memory>
@@ -28,6 +29,7 @@ extern "C"
 #include "colorpickermenu.hpp"
 #include "palettemenu.hpp"
 #include "fnbuttonmenu.hpp"
+#include "otamenu.hpp"
 
 #define BUSYBOX_STOCK_VERSION "1.27.2"
 
@@ -395,6 +397,95 @@ namespace {
         Platform m_platform = UnknownPlatform;
     };
 }
+
+// Standalone UpdaterNB entry point. It reuses the Settings app shell, the shared
+// Neo menu drawing and the same OTA menu that lives behind About, but points at
+// the NBUI release feed. The pak ships its own copy of this binary, so it keeps
+// working after switching the firmware back to upstream NextUI.
+static void runUpdaterMode(Context &ctx, SDL_Surface *neo_bg)
+{
+    auto *menu = new OTA::Menu();
+
+    SDL_Rect listRect = {SCALE1(PADDING), NEO_LIST_TOP, ctx.screen->w - SCALE1(PADDING * 2),
+                         ctx.screen->h - NEO_LIST_TOP - SCALE1(PADDING + PILL_SIZE) - SCALE1(8)};
+    SDL_Rect titleRect = {0, 0, 0, 0};
+    menu->performLayout(listRect);
+
+    // Draw once before the blocking fetch so MenuList has an overlay surface to
+    // paint the "Checking for updates..." message onto.
+    GFX_startFrame();
+    GFX_clear(ctx.screen);
+    NEO_fill(ctx.screen, (SDL_Rect){0, 0, ctx.screen->w, ctx.screen->h}, NEO_color(NEO_BG));
+    NEO_blit_background(ctx.screen, neo_bg);
+    NEO_header(ctx.screen, "NBUI / UPDATER", "UPDATE", ctx.screen->w - SCALE1(PADDING) - SCALE1(12));
+    menu->draw(ctx.screen, listRect, titleRect);
+    GFX_flip(ctx.screen);
+
+    std::string error;
+    if (!menu->refresh(error) && !error.empty())
+        MenuList::showOverlay(error, OverlayDismissMode::DismissOnA);
+
+    int was_online = PWR_isOnline();
+    int had_bt = PLAT_btIsConnected();
+
+    while (!appQuit)
+    {
+        GFX_startFrame();
+        PAD_poll();
+
+        menu->handleInput(ctx.dirty, appQuit);
+
+        PWR_update(&ctx.dirty, &ctx.show_setting, nullptr, nullptr);
+
+        int is_online = PWR_isOnline();
+        if (was_online != is_online)
+            ctx.dirty = 1;
+        was_online = is_online;
+
+        int has_bt = PLAT_btIsConnected();
+        if (had_bt != has_bt)
+            ctx.dirty = 1;
+        had_bt = has_bt;
+
+        if (ctx.dirty)
+        {
+            GFX_clear(ctx.screen);
+            NEO_fill(ctx.screen, (SDL_Rect){0, 0, ctx.screen->w, ctx.screen->h}, NEO_color(NEO_BG));
+            NEO_blit_background(ctx.screen, neo_bg);
+
+            int ow = NEO_blitHardwareGroup(ctx.screen, ctx.show_setting);
+            int max_width = ctx.screen->w - SCALE1(PADDING * 2) - ow;
+
+            NEO_header(ctx.screen, "NBUI / UPDATER", "UPDATE", ctx.screen->w - SCALE1(PADDING) - ow - SCALE1(12));
+            titleRect = {SCALE1(PADDING), SCALE1(PADDING), max_width, SCALE1(PILL_SIZE)};
+
+            if (ctx.show_setting && !GetHDMI())
+                NEO_blitHardwareHints(ctx.screen, ctx.show_setting);
+            else
+            {
+                char *leftHints[] = {(char *)("MENU"), (char *)("SLEEP"), NULL};
+                NEO_blitButtonGroup(leftHints, 0, ctx.screen, 0);
+            }
+            char *rightHints[] = {(char *)("B"), (char *)("BACK"), (char *)("A"), (char *)("OKAY"), NULL};
+            NEO_blitButtonGroup(rightHints, 1, ctx.screen, 1);
+
+            menu->draw(ctx.screen, listRect, titleRect);
+
+            GFX_flip(ctx.screen);
+            ctx.dirty = 0;
+            if (menu->animating())
+                ctx.dirty = 1;
+        }
+        else
+            GFX_sync();
+
+        if (GFX_hdmiChanged())
+            appQuit = true;
+    }
+
+    delete menu;
+}
+
 int main(int argc, char *argv[])
 {
     try
@@ -421,6 +512,20 @@ int main(int argc, char *argv[])
 
         signal(SIGINT, sigHandler);
         signal(SIGTERM, sigHandler);
+
+        const bool updaterMode = argc > 1 && strcmp(argv[1], "--updaternb") == 0;
+        if (updaterMode)
+        {
+            runUpdaterMode(ctx, neo_bg);
+
+            QuitSettings();
+            PWR_quit();
+            PAD_quit();
+            BT_quit();
+            if (neo_bg) SDL_FreeSurface(neo_bg);
+            GFX_quit();
+            return EXIT_SUCCESS;
+        }
 
         char timezones[MAX_TIMEZONES][MAX_TZ_LENGTH];
         int tz_count = 0;

@@ -134,7 +134,11 @@ enum class OverlayDismissMode
 {
     None,
     DismissOnA,
-    DismissOnB
+    DismissOnB,
+    // Caller runs its own input loop and reads A (accept) / B (return)
+    AcceptOrReturn,
+    // Caller runs its own input loop and reads B (cancel), only shows the hint
+    CancelHint
 };
 
 class AbstractMenuItem;

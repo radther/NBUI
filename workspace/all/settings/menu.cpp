@@ -1005,6 +1005,12 @@ static void drawOverlayLocal(SDL_Surface* screen) {
         } else if (overlayDismissMode == OverlayDismissMode::DismissOnA) {
             char *hints[] = {(char *)("A"), (char *)("OK"), NULL};
             GFX_blitButtonGroup(hints, 1, screen, 1);
+        } else if (overlayDismissMode == OverlayDismissMode::CancelHint) {
+            char *hints[] = {(char *)("B"), (char *)("CANCEL"), NULL};
+            GFX_blitButtonGroup(hints, 1, screen, 1);
+        } else if (overlayDismissMode == OverlayDismissMode::AcceptOrReturn) {
+            char *hints[] = {(char *)("A"), (char *)("OK"), (char *)("B"), (char *)("BACK"), NULL};
+            GFX_blitButtonGroup(hints, 1, screen, 1);
         }
     }
 }

@@ -105,6 +105,7 @@ endif
 	cp ./workspace/all/clock/build/$(PLATFORM)/clock.elf ./build/EXTRAS/Tools/$(PLATFORM)/Clock.pak/
 	cp ./workspace/all/minput/build/$(PLATFORM)/minput.elf ./build/EXTRAS/Tools/$(PLATFORM)/Input.pak/
 	cp ./workspace/all/settings/build/$(PLATFORM)/settings.elf ./build/EXTRAS/Tools/$(PLATFORM)/Settings.pak/
+	cp ./workspace/all/settings/build/$(PLATFORM)/settings.elf ./build/EXTRAS/Tools/$(PLATFORM)/UpdaterNB.pak/updaternb
 ifneq (,$(filter $(PLATFORM),tg5040 tg5050 h700))
 	cp ./workspace/all/ledcontrol/build/$(PLATFORM)/ledcontrol.elf ./build/EXTRAS/Tools/$(PLATFORM)/LedControl.pak/
 ifeq ($(PLATFORM), tg5040)
@@ -228,6 +229,9 @@ special:
 #	cp -r ./workspace/my355/other/squashfs/output/* ./build/BASE/miyoo355/app/my355/payload/
 #endif
 
+updaternb-pakz:
+	./scripts/package-updaternb.sh
+
 tidy:
 	rm -f releases/$(RELEASE_NAME)-base.zip 
 	rm -f releases/$(RELEASE_NAME)-extras.zip
@@ -239,7 +243,7 @@ tidy:
 #	cp ./build/SYSTEM/rg35xxplus/bin/install.sh ./build/SYSTEM/rg40xxcube/bin/
 #endif
 
-package: tidy
+package: updaternb-pakz tidy
 	# ----------------------------------------------------
 	# zip up build
 		
