@@ -3,7 +3,7 @@
 These are the blank floating media objects used when a game has no
 ScreenScraper support scan. Each was built from a real `support-2D` scan for a
 representative game on that system: the game-specific label artwork was
-replaced with a blank NEXTUI label, while the original shell, rim, shutter,
+replaced with a blank NBUI label, while the original shell, rim, shutter,
 hub and lighting were kept.
 
 Source scans come from ScreenScraper and remain © their contributors under
@@ -20,7 +20,7 @@ NextUI code and fonts keep their own licences.
 | C64 | Boulder Dash |
 | COLECO | Donkey Kong |
 | CPC | Bruce Lee (cassette) |
-| DC | Sonic Adventure 2 |
+| DC | Soulcalibur |
 | FBN | Metal Slug 6 (representative arcade cartridge) |
 | FC | Super Mario Bros. |
 | FDS | Metroid |

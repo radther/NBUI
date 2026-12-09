@@ -1907,7 +1907,7 @@ static void Neo_poster(SDL_Surface* dst, SDL_Rect r, const char* kicker, const c
 	NEO_text(dst, font.display, letter, sx, sy + (sticker - TTF_FontHeight(font.display)) / 2, sticker, Neo_ink(), 0);
 
 	int bottom = r.y + r.h - pad - SCALE1(9);
-	NEO_text(dst, font.label, "NEXTUI", r.x, bottom - SCALE1(24), r.w, poster_ink, 0);
+	NEO_text(dst, font.label, "NBUI", r.x, bottom - SCALE1(24), r.w, poster_ink, 0);
 	NEO_fill(dst, (SDL_Rect){r.x + pad, bottom - SCALE1(4), r.w - pad * 2, MAX(2, SCALE1(1))}, poster_ink);
 
 	SDL_Rect chip = {r.x + pad, bottom, NEO_text_width(font.label, meta) + SCALE1(7), SCALE1(9)};
@@ -2222,18 +2222,18 @@ static void Neo_media_draw_cart(SDL_Surface* art, const char* tag) {
 	SDL_Rect label = {56, 42, 288, 174};
 	NEO_round_fill(art, label, 13, ink);
 	SDL_Rect inner = {label.x + 4, label.y + 4, label.w - 8, label.h - 8};
-	NEO_round_fill(art, inner, 9, paper);
+	NEO_round_fill(art, inner, 9, 0x1e2128ff);
 
 	NEO_round_fill(art, (SDL_Rect){inner.x + 8, inner.y + 8, inner.w - 16, 22}, 5, yellow);
-	NEO_text(art, font.label, "NEXTUI", inner.x + 8, inner.y + 12, inner.w - 16, ink, 0);
+	NEO_text(art, font.label, "NBUI", inner.x + 8, inner.y + 12, inner.w - 16, paper, 0);
 
 	int sticker = 74;
 	int sx = inner.x + (inner.w - sticker) / 2;
 	int sy = inner.y + 44;
-	NEO_round_fill(art, (SDL_Rect){sx, sy, sticker, sticker}, sticker / 2, ink);
-	NEO_text(art, font.large, "N", sx, sy + (sticker - TTF_FontHeight(font.large)) / 2, sticker, paper, 0);
+	NEO_round_fill(art, (SDL_Rect){sx, sy, sticker, sticker}, sticker / 2, paper);
+	NEO_text(art, font.large, "N", sx, sy + (sticker - TTF_FontHeight(font.large)) / 2, sticker, ink, 0);
 
-	NEO_text(art, font.label, "GAME PAK", inner.x + 8, inner.y + inner.h - 26, inner.w - 16, ink, 0);
+	NEO_text(art, font.label, "GAME PAK", inner.x + 8, inner.y + inner.h - 26, inner.w - 16, paper, 0);
 }
 
 static void Neo_media_draw_disc(SDL_Surface* art, const char* tag, int umd) {
@@ -2253,7 +2253,7 @@ static void Neo_media_draw_disc(SDL_Surface* art, const char* tag, int umd) {
 	NEO_round_fill(art, (SDL_Rect){270, 270, 60, 60}, 30, ink);
 	NEO_round_fill(art, (SDL_Rect){284, 284, 32, 32}, 16, silver_light);
 
-	NEO_text(art, font.label, "NEXTUI", 90, 178, 420, ink, 0);
+	NEO_text(art, font.label, "NBUI", 90, 178, 420, ink, 0);
 	NEO_text(art, font.display, label, 60, 204, 480, ink, 0);
 	NEO_text(art, font.label, umd ? "UMD" : "DISC", 90, 350, 420, ink, 0);
 }
@@ -2269,12 +2269,12 @@ static void Neo_media_draw_floppy(SDL_Surface* art, const char* tag) {
 	NEO_fill(art, (SDL_Rect){320, 20, 30, 150}, ink);
 
 	SDL_Rect label = {66, 186, 368, 254};
-	NEO_round_fill(art, label, 10, paper);
-	NEO_outline(art, label, 3, ink);
-	NEO_text(art, font.label, "NEXTUI", label.x + 16, label.y + 18, label.w - 32, ink, 0);
+	NEO_round_fill(art, label, 10, 0x1e2128ff);
+	NEO_outline(art, label, 3, 0x5c5c60ff);
+	NEO_text(art, font.label, "NBUI", label.x + 16, label.y + 18, label.w - 32, paper, 0);
 	NEO_text(art, font.display, tag && tag[0] ? tag : "DISK",
-		label.x + 16, label.y + 52, label.w - 32, ink, 0);
-	NEO_text(art, font.label, "DISK", label.x + 16, label.y + label.h - 38, label.w - 32, ink, 0);
+		label.x + 16, label.y + 52, label.w - 32, paper, 0);
+	NEO_text(art, font.label, "DISK", label.x + 16, label.y + label.h - 38, label.w - 32, paper, 0);
 }
 
 static void Neo_media_draw_cassette(SDL_Surface* art, const char* tag) {
@@ -2291,10 +2291,10 @@ static void Neo_media_draw_cassette(SDL_Surface* art, const char* tag) {
 	NEO_round_fill(art, (SDL_Rect){355, 127, 40, 40}, 20, ink);
 
 	SDL_Rect label = {40, 220, 480, 80};
-	NEO_round_fill(art, label, 8, paper);
-	NEO_text(art, font.label, "NEXTUI", label.x + 14, label.y + 12, 180, ink, -1);
-	NEO_text(art, font.large, tag && tag[0] ? tag : "TAPE", label.x + 200, label.y + 8, 160, ink, 0);
-	NEO_text(art, font.label, "TAPE", label.x + 14, label.y + 48, label.w - 28, ink, -1);
+	NEO_round_fill(art, label, 8, 0x1e2128ff);
+	NEO_text(art, font.label, "NBUI", label.x + 14, label.y + 12, 180, paper, -1);
+	NEO_text(art, font.large, tag && tag[0] ? tag : "TAPE", label.x + 200, label.y + 8, 160, paper, 0);
+	NEO_text(art, font.label, "TAPE", label.x + 14, label.y + 48, label.w - 28, paper, -1);
 }
 
 static void Neo_media_draw_card(SDL_Surface* art, const char* tag) {
@@ -2304,13 +2304,13 @@ static void Neo_media_draw_card(SDL_Surface* art, const char* tag) {
 
 	NEO_round_fill(art, (SDL_Rect){10, 10, 440, 300}, 18, body);
 	SDL_Rect label = {48, 48, 364, 224};
-	NEO_round_fill(art, label, 10, paper);
-	NEO_outline(art, label, 3, ink);
-	NEO_text(art, font.label, "NEXTUI", label.x + 16, label.y + 16, label.w - 32, ink, 0);
+	NEO_round_fill(art, label, 10, 0x1e2128ff);
+	NEO_outline(art, label, 3, 0x5c5c60ff);
+	NEO_text(art, font.label, "NBUI", label.x + 16, label.y + 16, label.w - 32, paper, 0);
 	NEO_text(art, font.display, tag && tag[0] ? tag : "CARD",
-		label.x + 16, label.y + 50, label.w - 32, ink, 0);
+		label.x + 16, label.y + 50, label.w - 32, paper, 0);
 	NEO_text(art, font.label, "GAME CARD", label.x + 16, label.y + label.h - 38,
-		label.w - 32, ink, 0);
+		label.w - 32, paper, 0);
 }
 
 static SDL_Surface* Neo_media_make_blank_art(NeoMediaKind kind, const char* tag) {

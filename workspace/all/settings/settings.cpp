@@ -1180,7 +1180,7 @@ int main(int argc, char *argv[])
 
                 std::string active_title = ctx.menu->getActiveTitle();
                 if (active_title == "Main") active_title = "SETTINGS";
-                NEO_header(ctx.screen, "NEXTUI / SETTINGS", active_title.c_str(), ctx.screen->w - SCALE1(PADDING) - ow - SCALE1(12));
+                NEO_header(ctx.screen, "NBUI / SETTINGS", active_title.c_str(), ctx.screen->w - SCALE1(PADDING) - ow - SCALE1(12));
                 titleRect = {SCALE1(PADDING), SCALE1(PADDING), max_width, SCALE1(PILL_SIZE)};
 
                 if (ctx.appManagesHints)

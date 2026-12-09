@@ -66,7 +66,7 @@ The Neo fonts are loaded once in `GFX_loadSystemFont` as `font.neo`,
 - Games without a scan use the shipped blank-media placeholder for their
   system in `skeleton/SYSTEM/res/media/`. Each placeholder is a real
   ScreenScraper support scan with the game-specific label replaced by a blank
-  NEXTUI sticker, so the shell, rim and media proportions match the system.
+  NBUI sticker, so the shell, rim and media proportions match the system.
 - Unknown systems still fall back to generated media shapes.
 - The object uses the same float, yaw sway, selection pop and live-transition
   offset as the existing floating-media overlay.
