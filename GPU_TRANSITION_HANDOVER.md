@@ -366,7 +366,8 @@ floating physical media. They remain live:
 - The floating media stays on the overlay callback, with the incoming page
   offset added in `Neo_cart_overlay_draw()`. `Neo_cart_tick()` runs every
   transition frame, so the float, yaw sway and selection pop keep animating
-  while the page slides.
+  while the page slides. When a game has no support scan, the same path loads
+  the shipped system placeholder from `RES_PATH/media`.
 - `PLAT_springTransitionOffset()` exposes the exact incoming-page offset used
   by the composition so overlays stay registered with the page.
 

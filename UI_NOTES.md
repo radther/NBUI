@@ -63,8 +63,11 @@ The Neo fonts are loaded once in `GFX_loadSystemFont` as `font.neo`,
 - Folder-based disc games use the support scan inside
   `<game folder>/.media/`, so PlayStation, Dreamcast and similar libraries
   show the real disc once scraped.
-- Games without a scan get a generated blank object for their system family;
-  every system list now shows something instead of an empty art area.
+- Games without a scan use the shipped blank-media placeholder for their
+  system in `skeleton/SYSTEM/res/media/`. Each placeholder is a real
+  ScreenScraper support scan with the game-specific label replaced by a blank
+  NEXTUI sticker, so the shell, rim and media proportions match the system.
+- Unknown systems still fall back to generated media shapes.
 - The object uses the same float, yaw sway, selection pop and live-transition
   offset as the existing floating-media overlay.
 - In-game pause screens reuse the same header, hardware pill, list cards and

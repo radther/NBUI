@@ -1987,7 +1987,6 @@ typedef enum {
 	NEO_MEDIA_FLOPPY,
 	NEO_MEDIA_CASSETTE,
 	NEO_MEDIA_CARD,
-	NEO_MEDIA_ARCADE,
 } NeoMediaKind;
 
 static int Neo_entry_is_media_dir(Entry* entry) {
@@ -2024,25 +2023,21 @@ static NeoMediaKind Neo_media_tag_kind(const char* tag) {
 			!strcasecmp(tag, "SEGACD") || !strcasecmp(tag, "DC") ||
 			!strcasecmp(tag, "SAT") || !strcasecmp(tag, "SATURN") ||
 			!strcasecmp(tag, "MCD") || !strcasecmp(tag, "PCCD") ||
-			!strcasecmp(tag, "TGCD") || !strcasecmp(tag, "CD")) {
+			!strcasecmp(tag, "TGCD") || !strcasecmp(tag, "CD") ||
+			!strcasecmp(tag, "PRBOOM")) {
 		return NEO_MEDIA_DISC;
 	}
 	if (!strcasecmp(tag, "PSP")) return NEO_MEDIA_UMD;
-	if (!strcasecmp(tag, "NDS")) return NEO_MEDIA_CARD;
-	if (!strcasecmp(tag, "PCE") || !strcasecmp(tag, "SGX") ||
+	if (!strcasecmp(tag, "NDS") || !strcasecmp(tag, "SMS") ||
+			!strcasecmp(tag, "PCE") || !strcasecmp(tag, "SGX") ||
 			!strcasecmp(tag, "FDS")) {
 		return NEO_MEDIA_CARD;
 	}
 	if (!strcasecmp(tag, "PUAE") || !strcasecmp(tag, "C64") ||
-			!strcasecmp(tag, "C128") || !strcasecmp(tag, "VIC") ||
-			!strcasecmp(tag, "PLUS4") || !strcasecmp(tag, "PET") ||
-			!strcasecmp(tag, "MSX") || !strcasecmp(tag, "CPC")) {
+			!strcasecmp(tag, "C128") || !strcasecmp(tag, "PET")) {
 		return NEO_MEDIA_FLOPPY;
 	}
-	if (!strcasecmp(tag, "FBN") || !strcasecmp(tag, "FBA") ||
-			!strcasecmp(tag, "ARCADE") || !strcasecmp(tag, "MAME")) {
-		return NEO_MEDIA_ARCADE;
-	}
+	if (!strcasecmp(tag, "CPC")) return NEO_MEDIA_CASSETTE;
 	return NEO_MEDIA_CART;
 }
 
@@ -2054,7 +2049,7 @@ static NeoMediaKind Neo_entry_media_kind(Entry* entry) {
 	};
 	static const char* cart_exts[] = {
 		"gba", "gbc", "gb", "sfc", "smc", "fig", "mgd", "swc", "nes",
-		"md", "gen", "smd", "sms", "gg", "32x", "vb", "n64",
+		"md", "gen", "smd", "gg", "32x", "vb", "n64",
 		"z64", "v64", "ngp", "ngc", "ws", "wsc", "a26", "a52", "a78", "lnx",
 		"col", "rom", "crt", "min", "p8", NULL
 	};
@@ -2084,7 +2079,6 @@ static float Neo_media_depth(NeoMediaKind kind) {
 		case NEO_MEDIA_FLOPPY: return 0.045f;
 		case NEO_MEDIA_CASSETTE: return 0.070f;
 		case NEO_MEDIA_CARD: return 0.035f;
-		case NEO_MEDIA_ARCADE: return 0.028f;
 		case NEO_MEDIA_CART:
 		default: return 0.10f;
 	}
@@ -2097,7 +2091,6 @@ static uint32_t Neo_media_shell(NeoMediaKind kind) {
 		case NEO_MEDIA_FLOPPY: return 0xFF30343D;
 		case NEO_MEDIA_CASSETTE: return 0xFF30343D;
 		case NEO_MEDIA_CARD: return 0xFF50555F;
-		case NEO_MEDIA_ARCADE: return 0xFF30343D;
 		case NEO_MEDIA_CART:
 		default: return 0xFF3F434D;
 	}
@@ -2136,32 +2129,60 @@ static int Neo_entry_support_path(Entry* entry, char* out, size_t out_size) {
 	return 0;
 }
 
+static const char* Neo_media_asset_tag(const char* tag) {
+	if (!tag || !tag[0]) return NULL;
+	if (!strcasecmp(tag, "MGBA")) return "GBA";
+	if (!strcasecmp(tag, "SGB")) return "GB";
+	if (!strcasecmp(tag, "SUPA") || !strcasecmp(tag, "SNES")) return "SFC";
+	if (!strcasecmp(tag, "SATURN")) return "SAT";
+	if (!strcasecmp(tag, "PSX")) return "PS";
+	if (!strcasecmp(tag, "TG16")) return "PCE";
+	if (!strcasecmp(tag, "GEN") || !strcasecmp(tag, "MEGA") ||
+			!strcasecmp(tag, "MEGADRIVE")) return "MD";
+	if (!strcasecmp(tag, "FBA") || !strcasecmp(tag, "MAME") ||
+			!strcasecmp(tag, "ARCADE")) return "FBN";
+	return tag;
+}
+
+static int Neo_media_placeholder_path(Entry* entry, char* out, size_t out_size) {
+	if (!entry || !entry->path || out_size == 0) return 0;
+	char tag[MAX_PATH];
+	getEmuName(entry->path, tag);
+	const char* asset = Neo_media_asset_tag(tag);
+	if (!asset || !asset[0]) return 0;
+	snprintf(out, out_size, RES_PATH "/media/%s.png", asset);
+	return exists(out);
+}
+
 static int Neo_cart_available(Entry* entry) {
 	if (!entry || !CFG_getShowGameArt()) return 0;
 	if (entry->type == ENTRY_ROM) return 1;
 	return Neo_entry_is_media_dir(entry);
 }
 
-static int Neo_entry_media_info(Entry* entry, char* support, size_t support_size,
+static int Neo_entry_media_info(Entry* entry, char* art, size_t art_size,
 		char* tag, size_t tag_size, NeoMediaKind* kind) {
 	if (!Neo_cart_available(entry)) return 0;
 	if (tag && tag_size) {
 		tag[0] = '\0';
 		if (entry->path) getEmuName(entry->path, tag);
 	}
-	if (support && support_size) {
-		if (!Neo_entry_support_path(entry, support, support_size)) support[0] = '\0';
+	if (art && art_size) {
+		art[0] = '\0';
+		if (!Neo_entry_support_path(entry, art, art_size)) {
+			Neo_media_placeholder_path(entry, art, art_size);
+		}
 	}
 	if (kind) *kind = Neo_entry_media_kind(entry);
 	return 1;
 }
 
 static int Neo_media_identity(Entry* entry, char* out, size_t out_size) {
-	char support[MAX_PATH];
+	char art[MAX_PATH];
 	char tag[MAX_PATH];
 	NeoMediaKind kind;
-	if (!Neo_entry_media_info(entry, support, sizeof(support), tag, sizeof(tag), &kind)) return 0;
-	if (support[0]) snprintf(out, out_size, "%s", support);
+	if (!Neo_entry_media_info(entry, art, sizeof(art), tag, sizeof(tag), &kind)) return 0;
+	if (art[0]) snprintf(out, out_size, "%s", art);
 	else snprintf(out, out_size, "@blank:%d:%s", kind, tag);
 	return 1;
 }
@@ -2292,18 +2313,6 @@ static void Neo_media_draw_card(SDL_Surface* art, const char* tag) {
 		label.w - 32, ink, 0);
 }
 
-static void Neo_media_draw_arcade(SDL_Surface* art, const char* tag) {
-	const uint32_t paper = 0xf4efe2ff;
-	const uint32_t dark = 0x1f2229ff;
-	const uint32_t accent = 0xf2d05aff;
-
-	NEO_round_fill(art, (SDL_Rect){8, 8, 584, 244}, 18, dark);
-	NEO_round_fill(art, (SDL_Rect){8, 8, 584, 28}, 14, accent);
-	NEO_round_fill(art, (SDL_Rect){8, 224, 584, 28}, 14, accent);
-	NEO_text(art, font.display, "ARCADE", 40, 62, 520, paper, 0);
-	NEO_text(art, font.label, tag && tag[0] ? tag : "MAME", 40, 158, 520, accent, 0);
-}
-
 static SDL_Surface* Neo_media_make_blank_art(NeoMediaKind kind, const char* tag) {
 	int w = 400, h = 250;
 	switch (kind) {
@@ -2312,7 +2321,6 @@ static SDL_Surface* Neo_media_make_blank_art(NeoMediaKind kind, const char* tag)
 		case NEO_MEDIA_FLOPPY: w = 500; h = 500; break;
 		case NEO_MEDIA_CASSETTE: w = 560; h = 340; break;
 		case NEO_MEDIA_CARD: w = 460; h = 320; break;
-		case NEO_MEDIA_ARCADE: w = 600; h = 260; break;
 		case NEO_MEDIA_CART:
 		default: break;
 	}
@@ -2324,7 +2332,6 @@ static SDL_Surface* Neo_media_make_blank_art(NeoMediaKind kind, const char* tag)
 		case NEO_MEDIA_FLOPPY: Neo_media_draw_floppy(art, tag); break;
 		case NEO_MEDIA_CASSETTE: Neo_media_draw_cassette(art, tag); break;
 		case NEO_MEDIA_CARD: Neo_media_draw_card(art, tag); break;
-		case NEO_MEDIA_ARCADE: Neo_media_draw_arcade(art, tag); break;
 		case NEO_MEDIA_CART:
 		default: Neo_media_draw_cart(art, tag); break;
 	}
@@ -2391,15 +2398,15 @@ static NeoCartCacheEntry* Neo_cart_cache_store(const char* key, SDL_Surface* art
 }
 
 static NeoCartCacheEntry* Neo_get_cart_entry(Entry* entry, int target_w, int target_h) {
-	char support[MAX_PATH];
+	char art_path[MAX_PATH];
 	char tag[MAX_PATH];
 	NeoMediaKind kind;
-	if (!Neo_entry_media_info(entry, support, sizeof(support), tag, sizeof(tag), &kind)) return NULL;
+	if (!Neo_entry_media_info(entry, art_path, sizeof(art_path), tag, sizeof(tag), &kind)) return NULL;
 	if (target_w < SCALE1(80)) target_w = SCALE1(80);
 	if (target_h < SCALE1(80)) target_h = SCALE1(80);
 
 	char key[1200];
-	if (support[0]) snprintf(key, sizeof(key), "%s@%d@%d@%d", support, (int)kind, target_w, target_h);
+	if (art_path[0]) snprintf(key, sizeof(key), "%s@%d@%d@%d", art_path, (int)kind, target_w, target_h);
 	else snprintf(key, sizeof(key), "@blank:%d:%s@%d@%d", (int)kind, tag, target_w, target_h);
 	unsigned int stamp = ++neo_cart_stamp;
 	for (int i = 0; i < neo_cart_cache_count; i++) {
@@ -2408,12 +2415,12 @@ static NeoCartCacheEntry* Neo_get_cart_entry(Entry* entry, int target_w, int tar
 			return &neo_cart_cache[i];
 		}
 	}
-	if (support[0]) {
-		Neo_cart_enqueue(support, key, target_w, target_h, Neo_media_depth(kind));
+	if (art_path[0]) {
+		Neo_cart_enqueue(art_path, key, target_w, target_h, Neo_media_depth(kind));
 		return NULL;
 	}
 
-	// No support image: the generated media is cheap, so build it now.
+	// No support scan and no shipped placeholder: generated media is cheap.
 	SDL_Surface* art = Neo_media_make_blank_art(kind, tag);
 	if (!art) return NULL;
 	NeoCart3D cart;
