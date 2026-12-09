@@ -54,6 +54,19 @@ The Neo fonts are loaded once in `GFX_loadSystemFont` as `font.neo`,
 - List screens are full width. There is no right-hand poster/art column and no
   outer screen frame or corner registration marks; the cream paper runs edge
   to edge with no background pattern.
+
+## Floating game media
+
+- The selected game in a system list floats a physical-media object on the
+  right: cartridges extrude from the support scan, discs stay thin, and UMDs,
+  floppies, cassettes, cards and arcade marquees get their own proportions.
+- Folder-based disc games use the support scan inside
+  `<game folder>/.media/`, so PlayStation, Dreamcast and similar libraries
+  show the real disc once scraped.
+- Games without a scan get a generated blank object for their system family;
+  every system list now shows something instead of an empty art area.
+- The object uses the same float, yaw sway, selection pop and live-transition
+  offset as the existing floating-media overlay.
 - In-game pause screens reuse the same header, hardware pill, list cards and
   prompt cards on the cream canvas: main pause menu, options/submenus, messages,
   achievements, and the save/load preview card. The paused game frame is shown

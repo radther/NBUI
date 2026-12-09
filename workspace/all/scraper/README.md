@@ -1,16 +1,20 @@
 # ScreenScraper backend
 
-Headless ScreenScraper client for the NBUI ROM library. This first pass only
-fetches data; nothing in the launcher renders it yet.
+Headless ScreenScraper client for the NBUI ROM library. It stores metadata and
+the physical-media scans the launcher uses for its floating 3D artwork.
 
 ## What it does
 
 - Walks `Roms/<system>/` recursively and skips sidecars such as saves,
   screenshots and existing artwork.
-- Maps NextUI system folders to ScreenScraper system ids.
+- Maps NextUI system folders to ScreenScraper system ids, including disc
+  systems such as PlayStation, PSP, Sega CD, Saturn and Dreamcast, plus DS and
+  arcade sets.
 - Hashes raw cartridge ROMs with CRC32, MD5 and SHA-1. Disc images and
   archives are matched by filename/size because their on-disk hash is not the
   hash ScreenScraper indexes.
+- Recognises cue/gdi/ccd/mds descriptors and skips their track files, so a
+  folder-based disc game is scraped once instead of once per track.
 - Calls `jeuInfos.php` and stores a normalized metadata sidecar.
 - Downloads the `support-2D` media: the 2D cartridge label or disc scan.
   Multi-disc games get one image per disc.
@@ -62,8 +66,10 @@ Do not commit this file. A different location can be passed with
 
 On the Brick, launch **Tools → Scraper**. The tool lists the ROM folders on
 the card, shows Wi-Fi and credential status, and streams the backend's progress
-into a Neo-styled screen. Choose **All systems** or one system, press A, and
-press B to stop a running scrape.
+into a Neo-styled screen. Counts include disc descriptors inside game folders,
+so folder-based PlayStation and Dreamcast libraries appear alongside cartridge
+systems. Choose **All systems** or one system, press A, and press B to stop a
+running scrape.
 
 The same backend can still be run over adb:
 
@@ -93,11 +99,10 @@ Credentials for the current device are at
 
 ## Limitations / next steps
 
-- No UI or Tools entry yet; it is a headless backend.
 - Only `support-2D` is downloaded. Box art, screenshots, wheels and manuals are
   not fetched yet.
 - The system table covers the bundled NextUI systems and common suffixes.
   Unknown folders are skipped; add their suffix to `system_suffixes` in
   `scraper.c`.
-- Disc hashing (CHD/CUE/BIN/M3U) is not implemented; those are matched by
+- Disc hashing (CHD/CUE/GDI/M3U) is not implemented; those are matched by
   filename so a heavily renamed or translated disc may miss.

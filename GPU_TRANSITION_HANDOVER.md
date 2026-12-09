@@ -310,14 +310,14 @@ void PLAT_springTransitionOffset(float progress, int dx, int dy,
 - `end` — clear the transition target and mark the incoming composition
   unready.
 - `springTransitionOffset` — return the incoming page offset so live overlays
-  (pill, cartridge) stay registered with the moving page.
+  (pill, floating media) stay registered with the moving page.
 
 `nextui.c` keeps the live transition state (`neo_transition_*`) and clears
 `animationdirection` as soon as the pan starts. While the state is active:
 
 1. Input is handled normally for the incoming directory. List-window moves
-   ask for one full UI render; selection-only moves update the pill and cart
-   overlays without repainting the screen.
+   ask for one full UI render; selection-only moves update the pill and
+   floating-media overlays without repainting the screen.
 2. A dirty render uploads the new `screen` surface and composes the incoming
    base page (background + screen) into `spring_new_tex`. Idle frames reuse
    that composition.
@@ -339,9 +339,9 @@ Ordering details:
 - The first live frame prepares the incoming composition but does not present;
   the previous frame is already the outgoing page at t=0. The spring clock is
   reset after that preparation so the first visible frame starts cleanly.
-- Cartridge PNG decoding runs on a worker thread. Cached art swaps on the same
-  frame; uncached art decodes in the background and the previous cart stays
-  visible only until the result arrives.
+- Cartridge/disc PNG decoding runs on a worker thread. Cached art swaps on the
+  same frame; uncached art decodes in the background and the previous media
+  stays visible only until the result arrives.
 - When the pan finishes, queue one normal dirty render so the pill/thumbnail
   layers are present for the following idle frames.
 - Live screens are listed in `Neo_transition_live_screen()`: the game list and
@@ -357,16 +357,16 @@ Ordering details:
 
 ### Fully live overlays
 
-The incoming composition intentionally excludes the selection pill and the 3D
-cartridge. They remain live:
+The incoming composition intentionally excludes the selection pill and the
+floating physical media. They remain live:
 
 - `Neo_transition_draw()` redraws the pill layer while the bump/text-fade is
   active (or after a selection change). `PLAT_drawSpringTransition()` copies
   that layer at the incoming page offset before presenting the strip.
-- The 3D cart stays on the overlay callback, with the incoming page offset
-  added in `Neo_cart_overlay_draw()`. `Neo_cart_tick()` runs every transition
-  frame, so the float, yaw sway and selection pop keep animating while the page
-  slides.
+- The floating media stays on the overlay callback, with the incoming page
+  offset added in `Neo_cart_overlay_draw()`. `Neo_cart_tick()` runs every
+  transition frame, so the float, yaw sway and selection pop keep animating
+  while the page slides.
 - `PLAT_springTransitionOffset()` exposes the exact incoming-page offset used
   by the composition so overlays stay registered with the page.
 
@@ -374,6 +374,6 @@ This keeps the full animations live without re-rendering the whole UI every
 frame. To avoid a hitch when the cursor moves during the early part of the pan,
 the game list now draws every row label into the base screen (the selected row
 label sits underneath the opaque pill). Moving the selection inside the visible
-window then only updates the pill and cartridge overlays; the expensive screen
+window then only updates the pill and media overlays; the expensive screen
 repaint/composition is deferred until the window scrolls, another UI state
 changes, or the transition settles.

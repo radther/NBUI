@@ -40,9 +40,10 @@ typedef struct {
 // unknown folders are reported and skipped rather than guessed.
 static const SystemSuffix system_suffixes[] = {
 	{ "GBA", 12 }, { "MGBA", 12 }, { "GB", 9 }, { "GBC", 10 }, { "SGB", 127 },
-	{ "SFC", 4 }, { "SUPA", 4 }, { "SNES", 4 }, { "FC", 3 }, { "NES", 3 },
+	{ "NDS", 15 }, { "SFC", 4 }, { "SUPA", 4 }, { "SNES", 4 }, { "FC", 3 }, { "NES", 3 },
 	{ "FDS", 106 }, { "MD", 1 }, { "GEN", 1 }, { "SMS", 2 }, { "GG", 21 },
 	{ "32X", 19 }, { "SEGACD", 20 }, { "SG1000", 109 },
+	{ "SAT", 22 }, { "SATURN", 22 }, { "DC", 23 },
 	{ "PS", 57 }, { "PSX", 57 }, { "PSP", 61 },
 	{ "PCE", 31 }, { "TG16", 31 }, { "VB", 11 }, { "N64", 14 },
 	{ "NGP", 25 }, { "NGPC", 82 }, { "WS", 45 }, { "WSC", 46 },
@@ -50,6 +51,7 @@ static const SystemSuffix system_suffixes[] = {
 	{ "COLECO", 48 }, { "C64", 66 }, { "PET", 240 }, { "PLUS4", 99 },
 	{ "VIC", 73 }, { "PUAE", 64 }, { "CPC", 65 }, { "MSX", 113 },
 	{ "PKM", 211 }, { "P8", 234 },
+	{ "FBN", 75 }, { "FBA", 75 }, { "MAME", 75 }, { "ARCADE", 75 },
 	{ NULL, -1 }
 };
 
@@ -61,7 +63,8 @@ static const struct {
 	{ "super nintendo", 4 }, { "nintendo entertainment system", 3 },
 	{ "famicom disk system", 106 }, { "sega genesis", 1 }, { "mega drive", 1 },
 	{ "master system", 2 }, { "game gear", 21 }, { "sega cd", 20 },
-	{ "sega 32x", 19 }, { "playstation", 57 }, { "playstation portable", 61 },
+	{ "sega 32x", 19 }, { "playstation portable", 61 }, { "playstation", 57 },
+	{ "nintendo ds", 15 }, { "dreamcast", 23 }, { "saturn", 22 },
 	{ "turbografx", 31 }, { "pc engine", 31 }, { "virtual boy", 11 },
 	{ "nintendo 64", 14 }, { "neo geo pocket color", 82 }, { "neo geo pocket", 25 },
 	{ "wonderswan color", 46 }, { "wonderswan", 45 },
@@ -70,6 +73,7 @@ static const struct {
 	{ "commodore pet", 240 }, { "plus/4", 99 }, { "vic-20", 73 },
 	{ "amiga", 64 }, { "amstrad cpc", 65 }, { "msx", 113 },
 	{ "pokemon mini", 211 },
+	{ "finalburn", 75 }, { "fbneo", 75 }, { "arcade", 75 }, { "mame", 75 },
 	{ NULL, -1 }
 };
 
@@ -171,6 +175,32 @@ static int same_base_has_cue(const char* directory, const char* filename) {
 	return file_exists(cue_path);
 }
 
+static int same_base_has_gdi(const char* directory, const char* filename) {
+	char base[SC_PATH_MAX];
+	make_base_name(filename, base, sizeof(base));
+	char gdi_path[SC_PATH_MAX];
+	snprintf(gdi_path, sizeof(gdi_path), "%s/%s.gdi", directory, base);
+	return file_exists(gdi_path);
+}
+
+static int directory_has_descriptor(const char* directory) {
+	DIR* dir = opendir(directory);
+	if (!dir) return 0;
+	int found = 0;
+	struct dirent* entry;
+	while ((entry = readdir(dir)) != NULL) {
+		if (entry->d_name[0] == '.') continue;
+		const char* ext = extension_of(entry->d_name);
+		if (extension_is(ext, "cue") || extension_is(ext, "gdi") ||
+				extension_is(ext, "ccd") || extension_is(ext, "mds")) {
+			found = 1;
+			break;
+		}
+	}
+	closedir(dir);
+	return found;
+}
+
 static int is_ignored_extension(const char* ext) {
 	static const char* ignored[] = {
 		"sav", "srm", "rtc", "state", "st0", "st1", "st2", "st3",
@@ -191,7 +221,7 @@ static int is_cartridge_extension(const char* ext) {
 		"fds", "md", "gen", "smd", "sms", "gg", "32x", "pce", "sgx",
 		"vb", "n64", "z64", "v64", "ngp", "ngc", "ws", "wsc", "a26",
 		"a52", "a78", "lnx", "col", "rom", "c64", "prg", "d64", "t64",
-		"adf", "dsk", "min", "p8", NULL
+		"adf", "dsk", "min", "p8", "nds", NULL
 	};
 	for (int i = 0; cartridge[i]; i++) {
 		if (extension_is(ext, cartridge[i])) return 1;
@@ -210,11 +240,19 @@ static int is_rom_candidate(const char* directory, const char* filename, int dir
 		return extension_is(ext, "m3u");
 	}
 	if (extension_is(ext, "m3u")) return 1;
-	if (extension_is(ext, "cue")) return 1;
-	if (extension_is(ext, "bin")) return !same_base_has_cue(directory, filename);
+	if (extension_is(ext, "gdi")) return 1;
+	if (extension_is(ext, "cue")) return !same_base_has_gdi(directory, filename);
+	if (extension_is(ext, "bin")) {
+		// Track dumps are represented by their cue/gdi/ccd/mds descriptor.
+		if (same_base_has_cue(directory, filename)) return 0;
+		if (same_base_has_gdi(directory, filename)) return 0;
+		return !directory_has_descriptor(directory);
+	}
 	if (extension_is(ext, "chd") || extension_is(ext, "iso") ||
 			extension_is(ext, "pbp") || extension_is(ext, "ccd") ||
-			extension_is(ext, "img")) return 1;
+			extension_is(ext, "img") || extension_is(ext, "cdi") ||
+			extension_is(ext, "cso") || extension_is(ext, "mdf") ||
+			extension_is(ext, "mds") || extension_is(ext, "nrg")) return 1;
 	if (extension_is(ext, "zip") || extension_is(ext, "7z")) return 1;
 	return is_cartridge_extension(ext);
 }
@@ -267,9 +305,12 @@ static int matches_filter(const char* folder, const char* filter) {
 
 static int should_hash(const char* ext) {
 	if (extension_is(ext, "cue") || extension_is(ext, "m3u") ||
-			extension_is(ext, "chd") || extension_is(ext, "pbp") ||
-			extension_is(ext, "iso") || extension_is(ext, "ccd") ||
-			extension_is(ext, "img") || extension_is(ext, "zip") ||
+			extension_is(ext, "gdi") || extension_is(ext, "chd") ||
+			extension_is(ext, "pbp") || extension_is(ext, "iso") ||
+			extension_is(ext, "ccd") || extension_is(ext, "img") ||
+			extension_is(ext, "cdi") || extension_is(ext, "cso") ||
+			extension_is(ext, "mdf") || extension_is(ext, "mds") ||
+			extension_is(ext, "nrg") || extension_is(ext, "zip") ||
 			extension_is(ext, "7z")) return 0;
 	return is_cartridge_extension(ext) || extension_is(ext, "bin");
 }
@@ -606,7 +647,9 @@ static void scrape_file(ScrapeContext* context, const char* path) {
 	}
 
 	uint64_t lookup_size = size;
-	if (extension_is(ext, "cue") || extension_is(ext, "m3u") || extension_is(ext, "ccd")) lookup_size = 0;
+	if (extension_is(ext, "cue") || extension_is(ext, "m3u") ||
+			extension_is(ext, "ccd") || extension_is(ext, "gdi") ||
+			extension_is(ext, "mds")) lookup_size = 0;
 
 	SC_Game game;
 	memset(&game, 0, sizeof(game));

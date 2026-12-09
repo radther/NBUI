@@ -1,11 +1,13 @@
 /*
- * Static software 3D cartridge renderer for the Neo game list.
+ * Static software 3D physical-media renderer for the Neo game list.
  *
  * Adapted from the Cartridge shell's extruded support-2D renderer: the
  * artwork's alpha silhouette is extruded backwards, perspective-projected and
- * lit with hard side shading. Unlike the carousel renderer this produces one
- * cached surface per selection and is blitted into the list's screen layer, so
- * unselected rows stay behind it and the selected row (layer 4) stays above it.
+ * lit with hard side shading. The same path renders cartridges, discs, UMDs
+ * and the generated blank media, with a per-cart depth so discs stay thin.
+ * Unlike the carousel renderer this produces one cached surface per selection
+ * and is blitted into the list's screen layer, so unselected rows stay behind
+ * it and the selected row (layer 4) stays above it.
  */
 
 #include "neo_cart3d.h"
@@ -168,6 +170,7 @@ void Neo_cart3d_prepare(NeoCart3D* cart, SDL_Surface* art, uint32_t shell) {
 	memset(cart, 0, sizeof(*cart));
 	cart->art = art;
 	cart->shell = shell;
+	cart->depth = NEO_CART_DEPTH;
 	if (!art || art->w <= 0 || art->h <= 0) return;
 	cart->aspect = (float)art->w / (float)art->h;
 
@@ -536,9 +539,10 @@ SDL_Surface* Neo_cart3d_render(const NeoCart3D* cart, const NeoCart3DPlacement* 
 	}
 	int tri_count = 0;
 
+	float depth = cart->depth > 0 ? cart->depth : NEO_CART_DEPTH;
 	ProjVert back_pts[NEO_CART_OUTLINE_MAX];
 	for (int i = 0; i < n; i++) {
-		back_pts[i] = project((V3){ox[i], oy[i], NEO_CART_DEPTH}, &rot, cam_z, focal, cx, cy, 0, 0);
+		back_pts[i] = project((V3){ox[i], oy[i], depth}, &rot, cam_z, focal, cx, cy, 0, 0);
 	}
 
 	ProjVert front_pts[NEO_CART_OUTLINE_MAX];
@@ -742,9 +746,10 @@ void Neo_cart3d_draw_gpu(const NeoCart3D* cart, SDL_Texture* art_texture,
 	ProjVert back[NEO_CART_OUTLINE_MAX];
 	ProjVert rim_outer[NEO_CART_OUTLINE_MAX];
 	ProjVert rim_inner[NEO_CART_OUTLINE_MAX];
+	float depth = cart->depth > 0 ? cart->depth : NEO_CART_DEPTH;
 	for (int i = 0; i < n; i++) {
 		front[i] = project((V3){ ox[i], oy[i], 0 }, &rot, NEO_CART_CAM_Z, focal, cx, cy, 0, 0);
-		back[i] = project((V3){ ox[i], oy[i], NEO_CART_DEPTH }, &rot, NEO_CART_CAM_Z, focal, cx, cy, 0, 0);
+		back[i] = project((V3){ ox[i], oy[i], depth }, &rot, NEO_CART_CAM_Z, focal, cx, cy, 0, 0);
 		rim_outer[i] = project((V3){ ox[i], oy[i], -0.002f }, &rot, NEO_CART_CAM_Z, focal, cx, cy, 0, 0);
 		rim_inner[i] = project((V3){ ox[i] * 0.965f, oy[i] * 0.965f, -0.002f }, &rot, NEO_CART_CAM_Z, focal, cx, cy, 0, 0);
 	}

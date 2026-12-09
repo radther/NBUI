@@ -9,6 +9,7 @@
 typedef struct {
 	SDL_Surface* art;      // ARGB8888 artwork, owned by the caller
 	float aspect;
+	float depth;           // extrusion depth; discs are thinner than cartridges
 	int outline_count;
 	float outline_x[NEO_CART_OUTLINE_MAX];
 	float outline_y[NEO_CART_OUTLINE_MAX];
@@ -33,8 +34,9 @@ void Neo_cart3d_prepare(NeoCart3D* cart, SDL_Surface* art, uint32_t shell);
 // extruded sides match white discs and coloured cartridges.
 uint32_t Neo_cart3d_shell_from_art(SDL_Surface* art, uint32_t fallback);
 
-// Render one static 3D cartridge into a new transparent ARGB8888 surface.
-// The caller owns and frees the result.
+// Render one static 3D physical-media object into a new transparent ARGB8888
+// surface. The artwork silhouette supplies the outline; the media family
+// supplies the extrusion depth. The caller owns and frees the result.
 SDL_Surface* Neo_cart3d_render(const NeoCart3D* cart, const NeoCart3DPlacement* placement);
 
 // GPU path: draw the extruded silhouette straight into a render layer. The

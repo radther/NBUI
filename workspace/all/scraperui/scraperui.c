@@ -99,9 +99,91 @@ static int is_hidden(const char* name) {
 	return !name || !name[0] || name[0] == '.';
 }
 
+static const char* name_extension(const char* name) {
+	const char* dot = strrchr(name, '.');
+	return dot && dot[1] ? dot + 1 : "";
+}
+
+static int extension_in(const char* ext, const char* const* list) {
+	for (int i = 0; list[i]; i++) {
+		if (!strcasecmp(ext, list[i])) return 1;
+	}
+	return 0;
+}
+
+static int same_base_ext_exists(const char* directory, const char* filename, const char* wanted) {
+	char copy[1024];
+	snprintf(copy, sizeof(copy), "%s", filename);
+	char* dot = strrchr(copy, '.');
+	if (dot) *dot = '\0';
+	char path[1024];
+	snprintf(path, sizeof(path), "%s/%s.%s", directory, copy, wanted);
+	return exists(path);
+}
+
+static int directory_has_extension(const char* directory, const char* const* list) {
+	DIR* dir = opendir(directory);
+	if (!dir) return 0;
+	int found = 0;
+	struct dirent* entry;
+	while ((entry = readdir(dir)) != NULL) {
+		if (is_hidden(entry->d_name)) continue;
+		const char* ext = name_extension(entry->d_name);
+		if (extension_in(ext, list)) {
+			found = 1;
+			break;
+		}
+	}
+	closedir(dir);
+	return found;
+}
+
+static int count_candidate(const char* directory, const char* name,
+		int dir_has_m3u, int dir_has_descriptor) {
+	const char* ext = name_extension(name);
+	if (!ext[0]) return 0;
+
+	static const char* ignored[] = {
+		"sav", "srm", "rtc", "state", "st0", "st1", "st2", "st3",
+		"st4", "st5", "st6", "st7", "st8", "st9", "txt", "json",
+		"png", "jpg", "jpeg", "bmp", "gif", "cht", "xml", "db", "log",
+		"cfg", "ini", "keep", "bak", "tmp", "part", NULL
+	};
+	static const char* cartridge[] = {
+		"gba", "gbc", "gb", "sfc", "smc", "fig", "mgd", "swc", "nes",
+		"fds", "md", "gen", "smd", "sms", "gg", "32x", "pce", "sgx",
+		"vb", "n64", "z64", "v64", "ngp", "ngc", "ws", "wsc", "a26",
+		"a52", "a78", "lnx", "col", "rom", "c64", "prg", "d64", "t64",
+		"adf", "dsk", "min", "p8", "nds", NULL
+	};
+	static const char* disc[] = {
+		"m3u", "cue", "gdi", "chd", "iso", "pbp", "ccd", "img",
+		"cdi", "cso", "mdf", "mds", "nrg", "zip", "7z", NULL
+	};
+
+	if (extension_in(ext, ignored)) return 0;
+	if (dir_has_m3u) return !strcasecmp(ext, "m3u");
+	if (!strcasecmp(ext, "m3u")) return 1;
+	if (!strcasecmp(ext, "gdi")) return 1;
+	if (!strcasecmp(ext, "cue")) return !same_base_ext_exists(directory, name, "gdi");
+	if (!strcasecmp(ext, "bin")) {
+		if (same_base_ext_exists(directory, name, "cue")) return 0;
+		if (same_base_ext_exists(directory, name, "gdi")) return 0;
+		return !dir_has_descriptor;
+	}
+	if (extension_in(ext, disc)) return 1;
+	return extension_in(ext, cartridge);
+}
+
 static int count_roms(const char* directory) {
 	DIR* dir = opendir(directory);
 	if (!dir) return 0;
+
+	static const char* playlist_exts[] = { "m3u", NULL };
+	static const char* descriptor_exts[] = { "cue", "gdi", "ccd", "mds", NULL };
+	int has_m3u = directory_has_extension(directory, playlist_exts);
+	int has_descriptor = directory_has_extension(directory, descriptor_exts);
+
 	int count = 0;
 	struct dirent* entry;
 	while ((entry = readdir(dir)) != NULL) {
@@ -110,7 +192,14 @@ static int count_roms(const char* directory) {
 		snprintf(path, sizeof(path), "%s/%s", directory, entry->d_name);
 		struct stat st;
 		if (stat(path, &st) != 0) continue;
-		if (S_ISREG(st.st_mode)) count++;
+		if (S_ISDIR(st.st_mode)) {
+			count += count_roms(path);
+			continue;
+		}
+		if (S_ISREG(st.st_mode) && count_candidate(directory, entry->d_name,
+				has_m3u, has_descriptor)) {
+			count++;
+		}
 	}
 	closedir(dir);
 	return count;
