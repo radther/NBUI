@@ -20,7 +20,9 @@ typedef std::shared_lock< Lock >  ReadLock;
 static std::string overlayMessage;
 static bool overlayVisible = false;
 static OverlayDismissMode overlayDismissMode = OverlayDismissMode::None;
+static int overlayProgress = -1; // -1 = no progress bar, otherwise 0..100
 static SDL_Surface* overlaySurface = nullptr;
+static SDL_Surface* overlayBackdrop = nullptr;
 static Lock overlayLock;
 
 static void drawOverlayLocal(SDL_Surface* screen);
@@ -942,31 +944,59 @@ bool MenuList::animating() const
     return bump_active != 0;
 }
 
-void MenuList::showOverlay(const std::string& message, OverlayDismissMode dismissMode)
+static void presentOverlay(const std::string& message, OverlayDismissMode dismissMode, int progress)
 {
+    bool wasVisible = false;
     {
         WriteLock w(overlayLock);
+        wasVisible = overlayVisible;
         overlayMessage = message;
         overlayVisible = true;
         overlayDismissMode = dismissMode;
+        overlayProgress = progress;
     }
-    
-    // We want to force a draw right now since usually we are about to block
+
+    // We want to force a draw right now since usually we are about to block.
+    // Keep a snapshot of the UI so repeated progress updates redraw the menu
+    // behind the modal instead of leaving the previous overlay text behind.
     WriteLock w(overlayLock);
     if (overlaySurface) {
-        // Clear the surface first to prevent text ghosting from previous
-        // overlay frames (the semi-transparent shadow doesn't fully obscure
-        // old content, causing overlap when updated repeatedly in a loop)
-        SDL_FillRect(overlaySurface, NULL, SDL_MapRGB(overlaySurface->format, 0, 0, 0));
+        bool needsBackdrop = !wasVisible || !overlayBackdrop ||
+                             overlayBackdrop->w != overlaySurface->w ||
+                             overlayBackdrop->h != overlaySurface->h;
+        if (needsBackdrop) {
+            if (overlayBackdrop) SDL_FreeSurface(overlayBackdrop);
+            overlayBackdrop = SDL_ConvertSurface(overlaySurface, overlaySurface->format, 0);
+        }
+        if (overlayBackdrop)
+            SDL_BlitSurface(overlayBackdrop, NULL, overlaySurface, NULL);
+        else
+            SDL_FillRect(overlaySurface, NULL, SDL_MapRGB(overlaySurface->format, 0, 0, 0));
         drawOverlayLocal(overlaySurface);
         GFX_flip(overlaySurface);
     }
+}
+
+void MenuList::showOverlay(const std::string& message, OverlayDismissMode dismissMode)
+{
+    presentOverlay(message, dismissMode, -1);
+}
+
+void MenuList::showProgressOverlay(const std::string& message, int progress, OverlayDismissMode dismissMode)
+{
+    if (progress < 0) progress = -1;
+    if (progress > 100) progress = 100;
+    presentOverlay(message, dismissMode, progress);
 }
 
 void MenuList::hideOverlay()
 {
     WriteLock w(overlayLock);
     overlayVisible = false;
+    if (overlayBackdrop) {
+        SDL_FreeSurface(overlayBackdrop);
+        overlayBackdrop = nullptr;
+    }
 }
 
 bool MenuList::isOverlayVisible()
@@ -979,38 +1009,84 @@ bool MenuList::isOverlayVisible()
 static void drawOverlayLocal(SDL_Surface* screen) {
     // ReadLock r(overlayLock); // Assumes caller held lock or is safe
     if (!overlayVisible) return;
-    
+
     if (!screen) return;
 
-    // Use a static shadow surface to create a semi-transparent overlay
-    static SDL_Surface* shadow = nullptr;
-    if (!shadow || shadow->w != screen->w || shadow->h != screen->h) {
-        if (shadow) SDL_FreeSurface(shadow);
-        shadow = SDL_CreateRGBSurface(SDL_SWSURFACE, screen->w, screen->h, 
-                                      screen->format->BitsPerPixel, 
-                                      screen->format->Rmask, screen->format->Gmask, screen->format->Bmask, 0);
-        SDL_FillRect(shadow, NULL, SDL_MapRGB(shadow->format, 0, 0, 0));
-        SDLX_SetAlpha(shadow, SDL_SRCALPHA, 200); // Semi-transparent black
+    NEO_fill_alpha(screen, (SDL_Rect){0, 0, screen->w, screen->h}, 0x00000088);
+
+    const int pad = SCALE1(PADDING);
+    const int textPad = SCALE1(18);
+    const int cardW = MIN(screen->w - pad * 2, SCALE1(520));
+    const int textW = cardW - textPad * 2;
+    const int lineGap = SCALE1(2);
+    TTF_Font* overlayFont = font.neoBold;
+
+    std::vector<SDL_Surface*> lines;
+    int textH = 0;
+    size_t pos = 0;
+    while (pos <= overlayMessage.size()) {
+        size_t nl = overlayMessage.find('\n', pos);
+        std::string para = overlayMessage.substr(pos, nl == std::string::npos ? std::string::npos : nl - pos);
+        pos = (nl == std::string::npos) ? overlayMessage.size() + 1 : nl + 1;
+
+        // A space keeps blank lines as real rows without special casing the layout.
+        const char* text = para.empty() ? " " : para.c_str();
+        SDL_Surface* line = TTF_RenderUTF8_Blended_Wrapped(overlayFont, text, NEO_sdl_color(NEO_INK), textW);
+        if (!line) continue;
+        lines.push_back(line);
+        textH += line->h + lineGap;
     }
-    SDL_BlitSurface(shadow, NULL, screen, NULL);
 
-    SDL_Rect screenRect = {0, 0, screen->w, screen->h};
+    const bool hasProgress = overlayProgress >= 0;
+    const int barH = SCALE1(22);
+    const int progressGap = hasProgress ? SCALE1(16) : 0;
+    int cardH = textPad * 2 + textH + progressGap + (hasProgress ? barH : 0);
+    const int maxH = screen->h - pad * 2;
+    if (cardH > maxH) cardH = maxH;
 
-    GFX_blitMessageCPP(font.neoBold, overlayMessage, screen, screenRect);
-    
-    if (overlayDismissMode != OverlayDismissMode::None) {
-        if (overlayDismissMode == OverlayDismissMode::DismissOnB) {
-            char *hints[] = {(char *)("B"), (char *)("BACK"), NULL};
-            GFX_blitButtonGroup(hints, 1, screen, 1);
-        } else if (overlayDismissMode == OverlayDismissMode::DismissOnA) {
-            char *hints[] = {(char *)("A"), (char *)("OK"), NULL};
-            GFX_blitButtonGroup(hints, 1, screen, 1);
-        } else if (overlayDismissMode == OverlayDismissMode::CancelHint) {
-            char *hints[] = {(char *)("B"), (char *)("CANCEL"), NULL};
-            GFX_blitButtonGroup(hints, 1, screen, 1);
-        } else if (overlayDismissMode == OverlayDismissMode::AcceptOrReturn) {
-            char *hints[] = {(char *)("A"), (char *)("OK"), (char *)("B"), (char *)("BACK"), NULL};
-            GFX_blitButtonGroup(hints, 1, screen, 1);
-        }
+    SDL_Rect card = {(screen->w - cardW) / 2, (screen->h - cardH) / 2, cardW, cardH};
+    NEO_card(screen, card, NEO_color(NEO_PAPER), MAX(3, SCALE1(1)), MAX(5, SCALE1(2)));
+
+    int y = card.y + textPad;
+    for (SDL_Surface* line : lines) {
+        if (y + line->h > card.y + cardH - textPad) break;
+        int x = card.x + (cardW - line->w) / 2;
+        SDL_Rect lineRect = {x, y, line->w, line->h};
+        SDL_BlitSurface(line, NULL, screen, &lineRect);
+        y += line->h + lineGap;
+    }
+    for (SDL_Surface* line : lines) SDL_FreeSurface(line);
+
+    if (hasProgress) {
+        char pct[8];
+        snprintf(pct, sizeof(pct), "%d%%", overlayProgress);
+        int pctW = NEO_text_width(overlayFont, pct);
+        int pctH = TTF_FontHeight(overlayFont);
+        int barGap = SCALE1(12);
+        int barW = textW - pctW - barGap - SCALE1(2);
+        int barX = card.x + textPad;
+        int barY = MIN(y + progressGap, card.y + cardH - textPad - barH);
+
+        NEO_card(screen, (SDL_Rect){barX, barY, barW, barH}, NEO_color(NEO_BG), MAX(3, SCALE1(1)), MAX(4, SCALE1(2)));
+        int inset = MAX(3, SCALE1(1)) + SCALE1(2);
+        int fillW = (barW - inset * 2) * overlayProgress / 100;
+        if (fillW > 0)
+            NEO_round_fill(screen, (SDL_Rect){barX + inset, barY + inset, fillW, barH - inset * 2}, SCALE1(2), NEO_color(NEO_YELLOW));
+
+        NEO_text(screen, overlayFont, pct, barX + barW + barGap, barY + (barH - pctH) / 2, pctW, NEO_color(NEO_INK), 1);
+    }
+
+    if (overlayDismissMode == OverlayDismissMode::DismissOnB) {
+        char* hints[] = {(char*)("B"), (char*)("BACK"), NULL};
+        NEO_blitButtonGroup(hints, 1, screen, 1);
+    } else if (overlayDismissMode == OverlayDismissMode::DismissOnA) {
+        char* hints[] = {(char*)("A"), (char*)("OK"), NULL};
+        NEO_blitButtonGroup(hints, 1, screen, 1);
+    } else if (overlayDismissMode == OverlayDismissMode::CancelHint) {
+        char* hints[] = {(char*)("B"), (char*)("CANCEL"), NULL};
+        NEO_blitButtonGroup(hints, 1, screen, 1);
+    } else if (overlayDismissMode == OverlayDismissMode::AcceptOrReturn) {
+        char* hints[] = {(char*)("A"), (char*)("OKAY"), (char*)("B"), (char*)("BACK"), NULL};
+        NEO_blitButtonGroup(hints, 1, screen, 1);
     }
 }

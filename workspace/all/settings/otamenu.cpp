@@ -636,6 +636,7 @@ namespace
         std::string message;
         std::atomic<bool> cancel{false};
         std::atomic<bool> cancellable{true};
+        std::atomic<int> percent{-1};
 
         void set(const std::string &msg)
         {
@@ -647,6 +648,8 @@ namespace
             std::lock_guard<std::mutex> l(lock);
             return message;
         }
+        void setPercent(int value) { percent = value; }
+        int getPercent() const { return percent.load(); }
     };
 
     // Returns an empty string on success.
@@ -656,12 +659,14 @@ namespace
             struct stat st;
             uint64_t got = (stat(dest.c_str(), &st) == 0) ? (uint64_t)st.st_size : 0;
             char msg[256];
-            if (asset.size > 0)
-                snprintf(msg, sizeof(msg), "Downloading %s\n\n%d%%  (%s / %s MB)",
-                         asset.name.c_str(), (int)(got * 100 / asset.size),
-                         formatMB(got).c_str(), formatMB(asset.size).c_str());
-            else
+            if (asset.size > 0) {
+                progress.setPercent((int)(got * 100 / asset.size));
+                snprintf(msg, sizeof(msg), "Downloading %s\n\n%s / %s MB",
+                         asset.name.c_str(), formatMB(got).c_str(), formatMB(asset.size).c_str());
+            } else {
+                progress.setPercent(-1);
                 snprintf(msg, sizeof(msg), "Downloading %s\n\n%s MB", asset.name.c_str(), formatMB(got).c_str());
+            }
             progress.set(msg);
             return progress.cancel.load();
         };
@@ -777,8 +782,8 @@ namespace
                 {
                     lastPct = pct;
                     char msg[128];
-                    snprintf(msg, sizeof(msg), "Extracting update\n\n%d%%\n\nPlease wait...", pct);
-                    progress.set(msg);
+                    progress.setPercent(pct);
+                    progress.set("Extracting update");
                 }
             }
             ok = ok && n == 0;
@@ -822,7 +827,8 @@ namespace
         std::string err = download(asset, zipPath, progress);
         if (err.empty())
         {
-            progress.set("Extracting update\n\n0%\n\nPlease wait...");
+            progress.setPercent(0);
+            progress.set("Extracting update");
             err = extract(zipPath, full, root, progress);
         }
         removeTree(workDir);
@@ -915,7 +921,7 @@ namespace OTA
         else
             status = selected < installed ? "Update available" : "Downgrade";
         if (releases.size() > 1)
-            status += "  ·  L/R to change";
+            status += "  ·  LEFT/RIGHT to change";
         versionItem->setDesc(status);
     }
 
@@ -1052,6 +1058,7 @@ namespace OTA
 
         Progress progress;
         progress.set("Preparing update...");
+        progress.setPercent(-1);
         std::string result;
         std::atomic<bool> done{false};
 
@@ -1063,7 +1070,8 @@ namespace OTA
 
         std::string shown;
         bool shownCancellable = true;
-        MenuList::showOverlay(progress.get(), OverlayDismissMode::CancelHint);
+        int shownPercent = -2;
+        MenuList::showProgressOverlay(progress.get(), progress.getPercent(), OverlayDismissMode::CancelHint);
         while (!done)
         {
             GFX_startFrame();
@@ -1074,11 +1082,13 @@ namespace OTA
 
             std::string current = progress.get();
             bool cancellable = progress.cancellable;
-            if (current != shown || cancellable != shownCancellable)
+            int percent = progress.getPercent();
+            if (current != shown || cancellable != shownCancellable || percent != shownPercent)
             {
                 shown = current;
                 shownCancellable = cancellable;
-                MenuList::showOverlay(shown, cancellable ? OverlayDismissMode::CancelHint : OverlayDismissMode::None);
+                shownPercent = percent;
+                MenuList::showProgressOverlay(shown, percent, cancellable ? OverlayDismissMode::CancelHint : OverlayDismissMode::None);
             }
             GFX_sync();
         }

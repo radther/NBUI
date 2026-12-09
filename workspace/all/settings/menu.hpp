@@ -347,6 +347,7 @@ public:
     MenuList(MenuList &) = delete;
 
     static void showOverlay(const std::string& message, OverlayDismissMode dismissMode = OverlayDismissMode::None);
+    static void showProgressOverlay(const std::string& message, int progress, OverlayDismissMode dismissMode = OverlayDismissMode::None);
     static void hideOverlay();
     static bool isOverlayVisible();
 
