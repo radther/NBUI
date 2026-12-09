@@ -4107,7 +4107,7 @@ static void PWR_updateBatteryStatus(void)
 	LEDS_applyRules();
 }
 
-static void PWR_updateNetworkStatus(void)
+void PWR_updateNetworkStatus(void)
 {
 	if (SDL_AtomicGet(&pwr.poll_network_status)) {
 		int is_online;
@@ -4318,13 +4318,28 @@ void PWR_requestSleep(void)
 }
 
 // TODO: this isn't whether it can sleep but more if it should sleep in response to the sleep button
+static int pwr_wake_locks = 0;
+
 void PWR_disableSleep(void)
 {
 	pwr.can_sleep = 0;
 }
 void PWR_enableSleep(void)
 {
-	pwr.can_sleep = 1;
+	if (pwr_wake_locks == 0)
+		pwr.can_sleep = 1;
+}
+void PWR_holdWakeLock(void)
+{
+	pwr_wake_locks++;
+	pwr.can_sleep = 0;
+}
+void PWR_releaseWakeLock(void)
+{
+	if (pwr_wake_locks > 0)
+		pwr_wake_locks--;
+	if (pwr_wake_locks == 0)
+		pwr.can_sleep = 1;
 }
 
 void PWR_disablePowerOff(void)

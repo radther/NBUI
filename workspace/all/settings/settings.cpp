@@ -404,6 +404,11 @@ namespace {
 // working after switching the firmware back to upstream NextUI.
 static void runUpdaterMode(Context &ctx, SDL_Surface *neo_bg)
 {
+    // Keep the screen awake while the updater is open, not just while a
+    // download is in flight. The update code also takes its own lock, so a
+    // failed or cancelled run cannot re-enable sleep underneath us.
+    PWR_holdWakeLock();
+
     auto *menu = new OTA::Menu();
 
     SDL_Rect listRect = {SCALE1(PADDING), NEO_LIST_TOP, ctx.screen->w - SCALE1(PADDING * 2),
@@ -484,6 +489,7 @@ static void runUpdaterMode(Context &ctx, SDL_Surface *neo_bg)
     }
 
     delete menu;
+    PWR_releaseWakeLock();
 }
 
 int main(int argc, char *argv[])

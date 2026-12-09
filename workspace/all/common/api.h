@@ -592,6 +592,9 @@ int PWR_deepSleep(void);
 void PWR_requestSleep(void);
 void PWR_disableSleep(void);
 void PWR_enableSleep(void);
+// Keep the device awake across nested owners (eg. the updater while it works).
+void PWR_holdWakeLock(void);
+void PWR_releaseWakeLock(void);
 
 void PWR_disableAutosleep(void);
 void PWR_enableAutosleep(void);
@@ -602,6 +605,7 @@ int PWR_isUSBConnected(void);
 int PWR_getBattery(void);
 
 int PWR_isOnline(void);
+void PWR_updateNetworkStatus(void);
 
 // rules-based presets managed and applied by LEDS_applyRules()
 enum LightProfile {

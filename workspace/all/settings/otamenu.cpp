@@ -922,6 +922,7 @@ namespace OTA
     bool Menu::refresh(std::string &error)
     {
         error.clear();
+        PWR_updateNetworkStatus();
         if (!(desktopBuild() || PWR_isOnline()))
         {
             error = "WiFi is not connected.\nConnect to a network first.";
@@ -1034,6 +1035,7 @@ namespace OTA
     {
         if (releases.empty())
             return NoOp;
+        PWR_updateNetworkStatus();
         if (!(desktopBuild() || PWR_isOnline()))
         {
             MenuList::showOverlay("WiFi is not connected.", OverlayDismissMode::DismissOnA);
