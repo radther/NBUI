@@ -172,3 +172,12 @@ For true colours:
 ```sh
 convert raw.png -separate -swap 0,2 -combine corrected.png
 ```
+
+## UpdaterNB
+
+`UpdaterNB` is not a separate UI. The pak runs the Settings binary with
+`--updaternb`, which opens `OTA::Menu` from `workspace/all/settings/otamenu.cpp`
+directly. It uses the same `MenuList`, Neo header, rows, shadows and button
+pills as Settings and the home screen, so changes to the shared menu style show
+up in the updater automatically. The original firmware `Updater` pak stays
+installed for switching back to upstream NextUI.
