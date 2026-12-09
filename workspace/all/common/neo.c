@@ -277,6 +277,8 @@ static int neo_shadow(void) { return MAX(5, SCALE1(2)); }
 static int neo_pad(void) { return SCALE1(8); }
 static uint32_t neo_ink(void) { return NEO_color(NEO_INK); }
 static uint32_t neo_paper(void) { return NEO_color(NEO_PAPER); }
+// A dimmed ink for "present but inactive" indicators such as WiFi without a link.
+static uint32_t neo_dim_ink(void) { return (NEO_color(NEO_INK) & 0xffffff00u) | 0x66u; }
 
 static int neo_battery_w(void) { return SCALE1(24); }
 static int neo_battery_h(void) { return SCALE1(14); }
@@ -358,7 +360,8 @@ int NEO_blitHardwareGroup(SDL_Surface* dst, int show_setting) {
 	}
 
 	ConnectionStrength strength = PLAT_connectionStrength();
-	int show_wifi = strength > SIGNAL_STRENGTH_OFF;
+	bool wifi_connected = strength >= SIGNAL_STRENGTH_LOW;
+	int show_wifi = WIFI_enabled();
 	int show_bt = PLAT_btIsConnected();
 	int show_audio = GetAudioSink() != AUDIO_SINK_DEFAULT;
 	int show_clock = CFG_getShowClock();
@@ -368,8 +371,11 @@ int NEO_blitHardwareGroup(SDL_Surface* dst, int show_setting) {
 	int icon_w[4];
 	int icons = 0;
 	SDL_Rect ir;
+	int wifi_asset = ASSET_WIFI;
+	if (wifi_connected)
+		wifi_asset = strength == SIGNAL_STRENGTH_HIGH ? ASSET_WIFI : strength == SIGNAL_STRENGTH_MED ? ASSET_WIFI_MED : ASSET_WIFI_LOW;
 	if (show_bt) { GFX_assetRect(ASSET_BLUETOOTH, &ir); icon_w[icons++] = ir.w; }
-	if (show_wifi) { GFX_assetRect(ASSET_WIFI, &ir); icon_w[icons++] = ir.w; }
+	if (show_wifi) { GFX_assetRect(wifi_asset, &ir); icon_w[icons++] = ir.w; }
 	if (show_audio) { GFX_assetRect(ASSET_AUDIO, &ir); icon_w[icons++] = ir.w; }
 	char clock_text[16] = "";
 	int clock_w = 0;
@@ -394,9 +400,8 @@ int NEO_blitHardwareGroup(SDL_Surface* dst, int show_setting) {
 		cx += r.w + gap;
 	}
 	if (show_wifi) {
-		int asset = strength == SIGNAL_STRENGTH_HIGH ? ASSET_WIFI : strength == SIGNAL_STRENGTH_MED ? ASSET_WIFI_MED : strength == SIGNAL_STRENGTH_LOW ? ASSET_WIFI_LOW : ASSET_WIFI_OFF;
-		SDL_Rect r; GFX_assetRect(asset, &r);
-		GFX_blitAssetColor(asset, NULL, dst, &(SDL_Rect){cx, cy + (SCALE1(12) - r.h) / 2}, neo_ink());
+		SDL_Rect r; GFX_assetRect(wifi_asset, &r);
+		GFX_blitAssetColor(wifi_asset, NULL, dst, &(SDL_Rect){cx, cy + (SCALE1(12) - r.h) / 2}, wifi_connected ? neo_ink() : neo_dim_ink());
 		cx += r.w + gap;
 	}
 	if (show_audio) {
