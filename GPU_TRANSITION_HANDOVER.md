@@ -339,13 +339,21 @@ Ordering details:
 - The first live frame prepares the incoming composition but does not present;
   the previous frame is already the outgoing page at t=0. The spring clock is
   reset after that preparation so the first visible frame starts cleanly.
-- Cartridge PNG decoding runs on a worker thread. A 200 ms settle timer keeps
-  decode contention out of scroll bursts; the previous cart stays visible until
-  the settled selection's art is ready.
+- Cartridge PNG decoding runs on a worker thread. Cached art swaps on the same
+  frame; uncached art decodes in the background and the previous cart stays
+  visible only until the result arrives.
 - When the pan finishes, queue one normal dirty render so the pill/thumbnail
   layers are present for the following idle frames.
-- Transitions to screens other than `SCREEN_GAMELIST` still use the blocking
-  `PLAT_animateSpringTransition()` path.
+- Live screens are listed in `Neo_transition_live_screen()`: the game list and
+  the quick menu. Both draw their content into the base screen, so a selection
+  change during the pan can recompose the incoming page without touching the
+  frozen outgoing page. These are the only NextUI screens that use
+  `animationdirection`; the blocking `PLAT_animateSpringTransition()` helper is
+  still used by the minarch pause menu.
+- The quick menu keeps its own 160 ms selection shake while the page slides.
+  Moving between cards, moving down to the actions row, or opening an item
+  immediately updates the incoming page; opening an item or closing the menu
+  mid-pan lands the current frame and starts the next pan from it.
 
 ### Fully live overlays
 

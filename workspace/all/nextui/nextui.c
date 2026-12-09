@@ -2542,6 +2542,13 @@ static void Neo_transition_direction(int direction, int* dx, int* dy) {
 	else if (direction == SLIDE_DOWN) *dy = 1;
 }
 
+// Screens that can keep their incoming page live while the spring runs. Their
+// content is drawn into the base screen, so a dirty frame can recompose it
+// without disturbing the frozen outgoing page.
+static int Neo_transition_live_screen(int screen_id) {
+	return screen_id == SCREEN_GAMELIST || screen_id == SCREEN_QUICKMENU;
+}
+
 static void Neo_transition_start(Uint32 now, int direction, int duration, int screen_id) {
 	neo_transition_active = 1;
 	neo_transition_compose_pending = 1;
@@ -2824,14 +2831,6 @@ static void Neo_draw_pill_text(int y) {
 	if (!globalpill_text) return;
 	Uint8 alpha = (Uint8)(255.0f * Neo_pill_text_mix());
 	SDL_SetSurfaceAlphaMod(globalpill_text, alpha);
-	GFX_drawOnLayer(globalpill_text, SCALE1(PADDING), y, globalpill_text->w, globalpill_text->h, 1.0f, 0, LAYER_SCROLLTEXT);
-}
-
-// Baked transition frames should not capture the short selection-text fade;
-// otherwise the label sits at partial opacity for the whole pan.
-static void Neo_draw_pill_text_full(int y) {
-	if (!globalpill_text) return;
-	SDL_SetSurfaceAlphaMod(globalpill_text, 255);
 	GFX_drawOnLayer(globalpill_text, SCALE1(PADDING), y, globalpill_text->w, globalpill_text->h, 1.0f, 0, LAYER_SCROLLTEXT);
 }
 
@@ -3747,7 +3746,7 @@ int main (int argc, char *argv[]) {
 			// Spring transitions compose the outgoing frame on the GPU; the
 			// game-switcher path still needs its CPU surface for its own fade.
 			bool spring_transition = (animationdirection != ANIM_NONE && CFG_getMenuTransitions());
-			bool live_transition = spring_transition && currentScreen == SCREEN_GAMELIST;
+			bool live_transition = spring_transition && Neo_transition_live_screen(currentScreen);
 
 			// If the live pan is still running but the incoming screen has
 			// changed again (a new directory, Back, quick menu, or a game
@@ -3768,7 +3767,7 @@ int main (int argc, char *argv[]) {
 			}
 
 			bool transition_incoming = live_transition ||
-				(neo_transition_active && currentScreen == SCREEN_GAMELIST);
+				(neo_transition_active && Neo_transition_live_screen(currentScreen));
 
 			// clear only background layer on start
 			if(lastScreen==SCREEN_GAME || lastScreen==SCREEN_OFF) {
@@ -4189,39 +4188,9 @@ int main (int argc, char *argv[]) {
 				// this frame before the strip is drawn.
 				neo_transition_compose_pending = 1;
 			}
-			else if(animationdirection != ANIM_NONE) {
-				if(CFG_getMenuTransitions()) {
-					Neo_refresh_background_layer(1);
-					folderbgchanged = 1;
-					GFX_clearLayers(LAYER_TRANSITION);
-					// Draw the selection pill at its target position before capturing the new
-					// screen, so the cursor is present in the incoming slide surface rather than
-					// blinking in after the transition animation ends.
-					if (currentScreen == SCREEN_GAMELIST && total > 0 && globalpill && list_show_entry_names) {
-						SDL_LockMutex(animMutex);
-						GFX_drawOnLayer(globalpill, SCALE1(PADDING), neo_pill_to_y, globalpill->w, globalpill->h, 1.0f, 0, LAYER_SCROLLTEXT);
-						Neo_draw_pill_text_full(neo_pill_to_y);
-						SDL_UnlockMutex(animMutex);
-					}
-					GFX_prepareSpringTransition();
-					// These layers are baked into the incoming frame. Clear them
-					// before the pan starts so they do not float above the moving
-					// page at their final screen position.
-					GFX_clearLayers(LAYER_SCROLLTEXT);
-					GFX_clearLayers(LAYER_THUMBNAIL);
-					GFX_clearLayers(LAYER_IDK2);
-					int dx = 0;
-					int dy = 0;
-					Neo_transition_direction(animationdirection, &dx, &dy);
-					int duration = CFG_getMenuTransitionDuration();
-					GFX_animateSpringTransition(dx, dy, duration, LAYER_THUMBNAIL, NEO_color(NEO_BG));
-					if (currentScreen == SCREEN_GAMELIST && top && top->entries->count > 0 &&
-							top->selected >= 0 && top->selected < top->entries->count) {
-						neo_cart_float_epoch = SDL_GetTicks() - NEO_CART_FLOAT_CENTER_MS;
-						Neo_cart_tick(top->entries->items[top->selected]);
-					}
-				}
-				// animation done
+			else if (animationdirection != ANIM_NONE) {
+				// Menu transitions are disabled for this move; land on the
+				// destination without animating.
 				animationdirection = ANIM_NONE;
 			}
 

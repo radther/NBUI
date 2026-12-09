@@ -103,7 +103,9 @@ and graphs stay readable.
   return to their exact starting positions.
 - Quick menu navigation is vertical: it sits above the game list, so opening
   pans the camera up (the menu drops in from the top) and closing pans down.
-  It uses the same spring, direction logic and 170ms/240ms timing as the lists.
+  It uses the same spring, direction logic and 170ms/240ms timing as the lists,
+  and stays interactive during the pan: moving between cards or actions
+  recomposes the incoming page while it slides.
 - System navigation is a camera pan across a two-page strip: the old and new
   screens stay adjacent and move together. Forward pans the camera right (the
   new page comes from the right); back pans left. One spring overshoots and
