@@ -39,11 +39,11 @@ DISPLAY=:$DISPLAY_NUM xdotool windowactivate --sync "$WID" 2>/dev/null || DISPLA
 case "$STATE" in
 	root) ;;
 	gba)
-		DISPLAY=:$DISPLAY_NUM xdotool key --clearmodifiers --window "$WID" Down
-		sleep 0.3
-		DISPLAY=:$DISPLAY_NUM xdotool key --clearmodifiers --window "$WID" Down
-		sleep 0.8
-		DISPLAY=:$DISPLAY_NUM xdotool key --clearmodifiers --window "$WID" s
+		DISPLAY=:$DISPLAY_NUM xdotool key --delay 100 --clearmodifiers --window "$WID" Down
+		sleep 0.7
+		DISPLAY=:$DISPLAY_NUM xdotool key --delay 100 --clearmodifiers --window "$WID" Down
+		sleep 0.9
+		DISPLAY=:$DISPLAY_NUM xdotool key --delay 100 --clearmodifiers --window "$WID" s
 		;;
 	quick)
 		DISPLAY=:$DISPLAY_NUM xdotool key --clearmodifiers --window "$WID" space
