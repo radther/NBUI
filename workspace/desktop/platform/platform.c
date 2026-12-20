@@ -73,7 +73,7 @@ void PLAT_quitInput(void) {
 
 void PLAT_getNetworkStatus(int* is_online)
 {
-	*is_online = 0;
+	*is_online = CFG_getWifi() ? 1 : 0;
 }
 
 void PLAT_getBatteryStatus(int* is_charging, int* charge) {
@@ -96,6 +96,7 @@ void PLAT_enableBacklight(int enable) {
 }
 
 void PLAT_powerOff(int reboot) {
+	touch(reboot > 0 ? "/tmp/reboot" : "/tmp/poweroff");
 	SND_quit();
 	VIB_quit();
 	PWR_quit();
@@ -257,8 +258,8 @@ void PLAT_setCurrentTimezone(const char* tz) {
 
  void PLAT_wifiInit() {}
  bool PLAT_hasWifi() { return true; }
- bool PLAT_wifiEnabled() { return true; }
- void PLAT_wifiEnable(bool on) {}
+ bool PLAT_wifiEnabled() { return CFG_getWifi(); }
+ void PLAT_wifiEnable(bool on) { CFG_setWifi(on); }
 
  int PLAT_wifiScan(struct WIFI_network *networks, int max) {
 	for (int i = 0; i < 5; i++) {
@@ -284,6 +285,21 @@ void PLAT_setCurrentTimezone(const char* tz) {
  void PLAT_wifiConnect(char *ssid, WifiSecurityType sec) {}
  void PLAT_wifiConnectPass(const char *ssid, WifiSecurityType sec, const char* pass) {}
  void PLAT_wifiDisconnect() {}
+
+ /////////////////////////
+
+// The desktop simulator emulates a Brick for demos and screenshots, so expose
+// the same Bluetooth/deep-sleep capability gates as the device without touching
+// real radios.
+ bool PLAT_hasBluetooth() { return true; }
+ bool PLAT_bluetoothEnabled() { return CFG_getBluetooth(); }
+ void PLAT_bluetoothEnable(bool on) { CFG_setBluetooth(on); }
+ bool PLAT_bluetoothDiagnosticsEnabled() { return CFG_getBluetoothDiagnostics(); }
+ void PLAT_bluetoothDiagnosticsEnable(bool on) { CFG_setBluetoothDiagnostics(on); }
+ bool PLAT_btIsConnected(void) { return CFG_getBluetooth(); }
+
+ int PLAT_supportsDeepSleep(void) { return 1; }
+ int PLAT_deepSleep(void) { return 0; }
 
  /////////////////////////
 

@@ -13,6 +13,7 @@ export PREFIX_LOCAL=/var/tmp/nextui
 export UNAME_S=Linux
 export PLATFORM=desktop
 export UNION_PLATFORM=desktop
+export DEVICE=brick
 
 cd "$ROOT/workspace/all/nextui"
 make PLATFORM=desktop >/tmp/neo-ui-build.log 2>&1
@@ -39,7 +40,9 @@ case "$STATE" in
 	root) ;;
 	gba)
 		DISPLAY=:$DISPLAY_NUM xdotool key --clearmodifiers --window "$WID" Down
-		sleep 1.0
+		sleep 0.3
+		DISPLAY=:$DISPLAY_NUM xdotool key --clearmodifiers --window "$WID" Down
+		sleep 0.8
 		DISPLAY=:$DISPLAY_NUM xdotool key --clearmodifiers --window "$WID" s
 		;;
 	quick)

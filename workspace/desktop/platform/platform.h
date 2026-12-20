@@ -133,7 +133,7 @@
 #define FIXED_WIDTH		1024
 #define FIXED_HEIGHT	768
 #define MAIN_ROW_COUNT 6
-#define QUICK_SWITCHER_COUNT 3
+#define QUICK_SWITCHER_COUNT 4
 #define PADDING 5
 
 // emulate TSP

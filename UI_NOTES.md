@@ -264,6 +264,35 @@ VM. Pull it with `limactl shell cartridge -- cat ...` or use the helper output.
 This loop is intentionally separate from the device build; a desktop rebuild is
 about a second once the VM is warm.
 
+## Desktop simulator / demo recording
+
+The desktop target renders the same 1024x768 Brick layout at scale 3 and is
+configured as a Brick simulator for screenshots and demo capture:
+
+- The fixture lives at `/var/tmp/nextui/sdcard` inside the Lima VM (symlink to
+  the ignored `.ui-sd` directory on the host). It contains the Brick's `Roms`
+  (including `.media` art), `Saves`, `Bios`, `Cheats`, `Collections`,
+  `Overlays`, `Shaders`, `.media` backgrounds and `.userdata/shared` data
+  pulled over ADB. Device ScreenScraper credentials are intentionally not
+  copied over the local fixture.
+- Desktop platform capability stubs expose the same gates as the Brick:
+  Wi-Fi state follows config, Bluetooth is supported with config-backed
+  enabled/connected state and diagnostics, and deep sleep is supported so the
+  Sleep action appears. Desktop builds set `DEVICE=brick`, and its 4-slot
+  Quick Switcher shrinks cards just enough to fit all four top tiles on the
+  1024px canvas. The fixture config enables Recents, Collections and Tools,
+  plus the `Favorites` and `RPGs` demo collections, so the full Quick Menu
+  (Recents, Collections, Games, Tools and all seven actions) is visible.
+- `.ui-sd/Tools/desktop` contains the desktop-built tool paks (Battery, Block,
+  Clock, Files, Game Tracker, Input, LedControl, Pak Store, Scraper, Settings)
+  with their binaries and launch scripts. Desktop emulator paks mirror the
+  Brick's installed emulator names so system lists and Recents stay complete;
+  emulators without desktop cores use placeholder launchers.
+- `.ui-sd/.system/desktop/paks/MinUI.pak/launch.sh` runs the device-style
+  launcher loop, re-launching NextUI after tools/emulators return so tool
+  navigation can be recorded in the simulator. `scripts/ui-shot-vm.sh` exports
+  `DEVICE=brick`; its `gba` state accounts for the populated root list.
+
 ## Device build / deploy
 
 ```sh

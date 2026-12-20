@@ -2,6 +2,7 @@
 # MinUI.pak
 
 export PLATFORM="desktop"
+export DEVICE="brick"
 # I put some thinking into what path to use, this is the only one that ticks all the boxes:
 # - writable by normal user
 # - not likely to be accidentally deleted by user
@@ -74,10 +75,11 @@ parse_hook_cmd() {
 
 EXEC_PATH="/tmp/nextui_exec"
 NEXT_PATH="/tmp/next"
-touch "$EXEC_PATH"  && sync
-#while [ -f $EXEC_PATH ]; do
+rm -f /tmp/poweroff /tmp/reboot
+touch "$EXEC_PATH" && sync
+while [ -f $EXEC_PATH ]; do
 	nextui.elf # &> $LOGS_PATH/nextui.txt
-	
+
 	if [ -f $NEXT_PATH ]; then
 		CMD=`cat $NEXT_PATH`
 		parse_hook_cmd "$CMD"
@@ -89,4 +91,9 @@ touch "$EXEC_PATH"  && sync
 		"$SYSTEM_PATH/bin/run_hooks.sh" post-launch.d
 		rm -f $NEXT_PATH
 	fi
-#done
+
+	if [ -f "/tmp/poweroff" ] || [ -f "/tmp/reboot" ]; then
+		rm -f /tmp/poweroff /tmp/reboot
+		exit 0
+	fi
+done

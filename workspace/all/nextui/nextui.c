@@ -4422,6 +4422,11 @@ int main (int argc, char *argv[]) {
 					int shadow = NEO_shadow_offset();
 					int top_size = SCALE1(78);
 					int top_gap = SCALE1(12);
+					int top_available = screen->w - pad * 2;
+					if (qm_slots > 0) {
+						int fit = (top_available - (qm_slots - 1) * top_gap) / qm_slots;
+						if (fit < top_size) top_size = fit;
+					}
 					int top_total = qm_slots * top_size + (qm_slots - 1) * top_gap;
 					int top_x = (screen->w - top_total) / 2 - qm_shift * (top_size + top_gap);
 					int top_y = SCALE1(PILL_SIZE + PADDING + BUTTON_MARGIN + 14);
