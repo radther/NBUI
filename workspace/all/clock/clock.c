@@ -362,7 +362,7 @@ int main(int argc, char* argv[]) {
 			NEO_fill(screen, (SDL_Rect){0, 0, screen->w, screen->h}, NEO_color(NEO_BG));
 
 			int hardware_w = NEO_blitHardwareGroupEx(screen, show_setting, 0);
-			NEO_header(screen, "TOOLS / CLOCK", "CLOCK",
+			NEO_header(screen, "TOOL", "CLOCK",
 				screen->w - SCALE1(PADDING) - hardware_w - SCALE1(12));
 			draw_mode_tag(screen, hardware_w, show_24hour);
 

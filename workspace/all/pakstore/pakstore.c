@@ -284,11 +284,11 @@ static void kill_and_reap(pid_t pid) {
 	}
 }
 
-static void header_draw(const char* kicker, const char* title) {
+static void header_draw(const char* title) {
 	NEO_fill(screen, (SDL_Rect){ 0, 0, screen->w, screen->h }, NEO_color(NEO_BG));
 	int pad = SCALE1(PADDING);
 	int hardware_w = NEO_blitHardwareGroup(screen, 0);
-	NEO_header(screen, kicker, title, screen->w - pad - hardware_w - SCALE1(12));
+	NEO_header(screen, "TOOL", title, screen->w - pad - hardware_w - SCALE1(12));
 }
 
 static void content_area(int* top, int* bottom) {
@@ -1219,7 +1219,7 @@ static void draw_list_message(const char* message) {
 }
 
 static void draw_main_screen(void) {
-	header_draw("TOOLS / PAK STORE", "PAK STORE");
+	header_draw("PAK STORE");
 	int pad = SCALE1(PADDING);
 	int top, bottom;
 	content_area(&top, &bottom);
@@ -1304,7 +1304,7 @@ static void draw_main_screen(void) {
 }
 
 static void draw_browse_screen(void) {
-	header_draw("PAK STORE / BROWSE", "BROWSE");
+	header_draw("BROWSE");
 	int pad = SCALE1(PADDING);
 	int top, bottom;
 	content_area(&top, &bottom);
@@ -1341,9 +1341,7 @@ static const char* pak_version_meta(const Pak* pak, int* has_update, int* is_ins
 }
 
 static void draw_paklist_screen(void) {
-	char kicker[128];
-	snprintf(kicker, sizeof(kicker), "PAK STORE / BROWSE");
-	header_draw(kicker, list_category[0] ? list_category : "PAKS");
+	header_draw(list_category[0] ? list_category : "PAKS");
 	int pad = SCALE1(PADDING);
 	int top, bottom;
 	content_area(&top, &bottom);
@@ -1370,7 +1368,7 @@ static void draw_paklist_screen(void) {
 }
 
 static void draw_updates_screen(void) {
-	header_draw("PAK STORE / UPDATES", "UPDATES");
+	header_draw("UPDATES");
 	int pad = SCALE1(PADDING);
 	int top, bottom;
 	content_area(&top, &bottom);
@@ -1411,7 +1409,7 @@ static void draw_updates_screen(void) {
 }
 
 static void draw_manage_screen(void) {
-	header_draw("PAK STORE / INSTALLED", "INSTALLED");
+	header_draw("INSTALLED");
 	int pad = SCALE1(PADDING);
 	int top, bottom;
 	content_area(&top, &bottom);
@@ -1460,7 +1458,7 @@ static void settings_items(SettingsItem* items) {
 }
 
 static void draw_settings_screen(void) {
-	header_draw("PAK STORE / SETTINGS", "SETTINGS");
+	header_draw("SETTINGS");
 	int pad = SCALE1(PADDING);
 	int top, bottom;
 	content_area(&top, &bottom);
@@ -1642,7 +1640,7 @@ static void detail_draw(void) {
 	if (!detail.active || detail.pak_index < 0 || detail.pak_index >= storefront.count)
 		return;
 	const Pak* pak = &storefront.paks[detail.pak_index];
-	header_draw("PAK STORE / DETAIL", pak_display_name(pak));
+	header_draw(pak_display_name(pak));
 	draw_tags_for_detail(pak);
 	SDL_Rect card, view, sb;
 	detail_view_layout(&card, &view, &sb);
@@ -1723,9 +1721,7 @@ static void detail_draw(void) {
 }
 
 static void draw_result_screen(void) {
-	char kicker[128];
-	snprintf(kicker, sizeof(kicker), "PAK STORE / %s", result_state.tag);
-	header_draw(kicker, result_state.title);
+	header_draw(result_state.title);
 	int pad = SCALE1(PADDING);
 	int border = NEO_border_width();
 	int shadow = NEO_shadow_offset();
@@ -1770,7 +1766,7 @@ static void draw_result_screen(void) {
 }
 
 static void draw_loading_screen(Uint32 now) {
-	header_draw("TOOLS / PAK STORE", "PAK STORE");
+	header_draw("PAK STORE");
 	int pad = SCALE1(PADDING);
 	int border = NEO_border_width();
 	int shadow = NEO_shadow_offset();
@@ -1807,7 +1803,7 @@ static void draw_loading_screen(Uint32 now) {
 }
 
 static void draw_load_error_screen(void) {
-	header_draw("TOOLS / PAK STORE", "STORE ERROR");
+	header_draw("STORE ERROR");
 	int pad = SCALE1(PADDING);
 	int border = NEO_border_width();
 	int shadow = NEO_shadow_offset();
@@ -1847,7 +1843,7 @@ static void draw_load_error_screen(void) {
 }
 
 static void draw_info_screen(void) {
-	header_draw("PAK STORE / INFO", "INFO");
+	header_draw("INFO");
 	int pad = SCALE1(PADDING);
 	int tag_h = SCALE1(11);
 	int y = pad + NEO_HEADER_H + SCALE1(4);
@@ -1909,24 +1905,20 @@ static void info_build(void) {
 
 static void progress_draw(void) {
 	const char* title = "INSTALLING";
-	const char* kicker = "PAK STORE / INSTALL";
 	int accent_role = NEO_ROLE_CONFIRM;
 	if (op_kind == OP_UPDATE) {
 		title = "UPDATING";
-		kicker = "PAK STORE / UPDATE";
 		accent_role = NEO_ROLE_INFO;
 	}
 	else if (op_kind == OP_UPDATE_ALL) {
 		title = "UPDATING ALL";
-		kicker = "PAK STORE / UPDATE";
 		accent_role = NEO_ROLE_INFO;
 	}
 	else if (op_kind == OP_UNINSTALL) {
 		title = "REMOVING";
-		kicker = "PAK STORE / REMOVE";
 		accent_role = NEO_ROLE_ACTION;
 	}
-	header_draw(kicker, title);
+	header_draw(title);
 	int pad = SCALE1(PADDING);
 	int border = NEO_border_width();
 	int shadow = NEO_shadow_offset();

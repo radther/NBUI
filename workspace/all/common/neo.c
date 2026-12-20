@@ -449,7 +449,7 @@ static void neo_indicator(SDL_Surface* dst, int show_setting, int x, int y, int 
 	uint32_t accent = NEO_color(NEO_YELLOW);
 	if (show_setting == 2) {
 		value = GetVolume(); vmin = VOLUME_MIN; vmax = VOLUME_MAX;
-		asset = value > 0 ? ASSET_VOLUME : ASSET_VOLUME_MUTE;
+		asset = (GetMute() || value <= 0) ? ASSET_VOLUME_MUTE : ASSET_VOLUME;
 		accent = NEO_color(NEO_BLUE);
 	}
 	else if (show_setting == 3) {
@@ -473,11 +473,6 @@ static void neo_indicator(SDL_Surface* dst, int show_setting, int x, int y, int 
 	int fill_w = 0;
 	if (vmax > vmin) fill_w = (bar_w - SCALE1(6)) * (value - vmin) / (vmax - vmin);
 	if (fill_w > 0) NEO_round_fill(dst, (SDL_Rect){bar_x + SCALE1(3), bar_y + SCALE1(3), fill_w, bar_h - SCALE1(6)}, SCALE1(1), accent);
-	if (GetMute()) {
-		int lx = bar_x + (bar_w - SCALE1(8)) / 2;
-		int ly = bar_y + (bar_h - SCALE1(10)) / 2;
-		NEO_fill(dst, (SDL_Rect){lx, ly, SCALE1(8), SCALE1(10)}, neo_ink());
-	}
 }
 
 int NEO_blitHardwareGroupEx(SDL_Surface* dst, int show_setting, int show_clock) {

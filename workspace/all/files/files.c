@@ -1638,7 +1638,7 @@ static void draw_base(Uint32 now) {
 
 	int pad = SCALE1(PADDING);
 	int hardware_w = NEO_blitHardwareGroup(screen, show_setting);
-	NEO_header(screen, "TOOLS / FILES", "FILES",
+	NEO_header(screen, "TOOL", "FILES",
 		screen->w - pad - hardware_w - SCALE1(12));
 	if (ui_mode == UI_BROWSE) {
 		if (show_setting && !GetHDMI()) {
@@ -1657,7 +1657,7 @@ static void draw_controls(void) {
 	int pad = SCALE1(PADDING);
 	NEO_fill(screen, (SDL_Rect){ 0, 0, screen->w, screen->h }, NEO_color(NEO_BG));
 	int hardware_w = NEO_blitHardwareGroup(screen, show_setting);
-	NEO_header(screen, "TOOLS / FILES", "CONTROLS",
+	NEO_header(screen, "TOOL", "CONTROLS",
 		screen->w - pad - hardware_w - SCALE1(12));
 
 	int content_top = layout_content_top;
@@ -1726,7 +1726,7 @@ static void draw_image(void) {
 	int header_right = screen->w - pad - hardware_w - SCALE1(12);
 	int capped_right = pad + SCALE1(240);
 	if (header_right > capped_right) header_right = capped_right;
-	NEO_header(screen, "FILES / IMAGE", viewer.name[0] ? viewer.name : "IMAGE",
+	NEO_header(screen, "TOOL", viewer.name[0] ? viewer.name : "IMAGE",
 		header_right);
 
 	SDL_Rect view = {

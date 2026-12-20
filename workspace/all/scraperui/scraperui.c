@@ -772,7 +772,7 @@ static void draw_main(int show_hints) {
 	NEO_fill(screen, (SDL_Rect){0, 0, screen->w, screen->h}, NEO_color(NEO_BG));
 	int pad = SCALE1(PADDING);
 	int hardware_w = NEO_blitHardwareGroup(screen, 0);
-	NEO_header(screen, "TOOLS / SCRAPER", "SCRAPER", screen->w - pad - hardware_w - SCALE1(12));
+	NEO_header(screen, "TOOL", "SCRAPER", screen->w - pad - hardware_w - SCALE1(12));
 
 	int tag_h = SCALE1(12);
 	int tag_y = pad + NEO_HEADER_H + SCALE1(4);
@@ -875,7 +875,7 @@ static void draw_setup(void) {
 	NEO_fill(screen, (SDL_Rect){0, 0, screen->w, screen->h}, NEO_color(NEO_BG));
 	int pad = SCALE1(PADDING);
 	int hardware_w = NEO_blitHardwareGroup(screen, 0);
-	NEO_header(screen, "TOOLS / SCRAPER", "SETUP", screen->w - pad - hardware_w - SCALE1(12));
+	NEO_header(screen, "TOOL", "SETUP", screen->w - pad - hardware_w - SCALE1(12));
 
 	TTF_Font* body = font.label;
 	TTF_Font* section = font.neoSmall;
@@ -921,7 +921,7 @@ static void draw_setup(void) {
 	NEO_fill(screen, (SDL_Rect){0, 0, screen->w, screen->h}, NEO_color(NEO_BG));
 	int pad = SCALE1(PADDING);
 	int hardware_w = NEO_blitHardwareGroup(screen, 0);
-	NEO_header(screen, "TOOLS / SCRAPER", "SETUP", screen->w - pad - hardware_w - SCALE1(12));
+	NEO_header(screen, "TOOL", "SETUP", screen->w - pad - hardware_w - SCALE1(12));
 
 	TTF_Font* body = font.label;
 	TTF_Font* section = font.neoSmall;
@@ -969,7 +969,7 @@ static void draw_running(void) {
 	int pad = SCALE1(PADDING);
 	int hardware_w = NEO_blitHardwareGroup(screen, 0);
 	const char* title = last_target_label[0] ? last_target_label : "SCRAPING";
-	NEO_header(screen, "TOOLS / SCRAPER", title, screen->w - pad - hardware_w - SCALE1(12));
+	NEO_header(screen, "TOOL", title, screen->w - pad - hardware_w - SCALE1(12));
 
 	int content_x = pad;
 	int content_w = screen->w - pad * 2;
@@ -1071,7 +1071,7 @@ static void draw_done(void) {
 	NEO_fill(screen, (SDL_Rect){0, 0, screen->w, screen->h}, NEO_color(NEO_BG));
 	int pad = SCALE1(PADDING);
 	int hardware_w = NEO_blitHardwareGroup(screen, 0);
-	NEO_header(screen, "TOOLS / SCRAPER", child_canceled ? "STOPPED" : "FINISHED",
+	NEO_header(screen, "TOOL", child_canceled ? "STOPPED" : "FINISHED",
 		screen->w - pad - hardware_w - SCALE1(12));
 
 	int content_x = pad;

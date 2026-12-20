@@ -201,7 +201,7 @@ static void clamp_scroll(int sel, int* start, int count, int rows) {
 static void draw_header(int show_setting) {
 	int pad = layout.pad;
 	int hardware_w = NEO_blitHardwareGroup(screen, show_setting);
-	NEO_header(screen, "TOOLS / GAME TRACKER", "GAME TRACKER",
+	NEO_header(screen, "TOOL", "GAME TRACKER",
 		screen->w - pad - hardware_w - SCALE1(12));
 }
 

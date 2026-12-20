@@ -257,7 +257,7 @@ static void draw_screen(SDL_Surface* dst, int show_setting) {
 	NEO_fill(dst, (SDL_Rect){0, 0, dst->w, dst->h}, NEO_color(NEO_BG));
 
 	int hw = NEO_blitHardwareGroup(dst, show_setting);
-	NEO_header(dst, "TOOLS / BATTERY", "BATTERY", dst->w - pad - hw - SCALE1(12));
+	NEO_header(dst, "TOOL", "BATTERY", dst->w - pad - hw - SCALE1(12));
 
 	// Charge-state tag in the gap between the header and the hardware pill.
 	{

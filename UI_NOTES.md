@@ -9,7 +9,8 @@ launcher.
 
 - Palette, geometry, rounded primitives: `workspace/all/common/neo.h` / `neo.c`
 - Shared chrome: `NEO_header`, `NEO_blitHardwareGroup`, `NEO_blitButtonGroup`,
-  `NEO_message`
+  `NEO_message`. Converted tool paks use a single `TOOL` kicker above their own
+  title so the header top line never repeats the tool name.
 - Shared components: `NEO_tag` / `NEO_tag_colored`, `NEO_clock_face_*`,
   `NEO_border_width`, `NEO_shadow_offset`, `NEO_progress` (rounded progress
   bar with hard shadow, used by the updater overlay, Battery and Scraper),
@@ -273,7 +274,7 @@ functionality (history graph, zoom, page scrolling, current level, time since
 charge, remaining charge estimate and longest session) and lays it out as a
 dashboard:
 
-- Header with the shared `TOOLS / BATTERY` title card, hardware pill and a
+- Header with the shared `TOOL` kicker, `BATTERY` title card, hardware pill and a
   charge-state `NEO_tag` (`CHARGING` in green or `ON BATTERY` in lilac).
 - Four `NEO_stat_card` tiles: Current (with a `NEO_progress` level bar colored
   by threshold/charging state), Since Charge / Charging For, Remaining
@@ -296,7 +297,8 @@ play activity data (per-game total time, average session length, play count,
 ordered by total time) and the original `UP`/`DOWN`/`B` navigation, without
 the old scroll hint chip.
 
-- Header with the shared `TOOLS / GAME TRACKER` title card and hardware pill.
+- Header with the shared `TOOL` kicker and `GAME TRACKER` title card plus
+  hardware pill.
 - Four `NEO_stat_card` tiles: Playtime (yellow, with `total time` caption),
   Games (lilac), Sessions (cyan) and Avg Play (green, per-session average).
 - The ranked list uses `NEO_thumb_row`: the scraper's `support-2D`
@@ -379,8 +381,9 @@ no longer cloned or packaged.
   `FULL CONTROLS` page. That page lists `L1/R1` pane switching, `L2/R2`
   switch + folder sync, `X` actions, the `MENU` Files menu, `A/B` open/up
   and `D-PAD` navigation in paper cards, with `B BACK` returning to Files.
-- The image viewer shows the selected image fit to a paper card under the
-  shared `FILES / IMAGE` header. `L1/R1` (or `LEFT/RIGHT`) steps through the
+- The image viewer shows the selected image fit to a paper card under a
+  header with the shared `TOOL` kicker and the image filename as title.
+  `L1/R1` (or `LEFT/RIGHT`) steps through the
   other images in the same folder, updating the pane selection, and `B`
   closes the viewer.
 - The `X` item menu is an overlay card with the shared pop spring
