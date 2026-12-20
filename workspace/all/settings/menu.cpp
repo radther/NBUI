@@ -549,9 +549,11 @@ void MenuList::draw(SDL_Surface *surface, const SDL_Rect &dst, const SDL_Rect &d
         if (scrollable)
         {
             int visible = std::max(1, scope.end - scope.start);
-            int scroll_w = SCALE1(3);
+            int scroll_w = SCALE1(2);
+            int gutter = surface->w - (dst.x + dst.w);
+            int sb_x = dst.x + dst.w + gutter - SCALE1(1) - scroll_w;
             SDL_Rect sb = {
-                dst.x + dst.w - scroll_w,
+                sb_x,
                 dst.y,
                 scroll_w,
                 visible * NEO_ROW_H
@@ -660,8 +662,7 @@ void MenuList::drawRows(SDL_Surface *surface, const SDL_Rect &dst)
         return;
     }
 
-    const bool scrollable = items.size() > (size_t)scope.max_visible_options;
-    int row_w = dst.w - (scrollable ? SCALE1(3) + SCALE1(4) + NEO_shadow_offset() : 0);
+    int row_w = dst.w;
     if (row_w < 1) row_w = 1;
     int selected_row = scope.selected - scope.start;
     int visible = scope.end - scope.start;
