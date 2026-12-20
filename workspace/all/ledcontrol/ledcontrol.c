@@ -517,10 +517,6 @@ int main(int argc, char* argv[]) {
 	PAD_init();
 	PWR_init();
 
-	GFX_clearAll();
-	GFX_clearLayers(0);
-	GFX_flip(screen);
-
 	// GFX_init() is what gets the platform far enough along to answer this
 	// (the trimui platforms only learn their model in PLAT_initPlatform)
 	num_lights = LEDS_getCount();
@@ -598,18 +594,20 @@ int main(int argc, char* argv[]) {
 		if (PAD_justPressed(BTN_B)) {
 			quit = 1;
 		}
-		else if (PAD_justPressed(BTN_DOWN)) {
+		else if (PAD_justRepeated(BTN_DOWN)) {
 			int previous = selected_setting;
-			NEO_list_move_selection(&selected_setting, NUM_MAIN_OPTIONS, 1, 1);
+			NEO_list_move_selection(&selected_setting, NUM_MAIN_OPTIONS, 1,
+				PAD_justPressed(BTN_DOWN));
 			if (selected_setting != previous) {
 				row_shake_axis = 1;
 				NEO_shake_start(&row_shake, 1, CFG_getMenuAnimations());
 				dirty = 1;
 			}
 		}
-		else if (PAD_justPressed(BTN_UP)) {
+		else if (PAD_justRepeated(BTN_UP)) {
 			int previous = selected_setting;
-			NEO_list_move_selection(&selected_setting, NUM_MAIN_OPTIONS, -1, 1);
+			NEO_list_move_selection(&selected_setting, NUM_MAIN_OPTIONS, -1,
+				PAD_justPressed(BTN_UP));
 			if (selected_setting != previous) {
 				row_shake_axis = 1;
 				NEO_shake_start(&row_shake, -1, CFG_getMenuAnimations());

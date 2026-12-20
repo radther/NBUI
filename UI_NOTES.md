@@ -244,11 +244,13 @@ and graphs stay readable.
   with transitions off no toast or reveal is used.
 - Tools remember where they were launched from and return there instead of
   falling back to the systems list: a tool launched from the Tools list
-  entered from Home restores that list and its selected pak; one launched from
-  Quick Menu (directly or through its Tools directory tile) restores Quick
-  Menu with its row/column and the list underneath. Back from a directory
-  opened from Quick Menu (including Tools) returns to Quick Menu; Back from
-  Tools opened from Home returns Home.
+  restores that list and its selected pak, whether Tools was entered from
+  Home or from Quick Menu. If Tools came from Quick Menu, that origin and
+  the list underneath are preserved across the tool launch, so Back from
+  Tools still returns to Quick Menu. Tools launched directly from Quick Menu
+  actions restore Quick Menu with its row/column and the list underneath.
+  Back from a directory opened from Quick Menu (including Tools) returns to
+  Quick Menu; Back from Tools opened from Home returns Home.
 - Game-switcher art keeps its short slide/fade transition.
 - No blur passes, no per-frame scaled surfaces; only opaque rects, rounded
   scanline fills, hard shadows and cached icons.

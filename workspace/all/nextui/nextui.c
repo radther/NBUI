@@ -1129,24 +1129,33 @@ static Array* getEntries(char* path){
 
 static void saveToolReturnView(void) {
 	if (!top) return;
-	int from_quick = neo_ui_screen == SCREEN_QUICKMENU || quick_origin_active;
-	char mode = from_quick ? 'Q' : 'L';
-	int use_underlay = quick_origin_active && quick_underlay_path[0];
-	const char* path = use_underlay ? quick_underlay_path : top->path;
-	int selected = use_underlay ? quick_underlay_selected : top->selected;
+	char mode = 'L';
+	if (neo_ui_screen == SCREEN_QUICKMENU) mode = 'Q';
+	else if (quick_origin_active) mode = 'D';
+	int store_qm = mode == 'Q' || mode == 'D';
 	FILE* file = fopen(RETURN_VIEW_PATH, "w");
 	if (!file) return;
 	fprintf(file, "%c\n%d %d %d %d\n%d\n%s\n", mode,
-		from_quick ? neo_ui_qm_row : 0,
-		from_quick ? neo_ui_qm_col : 0,
-		from_quick ? neo_ui_qm_slot : 0,
-		from_quick ? neo_ui_qm_shift : 0,
-		selected, path);
+		store_qm ? neo_ui_qm_row : 0,
+		store_qm ? neo_ui_qm_col : 0,
+		store_qm ? neo_ui_qm_slot : 0,
+		store_qm ? neo_ui_qm_shift : 0,
+		top->selected, top->path);
+	if (mode == 'D') {
+		fprintf(file, "%d %d %d %d\n", quick_origin_depth,
+			quick_underlay_selected, quick_underlay_start,
+			quick_underlay_end);
+		fprintf(file, "%s\n", quick_origin_path);
+		fprintf(file, "%s\n", quick_underlay_path);
+	}
 	fclose(file);
 }
 
 static int consumeReturnView(char* mode, int* row, int* col, int* slot,
-		int* shift, int* selected, char* path, size_t path_size) {
+		int* shift, int* selected, char* path, size_t path_size,
+		int* quick_depth, int* quick_selected, int* quick_start,
+		int* quick_end, char* quick_origin, size_t quick_origin_size,
+		char* quick_underlay, size_t quick_underlay_size) {
 	FILE* file = fopen(RETURN_VIEW_PATH, "r");
 	if (!file) return 0;
 	char line[PATH_MAX];
@@ -1154,6 +1163,12 @@ static int consumeReturnView(char* mode, int* row, int* col, int* slot,
 	*mode = 0;
 	*row = *col = *slot = *shift = *selected = 0;
 	if (path && path_size) path[0] = '\0';
+	if (quick_depth) *quick_depth = 0;
+	if (quick_selected) *quick_selected = 0;
+	if (quick_start) *quick_start = 0;
+	if (quick_end) *quick_end = 0;
+	if (quick_origin && quick_origin_size) quick_origin[0] = '\0';
+	if (quick_underlay && quick_underlay_size) quick_underlay[0] = '\0';
 	if (fgets(header, sizeof(header), file)) *mode = header[0];
 	if (fgets(line, sizeof(line), file)) {
 		sscanf(line, "%d %d %d %d", row, col, slot, shift);
@@ -1163,6 +1178,22 @@ static int consumeReturnView(char* mode, int* row, int* col, int* slot,
 		char* nl = strpbrk(line, "\r\n");
 		if (nl) *nl = '\0';
 		snprintf(path, path_size, "%s", line);
+	}
+	if (*mode == 'D') {
+		if (fgets(line, sizeof(line), file)) {
+			sscanf(line, "%d %d %d %d", quick_depth, quick_selected,
+				quick_start, quick_end);
+		}
+		if (quick_origin && quick_origin_size && fgets(line, sizeof(line), file)) {
+			char* nl = strpbrk(line, "\r\n");
+			if (nl) *nl = '\0';
+			snprintf(quick_origin, quick_origin_size, "%s", line);
+		}
+		if (quick_underlay && quick_underlay_size && fgets(line, sizeof(line), file)) {
+			char* nl = strpbrk(line, "\r\n");
+			if (nl) *nl = '\0';
+			snprintf(quick_underlay, quick_underlay_size, "%s", line);
+		}
 	}
 	fclose(file);
 	unlink(RETURN_VIEW_PATH);
@@ -3799,8 +3830,15 @@ int main (int argc, char *argv[]) {
 	int view_row = 0, view_col = 0, view_slot = 0, view_shift = 0;
 	int view_selected = 0;
 	char view_path[256] = "";
+	int view_quick_depth = 0, view_quick_selected = 0;
+	int view_quick_start = 0, view_quick_end = 0;
+	char view_quick_origin[PATH_MAX] = "";
+	char view_quick_underlay[PATH_MAX] = "";
 	if (consumeReturnView(&view_mode, &view_row, &view_col, &view_slot,
-			&view_shift, &view_selected, view_path, sizeof(view_path))) {
+			&view_shift, &view_selected, view_path, sizeof(view_path),
+			&view_quick_depth, &view_quick_selected, &view_quick_start,
+			&view_quick_end, view_quick_origin, sizeof(view_quick_origin),
+			view_quick_underlay, sizeof(view_quick_underlay))) {
 		int valid_path = view_path[0] && (exactMatch(view_path, SDCARD_PATH) ||
 			exactMatch(view_path, FAUX_RECENT_PATH) || prefixMatch(COLLECTIONS_PATH, view_path) ||
 			exists(view_path));
@@ -3832,6 +3870,29 @@ int main (int argc, char *argv[]) {
 		}
 		else {
 			currentScreen = SCREEN_GAMELIST;
+			if (view_mode == 'D' && view_quick_origin[0]) {
+				qm_row = view_row;
+				qm_col = view_col;
+				qm_slot = view_slot;
+				qm_shift = view_shift;
+				if (qm_row < 0 || qm_row > 1) qm_row = 0;
+				int qm_total = qm_row == 0 ? quick->count : quickActions->count;
+				if (qm_col < 0 || qm_col >= qm_total) qm_col = 0;
+				if (qm_slot < 0) qm_slot = 0;
+				if (qm_shift < 0) qm_shift = 0;
+				neo_qm_anim_row = qm_row;
+				neo_qm_anim_col = qm_col;
+				quick_origin_active = 1;
+				quick_origin_depth = view_quick_depth > 0
+					? view_quick_depth : stack->count;
+				snprintf(quick_origin_path, sizeof(quick_origin_path),
+					"%s", view_quick_origin);
+				snprintf(quick_underlay_path, sizeof(quick_underlay_path),
+					"%s", view_quick_underlay);
+				quick_underlay_selected = view_quick_selected;
+				quick_underlay_start = view_quick_start;
+				quick_underlay_end = view_quick_end;
+			}
 		}
 	}
 
