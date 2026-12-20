@@ -106,5 +106,5 @@ private:
     const KeyboardLayout& getCurrentLayout(const AppState &state);
 
     // draw_keyboard interprets the app state and draws it as a keyboard to the screen
-    void drawKeyboard(SDL_Surface *screen, const AppState &state);
+    void drawKeyboard(SDL_Surface *screen, const SDL_Rect &dst, const AppState &state);
 };

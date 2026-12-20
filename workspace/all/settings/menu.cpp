@@ -323,6 +323,35 @@ MenuList::~MenuList()
     items.clear();
 }
 
+static int neo_menu_desc_reserve()
+{
+    int line_h = font.neoSmall ? TTF_FontHeight(font.neoSmall) : SCALE1(12);
+    return line_h * 2 + NEO_shadow_offset();
+}
+
+void MenuList::fitVisibleRows(int height)
+{
+    int rows = (height - neo_menu_desc_reserve()) / NEO_ROW_H;
+    if (rows < 1) rows = 1;
+    if (rows == scope.max_visible_options) return;
+    scope.max_visible_options = rows;
+    scope.visible_rows = std::min(scope.count, rows);
+    if (scope.count <= 0) {
+        scope.start = 0;
+        scope.end = 0;
+        scope.selected = 0;
+        return;
+    }
+    if (scope.selected >= scope.count) scope.selected = scope.count - 1;
+    if (scope.selected < 0) scope.selected = 0;
+    if (scope.selected < scope.start) scope.start = scope.selected;
+    if (scope.selected >= scope.start + rows) scope.start = scope.selected - rows + 1;
+    int max_start = std::max(0, scope.count - rows);
+    if (scope.start > max_start) scope.start = max_start;
+    if (scope.start < 0) scope.start = 0;
+    scope.end = std::min(scope.count, scope.start + rows);
+}
+
 void MenuList::performLayout(const SDL_Rect &dst)
 {
     ReadLock r(itemLock);
@@ -333,17 +362,9 @@ void MenuList::performLayout(const SDL_Rect &dst)
     scope.start = 0;
     scope.selected = 0;
     scope.count = items.size();
-    if (type == MenuItemType::Main)
-    {
-        scope.max_visible_options = (dst.h - SCALE1(PILL_SIZE)) / SCALE1(PILL_SIZE);
-    }
-    else
-    {
-        // we are leaving some space to show the description label here, account for roughly two lines or one pill
-        // also account for the scroll icon, in case we need it.
-        // scope.max_visible_options = (dst.h - SCALE1(PILL_SIZE * 2)) / SCALE1(BUTTON_SIZE);
-        scope.max_visible_options = (dst.h - SCALE1(PILL_SIZE)) / SCALE1(BUTTON_SIZE);
-    }
+    scope.max_visible_options = (dst.h - neo_menu_desc_reserve()) / NEO_ROW_H;
+    if (scope.max_visible_options < 1)
+        scope.max_visible_options = 1;
     scope.end = std::min(scope.count, scope.max_visible_options);
     scope.visible_rows = scope.end;
 
@@ -406,6 +427,18 @@ std::string MenuList::getActiveTitle() const
     if (cur && cur->isDeferred() && cur->getSubMenu())
         return cur->getSubMenu()->getActiveTitle();
     return desc;
+}
+
+bool MenuList::usesCustomHints() const
+{
+    if (type == MenuItemType::Custom)
+        return true;
+    if (items.empty())
+        return false;
+    auto cur = items.at(scope.selected);
+    if (cur && cur->isDeferred() && cur->getSubMenu())
+        return cur->getSubMenu()->usesCustomHints();
+    return false;
 }
 
 bool MenuList::selectByName(const std::string &name)
@@ -502,64 +535,10 @@ InputReactionHint MenuList::handleInput(int &dirty, int &quit)
     return Unhandled;
 }
 
-SDL_Rect MenuList::itemSizeHint(const AbstractMenuItem &item)
-{
-    if (type == MenuItemType::Fixed)
-    {
-        return {0, 0, 0, SCALE1(PILL_SIZE)};
-    }
-    else if (type == MenuItemType::List)
-    {
-        // calculate the size of the list
-        int w = 0;
-        TTF_SizeUTF8(font.neo, item.getName().c_str(), &w, NULL);
-        w += SCALE1(OPTION_PADDING * 2);
-        return {0, 0, w, SCALE1(PILL_SIZE)};
-    }
-    else if (type == MenuItemType::Input || type == MenuItemType::Var)
-    {
-        int w = 0;
-        int lw = 0;
-        int rw = 0;
-        TTF_SizeUTF8(font.neo, item.getName().c_str(), &lw, NULL);
-        // get the width of the widest row
-        int mrw = 0;
-        // every value list in an input table is the same
-        // so only calculate rw for the first item...
-        if (!mrw || type != MenuItemType::Input)
-        {
-            for (int j = 0; item.getValues().size() > j && !item.getLabels()[j].empty(); j++)
-            {
-                TTF_SizeUTF8(font.neoSmall, item.getLabels()[j].c_str(), &rw, NULL);
-                if (lw + rw > w)
-                    w = lw + rw;
-                if (rw > mrw)
-                    mrw = rw;
-            }
-        }
-        else
-        {
-            w = lw + mrw;
-        }
-        w += SCALE1(OPTION_PADDING * 4);
-        return {0, 0, w, SCALE1(PILL_SIZE)};
-    }
-    else if (type == MenuItemType::Main)
-    {
-        int w = 0;
-        TTF_SizeUTF8(font.neoBold, item.getName().c_str(), &w, NULL);
-        w += SCALE1(BUTTON_PADDING * 2);
-        return {0, 0, w, SCALE1(PILL_SIZE)};
-    }
-    else
-    {
-        assert(false); // new enum value?
-    }
-}
-
 void MenuList::draw(SDL_Surface *surface, const SDL_Rect &dst, const SDL_Rect &dstTitle)
 {
     assert(layout_called);
+    fitVisibleRows(dst.h);
     ReadLock r(itemLock);
 
     auto cur = !items.empty() ? items.at(scope.selected) : nullptr;
@@ -570,56 +549,55 @@ void MenuList::draw(SDL_Surface *surface, const SDL_Rect &dst, const SDL_Rect &d
     }
     else
     {
-        // iterate all items and draw them vertically
-        switch (type)
+        if (type == MenuItemType::Custom)
         {
-        case MenuItemType::List:
-            drawList(surface, dst, dstTitle);
-            break;
-        case MenuItemType::Fixed:
-            drawFixed(surface, dst, dstTitle);
-            break;
-        case MenuItemType::Var:
-        case MenuItemType::Input:
-            drawInput(surface, dst, dstTitle);
-            break;
-        case MenuItemType::Main:
-            drawMain(surface, dst, dstTitle);
-            break;
-        case MenuItemType::Custom:
             drawCustom(surface, dst, dstTitle);
-            return; // no further drawing over custom
-        default:
-            assert(false && "Unknown list type");
+            return;
         }
 
-        // Handle overflow (anything but Main and Custom)
-        if (type != MenuItemType::Main && items.size() > scope.max_visible_options)
-        {
-            const int SCROLL_WIDTH = 24;
-            const int SCROLL_HEIGHT = 6;
-            SDL_Rect rect = dst;
-            rect = dx(rect, (rect.w - SCALE1(SCROLL_WIDTH)) / 2);
-            rect = dy(rect, SCALE1((-SCROLL_HEIGHT) / 2));
-            rect.w = SCALE1(SCROLL_WIDTH);
-            rect.h -= SCALE1(PILL_SIZE); // account for description space at the bottom
+        drawRows(surface, dst);
 
-            if (scope.start > 0) {
-                SDL_Rect up = {rect.x, rect.y - SCALE1(PADDING), rect.w, SCALE1(12)};
-                NEO_badge(surface, font.label, up, "UP", NEO_color(NEO_YELLOW), NEO_color(NEO_ACCENT_INK), 2, 2);
-            }
-            if (scope.end < scope.count) {
-                SDL_Rect down = {rect.x, rect.y + rect.h + SCALE1(SCROLL_HEIGHT) / 2, rect.w, SCALE1(12)};
-                NEO_badge(surface, font.label, down, "DOWN", NEO_color(NEO_YELLOW), NEO_color(NEO_ACCENT_INK), 2, 2);
-            }
+        const bool scrollable = items.size() > (size_t)scope.max_visible_options;
+        if (scrollable)
+        {
+            int visible = std::max(1, scope.end - scope.start);
+            int scroll_w = SCALE1(3);
+            SDL_Rect sb = {
+                dst.x + dst.w - scroll_w,
+                dst.y,
+                scroll_w,
+                visible * NEO_ROW_H
+            };
+            NEO_scrollbar(surface, sb, scope.start, visible, scope.count);
         }
 
-        if (cur && cur->getDesc().length() > 0)
+        if (cur && !cur->getDesc().empty())
         {
-            int w, h;
-            const auto description = cur->getDesc();
-            GFX_sizeText(font.neoSmall, description.c_str(), SCALE1(FONT_SMALL), &w, &h);
-            GFX_blitTextCPP(font.neoSmall, description.c_str(), SCALE1(FONT_SMALL), NEO_sdl_color(NEO_INK), surface, {(dst.x + dst.w - w) / 2, dst.y + dst.h - h, w, h});
+            const int pad = SCALE1(8);
+            int max_w = dst.w - pad * 2;
+            if (max_w < 1) max_w = 1;
+            char wrapped[1024];
+            int lines = NEO_wrap_text_block(font.neoSmall, cur->getDesc().c_str(),
+                wrapped, sizeof(wrapped), max_w);
+            if (lines > 2)
+            {
+                int seen = 0;
+                for (char* p = wrapped; *p; p++)
+                {
+                    if (*p == '\n' && ++seen >= 2)
+                    {
+                        *p = '\0';
+                        break;
+                    }
+                }
+            }
+            if (wrapped[0])
+            {
+                int h = NEO_wrapped_text_height(font.neoSmall, wrapped, 0);
+                int y = dst.y + dst.h - h;
+                NEO_text_wrapped(surface, font.neoSmall, wrapped, dst.x, y, dst.w,
+                    NEO_color(NEO_ROLE_SUBTEXT), 0, 0);
+            }
         }
     }
 
@@ -678,253 +656,72 @@ int MenuList::selectionBumpOffset()
     return bump_dir * (int)(SCALE1(4) * sinf(t * 3.14159265f));
 }
 
-void MenuList::drawList(SDL_Surface *surface, const SDL_Rect &dst, const SDL_Rect &dstTitle)
+void MenuList::drawRows(SDL_Surface *surface, const SDL_Rect &dst)
 {
-    // we ignore type here, it all paints the same.
-    if (max_width == 0)
+    if (items.empty())
     {
-        int mw = 0;
-        for (auto item : items)
-        {
-            auto hintRect = itemSizeHint(*item);
-            if (hintRect.w > mw)
-                mw = hintRect.w;
-        }
-        // cache the result
-        max_width = std::min(mw, dst.w);
+        NEO_message(surface, "Empty folder", dst);
+        return;
     }
 
-    SDL_Rect rect = dst;
-    int row_h = SCALE1(BUTTON_SIZE);
+    const bool scrollable = items.size() > (size_t)scope.max_visible_options;
+    int row_w = dst.w - (scrollable ? SCALE1(3) + SCALE1(4) + NEO_shadow_offset() : 0);
+    if (row_w < 1) row_w = 1;
     int selected_row = scope.selected - scope.start;
     int visible = scope.end - scope.start;
     prepareSelectionAnim(selected_row, visible);
-    float anim_row = selectionAnimRow(selected_row);
 
     for (int i = scope.start, j = 0; i < scope.end; i++, j++)
     {
         if (j == selected_row)
             continue;
-        auto pos = dy(rect, SCALE1(j * BUTTON_SIZE));
-        pos.h = row_h;
-        pos.w = dst.w;
-        drawListItem(surface, pos, *items[i], false);
+        SDL_Rect row = {dst.x, dst.y + j * NEO_ROW_H, row_w, NEO_ROW_H};
+        drawRowItem(surface, row, *items[i], false);
     }
 
     if (selected_row >= 0 && selected_row < visible)
     {
-        SDL_Rect sel = {rect.x, rect.y + (int)(anim_row * row_h) + selectionBumpOffset(), rect.w, row_h};
-        drawListItem(surface, sel, *items[scope.selected], true);
+        SDL_Rect row = {
+            dst.x,
+            dst.y + selected_row * NEO_ROW_H + selectionBumpOffset(),
+            row_w,
+            NEO_ROW_H
+        };
+        drawRowItem(surface, row, *items[scope.selected], true);
     }
 }
 
-void MenuList::drawListItem(SDL_Surface *surface, const SDL_Rect &dst, const AbstractMenuItem &item, bool selected)
+void MenuList::drawRowItem(SDL_Surface *surface, const SDL_Rect &dst, const AbstractMenuItem &item, bool selected)
 {
-    SDL_Color text_color = NEO_sdl_color(selected ? NEO_ACCENT_INK : NEO_INK);
-    SDL_Surface *text;
-    neoRow(surface, dst, selected, NEO_BLUE);
-    text = TTF_RenderUTF8_Blended(font.neo, item.getName().c_str(), text_color);
-    SDL_BlitSurfaceCPP(text, {}, surface, {dst.x + SCALE1(OPTION_PADDING), dst.y  + ((dst.h - text->h) / 2)});
-    SDL_FreeSurface(text);
-}
+    int state = selected ? NEO_ROW_SELECTED : NEO_ROW_NORMAL;
+    const char* name = item.getName().c_str();
 
-void MenuList::drawFixed(SDL_Surface *surface, const SDL_Rect &dst, const SDL_Rect &dstTitle)
-{
-    // NOTE: no need to calculate max width
-    int mw = dst.w;
-    // int lw,rw;
-    // lw = rw = mw / 2;
-    max_width = mw; // not sure about this one
-
-    SDL_Rect rect = dst;
-    int row_h = SCALE1(BUTTON_SIZE);
-    int selected_row = scope.selected - scope.start;
-    int visible = scope.end - scope.start;
-    prepareSelectionAnim(selected_row, visible);
-    float anim_row = selectionAnimRow(selected_row);
-
-    for (int i = scope.start, j = 0; i < scope.end; i++, j++)
+    if (item.getType() == ListItemType::Custom)
     {
-        if (j == selected_row)
-            continue;
-        auto pos = dy(rect, SCALE1(j * BUTTON_SIZE));
-        pos.h = row_h;
-        drawFixedItem(surface, pos, *items[i], false);
-    }
-    if (selected_row >= 0 && selected_row < visible)
-    {
-        SDL_Rect sel = {rect.x, rect.y + (int)(anim_row * row_h) + selectionBumpOffset(), rect.w, row_h};
-        drawFixedItem(surface, sel, *items[scope.selected], true);
-    }
-}
-
-void MenuList::drawFixedItem(SDL_Surface *surface, const SDL_Rect &dst, const AbstractMenuItem &item, bool selected)
-{
-    SDL_Color text_color = NEO_sdl_color(selected ? NEO_ACCENT_INK : NEO_INK);
-    SDL_Color text_color_value = NEO_sdl_color(selected ? NEO_ACCENT_INK : NEO_INK);
-    SDL_Surface *text;
-
-    // hack - this should be correlated to max_width
-    int mw = dst.w;
-    neoRow(surface, dst, selected, NEO_ORANGE);
-
-    if (item.getValue().has_value())
-    {
-        text = TTF_RenderUTF8_Blended(font.neoSmall, item.getLabel().c_str(), text_color_value);
-
-        if (item.getType() == ListItemType::Color)
-        {
-            // Read the live color directly from on_get() so the swatch and hex
-            // label always reflect the current value, even after the RGB picker
-            // sets an arbitrary color that is not in the predefined palette.
-            uint32_t rawColor = item.on_get
-                ? std::any_cast<uint32_t>(item.on_get())
-                : std::any_cast<uint32_t>(item.getValue());
-            SDL_Rect rect = {
-                dst.x + dst.w - SCALE1(OPTION_PADDING + FONT_TINY),
-                dst.y + SCALE1(BUTTON_SIZE - FONT_TINY) / 2,
-                SCALE1(FONT_TINY), SCALE1(FONT_TINY)};
-            NEO_round_card_flat(surface, rect, rawColor, MAX(2, SCALE1(1)), SCALE1(1));
-#define COLOR_PADDING 4
-            // Rerender the label from the live hex value
-            SDL_FreeSurface(text);
-            char hexLabel[12];
-            snprintf(hexLabel, sizeof(hexLabel), "0x%08X", rawColor);
-            text = TTF_RenderUTF8_Blended(font.neoSmall, hexLabel, text_color_value);
-            SDL_BlitSurfaceCPP(text, {}, surface, {dst.x + mw - text->w - SCALE1(OPTION_PADDING + COLOR_PADDING + FONT_TINY), dst.y + ((dst.h - text->h) / 2)});
-        }
-        else if(item.getType() == ListItemType::Button) {
-            // dont draw anything for now, could be a button hint later
-        }
-        else if(item.getType() == ListItemType::Custom) {
-            item.drawCustomItem(surface, dst, item, selected);
-            SDL_FreeSurface(text);
-            return;
-        }
-        else // Generic and fallback
-            SDL_BlitSurfaceCPP(text, {}, surface, {dst.x + mw - text->w - SCALE1(OPTION_PADDING), dst.y + ((dst.h - text->h) / 2)});
-        SDL_FreeSurface(text);
+        item.drawCustomItem(surface, dst, item, selected);
+        return;
     }
 
-    // TODO: blit a black pill on unselected rows (to cover longer item->values?) or truncate longer item->values?
-
-    text = TTF_RenderUTF8_Blended(font.neo, item.getName().c_str(), text_color);
-    SDL_BlitSurfaceCPP(text, {}, surface, {dst.x + SCALE1(OPTION_PADDING), dst.y + ((dst.h - text->h) / 2)});
-    SDL_FreeSurface(text);
-}
-
-void MenuList::drawInput(SDL_Surface *surface, const SDL_Rect &dst, const SDL_Rect &dstTitle)
-{
-    // TODO: handle type if we need it
-    if (max_width == 0)
+    if (item.getType() == ListItemType::Color && item.hasValue())
     {
-        // get the width of the widest row
-        int mw = 0;
-        for (auto item : items)
-        {
-            auto hintRect = itemSizeHint(*item);
-            if (hintRect.w > mw)
-                mw = hintRect.w;
-        }
-        // cache the result
-        max_width = std::min(mw, dst.w);
+        uint32_t rawColor = item.on_get
+            ? std::any_cast<uint32_t>(item.on_get())
+            : std::any_cast<uint32_t>(item.getValue());
+        char hexLabel[16];
+        snprintf(hexLabel, sizeof(hexLabel), "0x%08X", rawColor);
+        NEO_list_row_color(surface, dst, name, hexLabel, rawColor, state);
+        return;
     }
 
-    SDL_Rect rect = dst;
-    rect = dx(rect, (rect.w - max_width) / 2);
-
-    int row_h = SCALE1(BUTTON_SIZE);
-    int selected_row = scope.selected - scope.start;
-    int visible = scope.end - scope.start;
-    prepareSelectionAnim(selected_row, visible);
-    float anim_row = selectionAnimRow(selected_row);
-
-    for (int i = scope.start, j = 0; i < scope.end; i++, j++)
+    const char* meta = nullptr;
+    std::string label;
+    if (item.getType() != ListItemType::Button && item.hasValue())
     {
-        if (j == selected_row)
-            continue;
-        auto pos = dy(rect, SCALE1(j * BUTTON_SIZE));
-        pos.h = row_h;
-        pos.w = max_width;
-        drawInputItem(surface, pos, *items[i], false);
+        label = item.getLabel();
+        if (!label.empty())
+            meta = label.c_str();
     }
-    if (selected_row >= 0 && selected_row < visible)
-    {
-        SDL_Rect sel = {rect.x, rect.y + (int)(anim_row * row_h) + selectionBumpOffset(), max_width, row_h};
-        drawInputItem(surface, sel, *items[scope.selected], true);
-    }
-}
-
-void MenuList::drawInputItem(SDL_Surface *surface, const SDL_Rect &dst, const AbstractMenuItem &item, bool selected)
-{
-    SDL_Color text_color = NEO_sdl_color(selected ? NEO_ACCENT_INK : NEO_INK);
-    SDL_Surface *text;
-    int mw = dst.w;
-    neoRow(surface, dst, selected, NEO_BLUE);
-    text = TTF_RenderUTF8_Blended(font.neo, item.getName().c_str(), text_color);
-    SDL_BlitSurfaceCPP(text, {}, surface, {dst.x + SCALE1(OPTION_PADDING), dst.y + ((dst.h - text->h) / 2)});
-    SDL_FreeSurface(text);
-
-    if (/*await_input &&*/ selected)
-    {
-        // buh
-    }
-    else if (item.getValue().has_value())
-    {
-        text = TTF_RenderUTF8_Blended(font.neoSmall, item.getLabel().c_str(), NEO_sdl_color(selected ? NEO_ACCENT_INK : NEO_INK));
-        SDL_BlitSurfaceCPP(text, {}, surface, {dst.x + mw - text->w - SCALE1(OPTION_PADDING), dst.y + ((dst.h - text->h) / 2)});
-        SDL_FreeSurface(text);
-    }
-}
-
-void MenuList::drawMain(SDL_Surface *surface, const SDL_Rect &dst, const SDL_Rect &dstTitle)
-{
-    // we ignore type here, it all paints the same.
-    // no size calc to do here, each line is as wide as needed.
-
-    if (scope.count > 0)
-    {
-        int row_h = SCALE1(PILL_SIZE);
-        int selected_row = scope.selected - scope.start;
-        int visible = scope.end - scope.start;
-        prepareSelectionAnim(selected_row, visible);
-        float anim_row = selectionAnimRow(selected_row);
-
-        for (int i = scope.start, j = 0; i < scope.end; i++, j++)
-        {
-            if (j == selected_row)
-                continue;
-            auto pos = dy(dst, SCALE1(j * PILL_SIZE));
-            pos.h = row_h;
-            drawMainItem(surface, pos, *items[i], false);
-        }
-        if (selected_row >= 0 && selected_row < visible)
-        {
-            SDL_Rect sel = {dst.x, dst.y + (int)(anim_row * row_h) + selectionBumpOffset(), dst.w, row_h};
-            drawMainItem(surface, sel, *items[scope.selected], true);
-        }
-    }
-    else
-    {
-        GFX_blitMessageCPP(font.neoBold, "Empty folder", surface, dst);
-    }
-}
-
-void MenuList::drawMainItem(SDL_Surface *surface, const SDL_Rect &dst, const AbstractMenuItem &item, bool selected)
-{
-    SDL_Color text_color = NEO_sdl_color(selected ? NEO_ACCENT_INK : NEO_INK);
-    SDL_Surface *text;
-
-    // TODO: unique item handling (draws grey text)
-    const bool unique = false;
-
-    char truncated[256];
-    int text_width = GFX_truncateText(font.neo, item.getName().c_str(), truncated, dst.w, SCALE1(BUTTON_PADDING * 2));
-    int max_width = std::min(dst.w, text_width);
-    neoRow(surface, dst, selected, NEO_YELLOW);
-    text = TTF_RenderUTF8_Blended(font.neo, truncated, text_color);
-    SDL_BlitSurfaceCPP(text, {}, surface, {dst.x + SCALE1(BUTTON_PADDING), dst.y + ((dst.h - text->h) / 2)});
-    SDL_FreeSurface(text);
+    NEO_list_row(surface, dst, name, meta, state);
 }
 
 void MenuList::resetAllItems()

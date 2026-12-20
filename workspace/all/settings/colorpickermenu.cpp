@@ -18,7 +18,7 @@ static void decodeColor(uint32_t c, int &r, int &g, int &b, int &a)
 
 ColorPickerMenu::ColorPickerMenu(uint32_t initialColor, ValueSetCallback on_set,
                                  std::vector<ColorPreset> presets, std::string label)
-    : MenuList(MenuItemType::Custom, "", {}), on_set(std::move(on_set)),
+    : MenuList(MenuItemType::Custom, label, {}), on_set(std::move(on_set)),
       presets(std::move(presets)), label_(std::move(label)), originalColor_(initialColor),
       selected(0)
 {
@@ -32,6 +32,7 @@ void ColorPickerMenu::reset(uint32_t color, std::vector<ColorPreset> newPresets,
     selected = 0;
     presets = std::move(newPresets);
     label_ = std::move(label);
+    desc = label_;
 }
 
 uint32_t ColorPickerMenu::currentColor() const
@@ -134,42 +135,6 @@ InputReactionHint ColorPickerMenu::handleInput(int &dirty, int &quit)
     return Unhandled;
 }
 
-static void drawSolidRoundedRect(SDL_Surface *surface, const SDL_Rect &rect, int radius, uint32_t color)
-{
-    int r = std::max(0, std::min(radius, std::min(rect.w, rect.h) / 2));
-    for (int row = 0; row < rect.h; row++)
-    {
-        int x_clip = 0;
-        if (row < r) {
-            float dx = sqrtf((float)(2 * r * row - row * row));
-            x_clip = r - (int)dx;
-        } else if (row >= rect.h - r) {
-            int i = rect.h - 1 - row;
-            float dx = sqrtf((float)(2 * r * i - i * i));
-            x_clip = r - (int)dx;
-        }
-        int x0 = rect.x + x_clip;
-        int span = rect.w - 2 * x_clip;
-        if (span <= 0) continue;
-        SDL_Rect l = {x0, rect.y + row, span, 1};
-        SDL_FillRect(surface, &l, color);
-    }
-}
-
-static void drawRoundedRect(SDL_Surface *surface, const SDL_Rect &rect, int radius,
-                             uint32_t outer, uint32_t middle, uint32_t fill)
-{
-    drawSolidRoundedRect(surface, rect, radius, outer);
-    if (rect.w > 2 && rect.h > 2) {
-        SDL_Rect r1 = {rect.x+1, rect.y+1, rect.w-2, rect.h-2};
-        drawSolidRoundedRect(surface, r1, std::max(0, radius-1), middle);
-    }
-    if (rect.w > 4 && rect.h > 4) {
-        SDL_Rect r2 = {rect.x+2, rect.y+2, rect.w-4, rect.h-4};
-        drawSolidRoundedRect(surface, r2, std::max(0, radius-2), fill);
-    }
-}
-
 static void drawRoundedAlphaRect(SDL_Surface *surface, const SDL_Rect &rect, int radius,
                                  uint32_t outer, uint32_t middle, uint32_t fill)
 {
@@ -181,24 +146,17 @@ static void drawRoundedAlphaRect(SDL_Surface *surface, const SDL_Rect &rect, int
 
     SDL_SetSurfaceBlendMode(tmp, SDL_BLENDMODE_BLEND);
     SDL_FillRect(tmp, nullptr, SDL_MapRGBA(tmp->format, 0, 0, 0, 0));
-
-    auto remap = [&](uint32_t c) -> uint32_t {
-        uint8_t rr, gg, bb, aa;
-        SDL_GetRGBA(c, surface->format, &rr, &gg, &bb, &aa);
-        return SDL_MapRGBA(tmp->format, rr, gg, bb, aa);
-    };
-
     SDL_Rect r0 = {0, 0, rect.w, rect.h};
-    drawSolidRoundedRect(tmp, r0, radius, remap(outer));
+    NEO_round_fill(tmp, r0, radius, outer);
     if (rect.w > 2 && rect.h > 2)
     {
         SDL_Rect r1 = {1, 1, rect.w - 2, rect.h - 2};
-        drawSolidRoundedRect(tmp, r1, std::max(0, radius - 1), remap(middle));
+        NEO_round_fill(tmp, r1, std::max(0, radius - 1), middle);
     }
     if (rect.w > 4 && rect.h > 4)
     {
         SDL_Rect r2 = {2, 2, rect.w - 4, rect.h - 4};
-        drawSolidRoundedRect(tmp, r2, std::max(0, radius - 2), remap(fill));
+        NEO_round_fill(tmp, r2, std::max(0, radius - 2), fill);
     }
 
     SDL_Rect dst = rect;
@@ -212,8 +170,7 @@ static void drawGradientCapsule(SDL_Surface *surface, const SDL_Rect &bar,
     if (bar.w <= 0 || bar.h <= 0) return;
     const int R = bar.h / 2;
 
-    // SDL_FillRect does not alpha blend into destination surfaces. Build the
-    // gradient into an ARGB temp surface, then alpha-blit it onto destination.
+    // Build the gradient into an ARGB temp surface, then alpha-blit it onto dst.
     SDL_Surface *grad = SDL_CreateRGBSurfaceWithFormat(0, bar.w, bar.h,
                                                        32, SDL_PIXELFORMAT_ARGB8888);
     if (!grad) return;
@@ -258,91 +215,54 @@ void ColorPickerMenu::drawSlider(SDL_Surface *surface, const SDL_Rect &row,
                                  const char *label, int value, bool is_selected, int channel)
 {
     if (is_selected)
-        drawSolidRoundedRect(surface, row, row.h / 2, THEME_COLOR1);
+        NEO_card(surface, row, NEO_color(NEO_ROLE_SELECT),
+            NEO_border_width(), NEO_shadow_offset());
 
-    SDL_Color text_color = is_selected ? uintToColour(THEME_COLOR5_255) : uintToColour(THEME_COLOR4_255);
+    uint32_t text_color = NEO_color(is_selected ? NEO_ACCENT_INK : NEO_ROLE_TEXT);
+    int pad = SCALE1(8);
+    TTF_Font* label_font = font.label;
+    int font_h = TTF_FontHeight(label_font);
 
-    // Fixed-width slots so all sliders align regardless of rendered glyph widths
-    int label_fixed_w;
-    {
-        int wr, wg, wb, wa;
-        TTF_SizeUTF8(font.small, "R", &wr, nullptr);
-        TTF_SizeUTF8(font.small, "G", &wg, nullptr);
-        TTF_SizeUTF8(font.small, "B", &wb, nullptr);
-        TTF_SizeUTF8(font.small, "A", &wa, nullptr);
-        label_fixed_w = std::max({wr, wg, wb, wa});
-    }
-    int hex_fixed_w;
-    TTF_SizeUTF8(font.tiny, "00", &hex_fixed_w, nullptr);
+    int label_w = 0;
+    const char* labels[] = {"R", "G", "B", "A"};
+    for (const char* l : labels)
+        label_w = std::max(label_w, NEO_text_width(label_font, l));
+    int label_x = row.x + pad + (label_w - NEO_text_width(label_font, label)) / 2;
+    NEO_text(surface, label_font, label, label_x, row.y + (row.h - font_h) / 2,
+        NEO_text_width(label_font, label), text_color, -1);
 
-    // Channel label ("R", "G", "B", "A") — centered in fixed-width slot
-    SDL_Surface *label_surf = TTF_RenderUTF8_Blended(font.small, label, text_color);
-    int label_x = row.x + SCALE1(OPTION_PADDING) + (label_fixed_w - label_surf->w) / 2;
-    SDL_BlitSurfaceCPP(label_surf, {}, surface,
-                       {label_x, row.y + (row.h - label_surf->h) / 2});
-    SDL_FreeSurface(label_surf);
-
-    // Hex value right-aligned in fixed-width slot
     char hex_str[4];
     snprintf(hex_str, sizeof(hex_str), "%02X", value);
-    SDL_Surface *hex_surf = TTF_RenderUTF8_Blended(font.tiny, hex_str, text_color);
-    int hex_slot_x = row.x + row.w - SCALE1(OPTION_PADDING) - hex_fixed_w;
-    SDL_BlitSurfaceCPP(hex_surf, {}, surface,
-                       {hex_slot_x + (hex_fixed_w - hex_surf->w),
-                        row.y + (row.h - hex_surf->h) / 2});
-    SDL_FreeSurface(hex_surf);
+    int hex_w = NEO_text_width(label_font, "00");
+    NEO_text(surface, label_font, hex_str, row.x + row.w - pad - hex_w,
+        row.y + (row.h - font_h) / 2, hex_w, text_color, 1);
 
-    // Slider bar — stable bounds derived from fixed label/hex widths
-    int bar_x = row.x + SCALE1(OPTION_PADDING) + label_fixed_w + SCALE1(OPTION_PADDING);
-    int bar_w = row.w - SCALE1(OPTION_PADDING) - label_fixed_w - SCALE1(OPTION_PADDING * 3) - hex_fixed_w;
+    int bar_x = row.x + pad + label_w + pad;
+    int bar_w = row.w - (bar_x - row.x) - pad - hex_w - pad;
     int bar_h = SCALE1(12);
     int bar_y = row.y + (row.h - bar_h) / 2;
 
-    if (bar_w > 0)
+    if (bar_w > SCALE1(10))
     {
-        uint32_t white = SDL_MapRGBA(surface->format, 255, 255, 255, 255);
-        uint32_t black = SDL_MapRGBA(surface->format, 0, 0, 0, 255);
+        int border = MAX(2, SCALE1(1));
+        NEO_round_card_flat(surface, {bar_x, bar_y, bar_w, bar_h},
+            NEO_color(NEO_MUTED), border, NEO_RADIUS_SM);
+        int inset = border + SCALE1(1);
+        if (bar_w > inset * 2 && bar_h > inset * 2)
+            drawGradientCapsule(surface,
+                {bar_x + inset, bar_y + inset, bar_w - inset * 2, bar_h - inset * 2},
+                r, g, b, a, channel);
 
-        // Ring inset within bar bounds: 1px black outer, 1px white inner, gradient fill
-        drawSolidRoundedRect(surface, {bar_x, bar_y, bar_w, bar_h}, bar_h / 2, black);
-        if (bar_w > 2 && bar_h > 2)
-            drawSolidRoundedRect(surface, {bar_x + 1, bar_y + 1, bar_w - 2, bar_h - 2},
-                                 (bar_h - 2) / 2, white);
-        if (bar_w > 4 && bar_h > 4) {
-            // inner section is filled with background color, so we can blend
-            drawSolidRoundedRect(surface, {bar_x + 2, bar_y + 2, bar_w - 4, bar_h - 4},
-                                    (bar_h - 4) / 2, THEME_COLOR7);
-            drawGradientCapsule(surface, {bar_x + 2, bar_y + 2, bar_w - 4, bar_h - 4},
-                                this->r, this->g, this->b, this->a, channel);
-        }
-
-        // Circle thumb indicator
-        const int circ_d      = bar_h + SCALE1(2);
-        const int circ_border = SCALE1(1);
-
+        int circ_d = bar_h + SCALE1(2);
         int cx = bar_x + (int)((float)value / 255.0f * (bar_w - 1));
-        int cy = bar_y + bar_h / 2;
         cx = std::max(bar_x + circ_d / 2, std::min(bar_x + bar_w - 1 - circ_d / 2, cx));
-
-        // Draw the thumb onto a temporary ARGB surface so alpha blending works.
-        // SDL_FillRect writes directly (no blend); blitting FROM an alpha surface does blend.
-        SDL_Surface *thumb = SDL_CreateRGBSurfaceWithFormat(0, circ_d, circ_d,
-                                                            32, SDL_PIXELFORMAT_ARGB8888);
-        SDL_SetSurfaceBlendMode(thumb, SDL_BLENDMODE_BLEND);
-        SDL_SetColorKey(thumb, SDL_FALSE, 0);
-        SDL_FillRect(thumb, nullptr, SDL_MapRGBA(thumb->format, 0, 0, 0, 0));
-
-        SDL_Rect thumb_outer = {0, 0, circ_d, circ_d};
-        uint32_t thumbB = SDL_MapRGBA(thumb->format, 0, 0, 0, 200);
-        drawSolidRoundedRect(thumb, thumb_outer, circ_d / 2, thumbB);
-        int inner_d = circ_d - circ_border * 2;
-        SDL_Rect thumb_inner = {circ_border, circ_border, inner_d, inner_d};
-        uint32_t thumbF = SDL_MapRGBA(thumb->format, 255, 255, 255, 200);
-        drawSolidRoundedRect(thumb, thumb_inner, inner_d / 2, thumbF);
-
-        SDL_Rect outer_rect = {cx - circ_d / 2, cy - circ_d / 2, circ_d, circ_d};
-        SDL_BlitSurface(thumb, nullptr, surface, &outer_rect);
-        SDL_FreeSurface(thumb);
+        int cy = bar_y + bar_h / 2;
+        NEO_round_fill(surface, {cx - circ_d / 2, cy - circ_d / 2, circ_d, circ_d},
+            circ_d / 2, NEO_color(NEO_INK));
+        int inner_d = circ_d - border * 2;
+        if (inner_d > 0)
+            NEO_round_fill(surface, {cx - inner_d / 2, cy - inner_d / 2, inner_d, inner_d},
+                inner_d / 2, NEO_color(NEO_PAPER));
     }
 }
 
@@ -350,106 +270,79 @@ void ColorPickerMenu::drawPreset(SDL_Surface *surface, const SDL_Rect &row,
                                  const ColorPreset &preset, bool is_selected)
 {
     if (is_selected)
-        drawSolidRoundedRect(surface, row, row.h / 2, THEME_COLOR1);
+        NEO_card(surface, row, NEO_color(NEO_ROLE_SELECT),
+            NEO_border_width(), NEO_shadow_offset());
 
-    // Small color square with white border
-    int sq = SCALE1(FONT_TINY);
-    SDL_Rect sq_rect = {row.x + SCALE1(OPTION_PADDING), row.y + (row.h - sq) / 2, sq, sq};
-    SDL_FillRect(surface, &sq_rect, SDL_MapRGB(surface->format, 255, 255, 255));
-    SDL_Rect sq_inner = {sq_rect.x + 1, sq_rect.y + 1, sq_rect.w - 2, sq_rect.h - 2};
-    SDL_Color preset_color = uintToColour(preset.color);
-    SDL_FillRect(surface, &sq_inner, SDL_MapRGB(surface->format,
-        preset_color.r, preset_color.g, preset_color.b));
+    uint32_t text_color = NEO_color(is_selected ? NEO_ACCENT_INK : NEO_ROLE_TEXT);
+    int pad = SCALE1(8);
+    int sq = SCALE1(10);
+    SDL_Rect sq_rect = {row.x + pad, row.y + (row.h - sq) / 2, sq, sq};
+    NEO_round_card_flat(surface, sq_rect, preset.color, MAX(2, SCALE1(1)), SCALE1(1));
 
-    SDL_Color text_color = is_selected ? uintToColour(THEME_COLOR5_255) : uintToColour(THEME_COLOR4_255);
-
-    // Hex value "#RRGGBBAA"
-    char hex_str[10];
+    char hex_str[16];
     snprintf(hex_str, sizeof(hex_str), "#%08X", preset.color);
-    SDL_Surface *hex_surf = TTF_RenderUTF8_Blended(font.tiny, hex_str, text_color);
-    int hex_x = sq_rect.x + sq + SCALE1(OPTION_PADDING / 2 + 2);
-    SDL_BlitSurfaceCPP(hex_surf, {}, surface,
-                       {hex_x, row.y + (row.h - hex_surf->h) / 2});
-    int hex_w = hex_surf->w;
-    SDL_FreeSurface(hex_surf);
+    int label_h = TTF_FontHeight(font.label);
+    int text_y = row.y + (row.h - label_h) / 2;
+    int hex_w = NEO_text_width(font.label, hex_str);
+    int hex_x = sq_rect.x + sq + SCALE1(4);
+    NEO_text(surface, font.label, hex_str, hex_x, text_y, hex_w, text_color, -1);
 
-    // Name label
-    SDL_Surface *name_surf = TTF_RenderUTF8_Blended(font.tiny, preset.label.c_str(), text_color);
-    SDL_BlitSurfaceCPP(name_surf, {}, surface,
-                       {hex_x + hex_w + SCALE1(OPTION_PADDING),
-                        row.y + (row.h - name_surf->h) / 2});
-    SDL_FreeSurface(name_surf);
+    int name_x = hex_x + hex_w + SCALE1(6);
+    int name_w = row.x + row.w - pad - name_x;
+    if (name_w > SCALE1(10))
+    {
+        char fitted[128];
+        NEO_fit_text(font.neo, preset.label.c_str(), fitted, sizeof(fitted), name_w);
+        NEO_text(surface, font.neo, fitted, name_x,
+            row.y + (row.h - TTF_FontHeight(font.neo)) / 2,
+            name_w, text_color, -1);
+    }
 }
 
 void ColorPickerMenu::drawCustom(SDL_Surface *surface, const SDL_Rect &dst, const SDL_Rect &dstTitle)
 {
-    // Title text — drawn one PILL_SIZE above the slider area (same row as the clock)
-    if(dstTitle.h > 0 && dstTitle.w > 0)
+    char *primary_hints[] = {(char *)"B", (char *)"BACK", (char *)"A", (char *)"APPLY", nullptr};
+    NEO_blitButtonGroup(primary_hints, 0, surface, 1);
+    if (selected < NUM_SLIDERS)
     {
-        char display_name[256];
-        GFX_truncateText(font.large, label_.c_str(), display_name,
-                         dstTitle.w, SCALE1(OPTION_PADDING * 2));
-        SDL_Surface *title_text = TTF_RenderUTF8_Blended(font.large, display_name, uintToColour(THEME_COLOR4_255));
-        // hate the hardcoded +4, but we are matching MinUI code here
-        SDL_BlitSurfaceCPP(title_text, {}, surface, {dstTitle.x + SCALE1(BUTTON_PADDING), dstTitle.y + 4, dstTitle.w - SCALE1(BUTTON_PADDING * 2), title_text->h});
-        SDL_FreeSurface(title_text);
+        char *secondary_hints[] = {(char *)"L/R", (char *)"FINE", (char *)"L1/R1", (char *)"COARSE", nullptr};
+        NEO_blitButtonGroup(secondary_hints, 0, surface, 0);
+    }
+    else
+    {
+        char *secondary_hints[] = {(char *)"X", (char *)"COPY", nullptr};
+        NEO_blitButtonGroup(secondary_hints, 0, surface, 0);
     }
 
-    // Button hints at the bottom of the screen
-    {
-        char *primary_hints[] = {(char *)"B", (char *)"BACK", (char *)"A", (char *)"APPLY", nullptr};
-        GFX_blitButtonGroup(primary_hints, 0, surface, 1);
-
-        if (selected < NUM_SLIDERS)
-        {
-            char *secondary_hints[] = {(char *)"L/R", (char *)"FINE", (char *)"L1/R1", (char *)"COARSE", nullptr};
-            GFX_blitButtonGroup(secondary_hints, 0, surface, 0);
-        }
-        else
-        {
-            char *secondary_hints[] = {(char *)"X", (char *)"COPY", nullptr};
-            GFX_blitButtonGroup(secondary_hints, 0, surface, 0);
-        }
-    }
-
-    const int TOP_OFFSET    = SCALE1(4);
-    const int PREVIEW_SIZE  = SCALE1(BUTTON_SIZE * 2 + PADDING);
+    const int TOP_OFFSET = SCALE1(4);
+    const int PREVIEW_SIZE = SCALE1(BUTTON_SIZE * 2 + PADDING);
     const int SLIDER_AREA_W = dst.w - PREVIEW_SIZE - SCALE1(PADDING);
-    const int PREVIEW_RADIUS = SCALE1(4);
+    const int row_h = NEO_ROW_H;
 
-    uint32_t white = SDL_MapRGBA(surface->format, 255, 255, 255, 255);
-    uint32_t black = SDL_MapRGBA(surface->format, 0, 0, 0, 255);
-    uint32_t col_mapped = SDL_MapRGBA(surface->format, r, g, b, a);
-
-    // R, G, B slider rows
+    uint32_t current = ((uint32_t)r << 24) | ((uint32_t)g << 16) |
+                       ((uint32_t)b << 8) | (uint32_t)a;
     const char *channel_labels[] = {"R", "G", "B", "A"};
     int channel_values[] = {r, g, b, a};
     for (int i = 0; i < NUM_SLIDERS; i++)
     {
-        SDL_Rect row = {dst.x, dst.y + TOP_OFFSET + SCALE1(i * BUTTON_SIZE), SLIDER_AREA_W, SCALE1(BUTTON_SIZE)};
+        SDL_Rect row = {dst.x, dst.y + TOP_OFFSET + i * row_h, SLIDER_AREA_W, row_h};
         drawSlider(surface, row, channel_labels[i], channel_values[i], selected == i, i);
     }
 
-    // Color preview square to the right of sliders, centered vertically in the slider area
     SDL_Rect preview = {
         dst.x + SLIDER_AREA_W + SCALE1(PADDING),
-        dst.y + TOP_OFFSET + (SCALE1(BUTTON_SIZE * NUM_SLIDERS) - PREVIEW_SIZE) / 2,
+        dst.y + TOP_OFFSET + (NUM_SLIDERS * row_h - PREVIEW_SIZE) / 2,
         PREVIEW_SIZE,
         PREVIEW_SIZE
     };
-    drawRoundedAlphaRect(surface, preview, PREVIEW_RADIUS, black, white, col_mapped);
+    drawRoundedAlphaRect(surface, preview, NEO_RADIUS,
+        NEO_color(NEO_INK), NEO_color(NEO_PAPER), current);
 
-    // Preset rows below the sliders
+    int preset_top = dst.y + TOP_OFFSET + NUM_SLIDERS * row_h;
     for (int i = 0; i < (int)presets.size(); i++)
     {
-        SDL_Rect row = {
-            dst.x,
-            dst.y + TOP_OFFSET + SCALE1(BUTTON_SIZE * NUM_SLIDERS) + SCALE1(i * BUTTON_SIZE),
-            dst.w,
-            SCALE1(BUTTON_SIZE)
-        };
-        if(row.y + row.h > dst.y + dst.h - SCALE1(BUTTON_SIZE)) 
-            break; // don't draw outside the menu area
+        SDL_Rect row = {dst.x, preset_top + i * row_h, dst.w, row_h};
+        if (row.y + row.h > dst.y + dst.h) break;
         drawPreset(surface, row, presets[i], selected == NUM_SLIDERS + i);
     }
 }

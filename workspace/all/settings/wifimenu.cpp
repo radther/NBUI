@@ -239,44 +239,15 @@ NetworkItem::NetworkItem(WIFI_network n, bool connected, MenuList* submenu)
 
 void NetworkItem::drawCustomItem(SDL_Surface *surface, const SDL_Rect &dst, const AbstractMenuItem &item, bool selected) const
 {
-    SDL_Color text_color = NEO_sdl_color(selected ? NEO_ACCENT_INK : NEO_INK);
-    uint32_t icon_color = NEO_color(selected ? NEO_ACCENT_INK : NEO_INK);
-    SDL_Surface *text;
-
-    // hack - this should be correlated to max_width
-    int mw = dst.w;
-    neoRow(surface, dst, selected, NEO_BLUE);
-
-    // wifi icon
     auto asset =
         net.rssi >= -60 ? ASSET_WIFI :    // anything above 61
         net.rssi >= -70 ? ASSET_WIFI_MED  // -61 and below
                         : ASSET_WIFI_LOW; // -71 and below
-    SDL_Rect rect = {0, 0, 12, 12};
-    int ix = dst.x + dst.w - SCALE1(OPTION_PADDING + rect.w);
-    int y = dst.y + SCALE1(BUTTON_SIZE - rect.h) / 2;
-    SDL_Rect tgt{ix, y};
-    GFX_blitAssetColor(asset, NULL, surface, &tgt, icon_color);
-
-    // connected
-    if(connected) {
-        SDL_Rect rect = {0, 0, 12, 12};
-        ix = ix - SCALE1(OPTION_PADDING + rect.w);
-        int y = dst.y + SCALE1(BUTTON_SIZE - rect.h) / 2;
-        SDL_Rect tgt{ix, y};
-        GFX_blitAssetColor(ASSET_CHECKCIRCLE, NULL, surface, &tgt, icon_color);
-    }
-    // encrypted
-    else if(net.security != SECURITY_NONE) {
-        SDL_Rect rect = {0, 0, 8, 11};
-        ix = ix - SCALE1(OPTION_PADDING + rect.w + 2);
-        int y = dst.y + SCALE1(BUTTON_SIZE - rect.h) / 2;
-        SDL_Rect tgt{ix, y};
-        GFX_blitAssetColor(ASSET_LOCK, NULL, surface, &tgt, icon_color);
-    }
-
-
-    text = TTF_RenderUTF8_Blended(font.neo, item.getName().c_str(), text_color);
-    SDL_BlitSurfaceCPP(text, {}, surface, {dst.x + SCALE1(OPTION_PADDING), dst.y + (dst.h - text->h) / 2});
-    SDL_FreeSurface(text);
+    int badge = -1;
+    if (connected)
+        badge = ASSET_CHECKCIRCLE;
+    else if (net.security != SECURITY_NONE)
+        badge = ASSET_LOCK;
+    NEO_list_row_icons(surface, dst, item.getName().c_str(),
+        selected ? NEO_ROW_SELECTED : NEO_ROW_NORMAL, asset, badge);
 }

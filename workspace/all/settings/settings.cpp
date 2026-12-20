@@ -398,6 +398,14 @@ namespace {
     };
 }
 
+static SDL_Rect settings_list_rect(SDL_Surface* screen)
+{
+    int pad = SCALE1(PADDING);
+    int top = NEO_LIST_TOP;
+    int bottom = screen->h - pad - NEO_HINT_H - SCALE1(6);
+    return {pad, top, screen->w - pad * 2, bottom - top};
+}
+
 // Standalone UpdaterNB entry point. It reuses the Settings app shell, the shared
 // Neo menu drawing and the same OTA menu that lives behind About, but points at
 // the NBUI release feed. The pak ships its own copy of this binary, so it keeps
@@ -411,8 +419,7 @@ static void runUpdaterMode(Context &ctx, SDL_Surface *neo_bg)
 
     auto *menu = new OTA::Menu();
 
-    SDL_Rect listRect = {SCALE1(PADDING), NEO_LIST_TOP, ctx.screen->w - SCALE1(PADDING * 2),
-                         ctx.screen->h - NEO_LIST_TOP - SCALE1(PADDING + PILL_SIZE) - SCALE1(8)};
+    SDL_Rect listRect = settings_list_rect(ctx.screen);
     SDL_Rect titleRect = {0, 0, 0, 0};
     menu->performLayout(listRect);
 
@@ -473,7 +480,7 @@ static void runUpdaterMode(Context &ctx, SDL_Surface *neo_bg)
                 NEO_blitHardwareHints(ctx.screen, ctx.show_setting);
             else
             {
-                char *leftHints[] = {(char *)("MENU"), (char *)("SLEEP"), NULL};
+                char *leftHints[] = {(char *)(BTN_SLEEP == BTN_POWER ? "POWER" : "MENU"), (char *)("SLEEP"), NULL};
                 NEO_blitButtonGroup(leftHints, 0, ctx.screen, 0);
             }
             char *rightHints[] = {(char *)("B"), (char *)("BACK"), (char *)("A"), (char *)("OKAY"), NULL};
@@ -513,6 +520,7 @@ int main(int argc, char *argv[])
         Context ctx = {0};
         ctx.dirty = 1;
         ctx.show_setting = 0;
+        ctx.appManagesHints = true;
         GFX_UI_NEO = 1;
         ctx.screen = GFX_init(MODE_MAIN);
         GFX_setClearColor(0xff000000U | (NEO_color(NEO_BG) >> 8));
@@ -1262,11 +1270,8 @@ int main(int argc, char *argv[])
 
         // main content (list)
         // PADDING all around
-        SDL_Rect listRect = {SCALE1(PADDING), NEO_LIST_TOP, ctx.screen->w - SCALE1(PADDING * 2), ctx.screen->h - NEO_LIST_TOP - SCALE1(PADDING + PILL_SIZE) - SCALE1(8)};
+        SDL_Rect listRect = settings_list_rect(ctx.screen);
         SDL_Rect titleRect = {0, 0, 0, 0};
-        // BUTTON_SIZE below (if showing hints)
-        if (ctx.appManagesHints)
-            listRect.h -= SCALE1(BUTTON_SIZE);
         ctx.menu->performLayout(listRect);
 
         while (!appQuit)
@@ -1309,16 +1314,16 @@ int main(int argc, char *argv[])
                 NEO_header(ctx.screen, "NBUI / SETTINGS", active_title.c_str(), ctx.screen->w - SCALE1(PADDING) - ow - SCALE1(12));
                 titleRect = {SCALE1(PADDING), SCALE1(PADDING), max_width, SCALE1(PILL_SIZE)};
 
-                if (ctx.appManagesHints)
+                if (ctx.appManagesHints && !ctx.menu->usesCustomHints())
                 {
                     if (ctx.show_setting && !GetHDMI())
                         NEO_blitHardwareHints(ctx.screen, ctx.show_setting);
                     else
                     {
-                        char *hints[] = {(char *)("MENU"), (char *)("SLEEP"), NULL};
+                        char *hints[] = {(char *)(BTN_SLEEP == BTN_POWER ? "POWER" : "MENU"), (char *)("SLEEP"), NULL};
                         NEO_blitButtonGroup(hints, 0, ctx.screen, 0);
                     }
-                    char *hints[] = {(char *)("B"), (char *)("BACK"), (char *)("A"), (char *)("OKAY"), NULL};
+                    char *hints[] = {(char *)("B"), (char *)("BACK"), (char *)("A"), (char *)("SELECT"), NULL};
                     NEO_blitButtonGroup(hints, 1, ctx.screen, 1);
                 }
 

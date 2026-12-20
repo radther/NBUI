@@ -101,6 +101,16 @@ enum {
 };
 void NEO_list_row(SDL_Surface* dst, SDL_Rect row, const char* text,
 	const char* meta, int state);
+
+// List row with trailing system icons (up to two). Icons are tinted to the row
+// text colour; the first icon sits at the right edge and the second to its left.
+// Pass -1 to omit an icon.
+void NEO_list_row_icons(SDL_Surface* dst, SDL_Rect row, const char* text,
+	int state, int icon_right, int icon_left);
+
+// List row with a right-aligned colour swatch after the meta text.
+void NEO_list_row_color(SDL_Surface* dst, SDL_Rect row, const char* text,
+	const char* meta, uint32_t swatch, int state);
 // Thumbnail list row: leading square box art/placeholder, title, optional
 // right-aligned score/time meta, and a smaller caption below the title.
 void NEO_thumb_row(SDL_Surface* dst, SDL_Rect row, SDL_Surface* thumb,

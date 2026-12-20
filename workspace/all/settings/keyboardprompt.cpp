@@ -47,7 +47,7 @@ KeyboardPrompt::~KeyboardPrompt() {}
 
 void KeyboardPrompt::drawCustom(SDL_Surface *surface, const SDL_Rect &dst, const SDL_Rect &dstTitle)
 {
-    drawKeyboard(surface, state);
+    drawKeyboard(surface, dst, state);
 
     // don't forget to reset the should_redraw flag
     state.redraw = false;
@@ -302,7 +302,7 @@ const KeyboardLayout &KeyboardPrompt::getCurrentLayout(const AppState &state)
         return keyboardLayoutSpecial;
 }
 
-void KeyboardPrompt::drawKeyboard(SDL_Surface *screen, const AppState &state)
+void KeyboardPrompt::drawKeyboard(SDL_Surface *screen, const SDL_Rect &dst, const AppState &state)
 {
     // determine which keyboard layout to use based on current state
     const KeyboardLayout *currentLayout = nullptr;
@@ -312,134 +312,83 @@ void KeyboardPrompt::drawKeyboard(SDL_Surface *screen, const AppState &state)
         currentLayout = &keyboardLayoutUppercase;
     else
         currentLayout = &keyboardLayoutSpecial;
-    const auto key = currentLayout->at(state.keyboard.row).at(state.keyboard.col);
 
     // draw the button group on the button-right
-    char *hints[] = {(char *)("Y"), (char *)("EXIT"), (char *)("X"), ((char *)"ENTER"), NULL};
-    GFX_blitButtonGroup(hints, 1, screen, 1);
+    char *hints[] = {(char *)("Y"), (char *)("EXIT"), (char *)("X"), (char *)("ENTER"), NULL};
+    NEO_blitButtonGroup(hints, 1, screen, 1);
 
-    // draw keyboard title
-    if (!state.keyboard.title.empty())
+    // input field
+    int pad = SCALE1(8);
+    SDL_Rect input = {dst.x, dst.y, dst.w, NEO_ROW_H};
+    NEO_card(screen, input, NEO_color(NEO_ROLE_SURFACE),
+        NEO_border_width(), NEO_shadow_offset());
+    std::string shown = state.keyboard.current_text;
+    if (state.keyboard.display)
+        shown += "_";
+    char fitted_input[512];
+    int input_text_w = input.w - pad * 2 - NEO_shadow_offset();
+    if (input_text_w < 1) input_text_w = 1;
+    NEO_fit_text(font.neo, shown.c_str(), fitted_input, sizeof(fitted_input), input_text_w);
+    int input_ty = input.y + (input.h - TTF_FontHeight(font.neo)) / 2;
+    NEO_text(screen, font.neo, fitted_input, input.x + pad, input_ty,
+        input_text_w, NEO_color(NEO_ROLE_TEXT), -1);
+
+    // keyboard layout
+    int gap = SCALE1(2);
+    int area_top = input.y + input.h + SCALE1(10);
+    int area_bottom = dst.y + dst.h;
+    int max_h = area_bottom - area_top;
+    if (max_h < SCALE1(20)) max_h = SCALE1(20);
+    int row_font_h = TTF_FontHeight(font.neo);
+    int key_h = row_font_h + SCALE1(8);
+    if (max_h < keyboardRows * key_h + (keyboardRows - 1) * gap)
     {
-        SDL_Surface *title = TTF_RenderUTF8_Blended(font.large, state.keyboard.title.c_str(), COLOR_WHITE);
-        SDL_Rect title_pos = {
-            (screen->w - title->w) / 2, // center horizontally
-            20,                         // 20px from top
-            title->w,
-            title->h};
-        SDL_BlitSurface(title, NULL, screen, &title_pos);
-        SDL_FreeSurface(title);
+        int fit = (max_h - (keyboardRows - 1) * gap) / keyboardRows;
+        key_h = std::max(row_font_h, fit);
     }
+    if (key_h < SCALE1(12)) key_h = SCALE1(12);
+    int keyboard_h = keyboardRows * key_h + (keyboardRows - 1) * gap;
+    int start_y = area_top + std::max(0, (max_h - keyboard_h) / 2);
 
-    // draw input field with current text
-    // todo: use TTF_SizeUTF8 to compute the width of the input field
-    SDL_Surface *input_placeholder = TTF_RenderUTF8_Blended(font.medium, "p", COLOR_WHITE);
-    SDL_Surface *input = TTF_RenderUTF8_Blended(font.medium, state.keyboard.current_text.c_str(), COLOR_WHITE);
-    SDL_Rect input_pos = {
-        (screen->w) / 2,
-        input_placeholder->h * 2,
-        0,
-        input_placeholder->h};
-    if (input != NULL)
+    int cell_w = (dst.w - (keyboardColumns - 1) * gap) / keyboardColumns;
+    if (cell_w < SCALE1(6)) cell_w = SCALE1(6);
+    int special_w = (dst.w - 2 * gap) / 3;
+    if (special_w < SCALE1(10)) special_w = SCALE1(10);
+    int border = MAX(2, SCALE1(1));
+
+    for (int row = 0; row < keyboardRows; row++)
     {
-        input_pos.x = (screen->w - input->w) / 2;
-        input_pos.w = input->w;
-        input_pos.h = input->h;
-    }
-
-    // draw input field background
-    SDL_Rect input_bg = {
-        40,
-        input_placeholder->h * 2,
-        screen->w - 80,
-        input_placeholder->h};
-    SDL_FillRect(screen, &input_bg, SDL_MapRGB(screen->format, TRIAD_DARK_GRAY));
-    SDL_BlitSurface(input, NULL, screen, &input_pos);
-    SDL_FreeSurface(input);
-
-    // draw keyboard layout
-    int start_y = input_placeholder->h * 4;
-    int default_key_width = input_placeholder->w;
-    int default_key_height = input_placeholder->h;
-    int default_key_size = std::max(default_key_width, default_key_height);
-    int row_spacing = 5;
-    int column_spacing = 5;
-
-    int num_rows = keyboardRows;
-    int num_columns = keyboardColumns;
-
-    // these special keys are not the same width as the other keys
-    // so we need to compute their width separately
-    // compute them here to avoid doing it conditionally for each row
-    int shift_width, space_width, enter_width;
-    TTF_SizeUTF8(font.medium, "shift", &shift_width, NULL);
-    TTF_SizeUTF8(font.medium, "space", &space_width, NULL);
-    TTF_SizeUTF8(font.medium, "enter", &enter_width, NULL);
-    int special_key_width = std::max(shift_width, std::max(space_width, enter_width)) + (column_spacing * 4);
-
-    for (int row = 0; row < num_rows; row++)
-    {
-        int len = 0;
-
-        // Count non-null characters in the row
-        for (int i = 0; i < num_columns; i++)
-            if (!(*currentLayout)[row][i].empty())
-                len++;
-
-        int total_width = (len * default_key_size) + ((len - 1) * column_spacing); // 5px between keys
-        if (row == 4)
-        {
-            // compute row 4 differently
-            // row 4 has three buttons:
-            // - "shift"
-            // - "space"
-            // - "enter"
-            // so we need to account for the actual width of the buttons
-            // we can use TTF_SizeUTF8 to get the width of the buttons
-            // also we need to account for the padding between the keys
-            // as well as the margin on each of the 3 keys
-            total_width = (special_key_width * 3) + (2 * column_spacing);
-        }
-        int start_x = (screen->w - total_width) / 2;
+        int len = countRowLength(*currentLayout, row);
+        if (len <= 0) continue;
+        int current_key_width = (row == keyboardRows - 1) ? special_w : cell_w;
+        int total_width = len * current_key_width + (len - 1) * gap;
+        int start_x = dst.x + (dst.w - total_width) / 2;
 
         for (int col = 0; col < len; col++)
         {
-            const auto& key = (*currentLayout)[row][col];
-            if (key.empty())
-                continue;
+            const auto &key = (*currentLayout)[row][col];
+            if (key.empty()) continue;
 
-            SDL_Color text_color = (row == state.keyboard.row && col == state.keyboard.col) ? COLOR_BLACK : COLOR_WHITE;
-            SDL_Surface *key_text = TTF_RenderUTF8_Blended(font.medium, key.c_str(), text_color);
-
-            // special keys are not the same width as the other keys
-            // so we need to compute their width separately
-            int current_key_width = default_key_size;
-            if (key == "shift" || key == "space" || key == "enter")
-            {
-                current_key_width = special_key_width;
-            }
-
-            SDL_Rect key_pos = {
-                start_x + (col * (current_key_width + column_spacing)),
-                start_y + (row * (default_key_size + row_spacing)),
+            SDL_Rect key_rect = {
+                start_x + col * (current_key_width + gap),
+                start_y + row * (key_h + gap),
                 current_key_width,
-                default_key_size};
+                key_h
+            };
+            bool selected = row == state.keyboard.row && col == state.keyboard.col;
+            NEO_round_card_flat(screen, key_rect,
+                NEO_color(selected ? NEO_ROLE_SELECT : NEO_ROLE_SURFACE),
+                border, NEO_RADIUS_SM);
 
-            // draw key background
-            Uint32 bg_color = (row == state.keyboard.row && col == state.keyboard.col) 
-                ? SDL_MapRGB(screen->format, TRIAD_WHITE) 
-                : SDL_MapRGB(screen->format, TRIAD_DARK_GRAY);
-            SDL_FillRect(screen, &key_pos, bg_color);
-
-            // center text in key
-            SDL_Rect text_pos = {
-                key_pos.x + (current_key_width - key_text->w) / 2,
-                key_pos.y + (default_key_size - key_text->h) / 2,
-                key_text->w,
-                key_text->h};
-
-            SDL_BlitSurface(key_text, NULL, screen, &text_pos);
-            SDL_FreeSurface(key_text);
+            TTF_Font* key_font = selected ? font.neoBold : font.neo;
+            char fitted[32];
+            int max_key_w = key_rect.w - SCALE1(4);
+            if (max_key_w < 1) max_key_w = 1;
+            NEO_fit_text(key_font, key.c_str(), fitted, sizeof(fitted), max_key_w);
+            int kh = TTF_FontHeight(key_font);
+            NEO_text(screen, key_font, fitted, key_rect.x,
+                key_rect.y + (key_rect.h - kh) / 2, key_rect.w,
+                NEO_color(selected ? NEO_ACCENT_INK : NEO_INK), 0);
         }
     }
 }

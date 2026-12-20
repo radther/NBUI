@@ -289,28 +289,11 @@ PairableItem::PairableItem(BT_device d, MenuList* submenu)
 
 void PairableItem::drawCustomItem(SDL_Surface *surface, const SDL_Rect &dst, const AbstractMenuItem &item, bool selected) const
 {
-    SDL_Color text_color = NEO_sdl_color(selected ? NEO_ACCENT_INK : NEO_INK);
-    uint32_t icon_color = NEO_color(selected ? NEO_ACCENT_INK : NEO_INK);
-    SDL_Surface *text;
-
-    // hack - this should be correlated to max_width
-    int mw = dst.w;
-    neoRow(surface, dst, selected, NEO_CYAN);
-
-    // device icon
-    if(dev.kind != BLUETOOTH_NONE) {
-        auto asset = (dev.kind == BLUETOOTH_AUDIO) ? ASSET_AUDIO : ASSET_CONTROLLER;
-        SDL_Rect rect = (dev.kind == BLUETOOTH_AUDIO) ? SDL_Rect{0, 0, 12, 12} : SDL_Rect{0, 0, 12, 12};
-        int ix = dst.x + dst.w - SCALE1(OPTION_PADDING + rect.w);
-        int y = dst.y + SCALE1(BUTTON_SIZE - rect.h) / 2;
-        SDL_Rect tgt{ix, y};
-        GFX_blitAssetColor(asset, NULL, surface, &tgt, icon_color);
-    }
-
-
-    text = TTF_RenderUTF8_Blended(font.neo, item.getName().c_str(), text_color);
-    SDL_BlitSurfaceCPP(text, {}, surface, {dst.x + SCALE1(OPTION_PADDING), dst.y + (dst.h - text->h) / 2});
-    SDL_FreeSurface(text);
+    int asset = -1;
+    if (dev.kind != BLUETOOTH_NONE)
+        asset = (dev.kind == BLUETOOTH_AUDIO) ? ASSET_AUDIO : ASSET_CONTROLLER;
+    NEO_list_row_icons(surface, dst, item.getName().c_str(),
+        selected ? NEO_ROW_SELECTED : NEO_ROW_NORMAL, asset, -1);
 }
 
 PairedItem::PairedItem(BT_devicePaired d, MenuList* submenu)
@@ -319,45 +302,16 @@ PairedItem::PairedItem(BT_devicePaired d, MenuList* submenu)
 
 void PairedItem::drawCustomItem(SDL_Surface *surface, const SDL_Rect &dst, const AbstractMenuItem &item, bool selected) const
 {
-    SDL_Color text_color = NEO_sdl_color(selected ? NEO_ACCENT_INK : NEO_INK);
-    uint32_t icon_color = NEO_color(selected ? NEO_ACCENT_INK : NEO_INK);
-    SDL_Surface *text;
-
-    // hack - this should be correlated to max_width
-    int mw = dst.w;
-    neoRow(surface, dst, selected, NEO_CYAN);
-
-    // rssi icon
-    auto asset =
-        dev.rssi == 0   ? ASSET_WIFI_OFF : 
+    int asset =
+        dev.rssi == 0   ? ASSET_WIFI_OFF :
         dev.rssi >= -55 ? ASSET_WIFI :
         dev.rssi >= -67 ? ASSET_WIFI_MED
                         : ASSET_WIFI_LOW;
-    SDL_Rect rect = {0, 0, 12, 12};
-    int ix = dst.x + dst.w - SCALE1(OPTION_PADDING + rect.w);
-    int y = dst.y + SCALE1(BUTTON_SIZE - rect.h) / 2;
-    SDL_Rect tgt{ix, y};
-    GFX_blitAssetColor(asset, NULL, surface, &tgt, icon_color);
-
-    // connected
-    if(dev.is_connected) {
-        SDL_Rect rect = {0, 0, 12, 12};
-        ix = ix - SCALE1(OPTION_PADDING + rect.w);
-        int y = dst.y + SCALE1(BUTTON_SIZE - rect.h) / 2;
-        SDL_Rect tgt{ix, y};
-        GFX_blitAssetColor(ASSET_CHECKCIRCLE, NULL, surface, &tgt, icon_color);
-    }
-    // bonded
-    else if(dev.is_bonded) {
-        SDL_Rect rect = {0, 0, 8, 11};
-        ix = ix - SCALE1(OPTION_PADDING + rect.w + 2);
-        int y = dst.y + SCALE1(BUTTON_SIZE - rect.h) / 2;
-        SDL_Rect tgt{ix, y};
-        GFX_blitAssetColor(ASSET_LOCK, NULL, surface, &tgt, icon_color);
-    }
-
-
-    text = TTF_RenderUTF8_Blended(font.neo, item.getName().c_str(), text_color);
-    SDL_BlitSurfaceCPP(text, {}, surface, {dst.x + SCALE1(OPTION_PADDING), dst.y + (dst.h - text->h) / 2});
-    SDL_FreeSurface(text);
+    int badge = -1;
+    if (dev.is_connected)
+        badge = ASSET_CHECKCIRCLE;
+    else if (dev.is_bonded)
+        badge = ASSET_LOCK;
+    NEO_list_row_icons(surface, dst, item.getName().c_str(),
+        selected ? NEO_ROW_SELECTED : NEO_ROW_NORMAL, asset, badge);
 }

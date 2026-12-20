@@ -18,19 +18,24 @@ launcher.
   Battery and Scraper), `NEO_value_card` (selectable editor tile with tag +
   big value, used by Clock), `NEO_fit_text` / `NEO_wrap_text` /
   `NEO_wrap_text_block` / `NEO_text_wrapped` (safe UTF-8 truncation and full
-  multi-line wrapping, used by Files and Pak Store), `NEO_list_row` (home-style
-  selectable row with normal, yellow selected and flat inactive states, used
-  by Files and Pak Store), `NEO_thumb_row` (thumbnail/box-art row with title,
-  right-aligned time/score meta and caption, used by Game Tracker),
-  `NEO_toast_create` / `NEO_toast_rect` /
+  multi-line wrapping, used by Files and Pak Store), `NEO_list_row` /
+  `NEO_list_row_icons` / `NEO_list_row_color` (home-style selectable row with
+  normal, yellow selected and flat inactive states, plus optional value meta,
+  trailing system icons or colour swatch; used by Files, Pak Store, Settings
+  and its network/Bluetooth lists), `NEO_thumb_row` (thumbnail/box-art row
+  with title, right-aligned time/score meta and caption, used by Game
+  Tracker), `NEO_toast_create` / `NEO_toast_rect` /
   `NEO_toast_draw` (shared `BOOTING...` / `EXITING...` bottom status toast),
   `NEO_spring_ease` / `NEO_shake` / `NEO_pop_blit` (main-UI pan spring, 160ms
   selection bump and overshooting pop-in overlay, used by Files and Pak Store),
-  `NEO_scrollbar` (thin rounded scroll track, used by Pak Store detail/info
-  cards), and `NEO_color_mix`
+  `NEO_scrollbar` (thin rounded scroll track, used by Pak Store, Game Tracker
+  and scrolling Settings lists), and `NEO_color_mix`
 - Main menu composition: `workspace/all/nextui/nextui.c`
 - Settings composition: `workspace/all/settings/menu.cpp`,
-  `settings.cpp`, `wifimenu.cpp`, `btmenu.cpp`
+  `settings.cpp`, `wifimenu.cpp`, `btmenu.cpp`, `keyboardprompt.cpp`,
+  `colorpickermenu.cpp`. List screens draw through the shared row components
+  with `NEO_scrollbar`, `NEO_message` and shared description text; the on-screen
+  keyboard and colour picker use shared cards, text and button groups.
 - Battery composition: `workspace/all/battery/battery.c`
 - Game Tracker composition: `workspace/all/gametime/gametime.c`
 - Block clock composition: `workspace/all/block/block.c`

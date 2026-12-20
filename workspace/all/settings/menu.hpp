@@ -17,71 +17,6 @@ extern "C"
 #include <numeric>
 #include <shared_mutex>
 
-// leftovers to port
-#define OPTION_PADDING 8
-
-// c++ compat/convenience
-// MinUI is passing a lot of temp value ptrs, which is not very c++
-inline bool rectIsNull(const SDL_Rect &rect)
-{
-    return rect.x + rect.y + rect.h + rect.w == 0;
-}
-
-inline SDL_Rect *rectOrNull(const SDL_Rect &rect)
-{
-    if (rectIsNull(rect))
-        return nullptr;
-    return const_cast<SDL_Rect *>(&rect);
-}
-
-inline void neoRow(SDL_Surface* surface, const SDL_Rect& dst, bool selected, int accentRole) {
-    int border = MAX(3, SCALE1(1));
-    int shadow = MAX(5, SCALE1(2));
-    if (selected) {
-        NEO_card(surface, dst, NEO_color(NEO_YELLOW), border, shadow);
-    }
-}
-
-inline void GFX_blitAssetCPP(int asset, const SDL_Rect &src_rect, SDL_Surface *dst, const SDL_Rect &dst_rect)
-{
-    GFX_blitAsset(asset, rectOrNull(src_rect), dst, rectOrNull(dst_rect));
-}
-
-inline void GFX_blitTextCPP(TTF_Font *font, const char *str, int leading, SDL_Color color, SDL_Surface *dst, const SDL_Rect &src_rect)
-{
-    GFX_blitText(font, str, leading, color, dst, rectOrNull(src_rect));
-}
-
-inline void GFX_blitPillDarkCPP(int asset, SDL_Surface *dst, const SDL_Rect &dst_rect)
-{
-    GFX_blitPillDark(asset, dst, rectOrNull(dst_rect));
-}
-
-inline void GFX_blitPillLightCPP(int asset, SDL_Surface *dst, const SDL_Rect &dst_rect)
-{
-    GFX_blitPillLight(asset, dst, rectOrNull(dst_rect));
-}
-
-inline void GFX_blitMessageCPP(TTF_Font *font, const std::string &msg, SDL_Surface *dst, const SDL_Rect &dst_rect)
-{
-    GFX_blitMessage(font, const_cast<char *>(msg.c_str()), dst, rectOrNull(dst_rect));
-}
-
-inline int SDL_BlitSurfaceCPP(SDL_Surface *src, const SDL_Rect &srcrect, SDL_Surface *dst, const SDL_Rect &dstrect)
-{
-    return SDL_BlitSurface(src, rectOrNull(srcrect), dst, rectOrNull(dstrect));
-}
-
-inline SDL_Rect dx(const SDL_Rect &rect, int dx)
-{
-    return {rect.x + dx, rect.y, rect.w - dx, rect.h};
-}
-
-inline SDL_Rect dy(const SDL_Rect &rect, int dy)
-{
-    return {rect.x, rect.y + dy, rect.w, rect.h - dy};
-}
-
 enum class MenuItemType
 {
     // eg. save and main menu
@@ -188,6 +123,7 @@ public:
 
     virtual const std::any getValue() const = 0;
     virtual const std::string getLabel() const = 0;
+    virtual bool hasValue() const { return false; }
 
     virtual InputReactionHint handleInput(int &dirty) { return Unhandled; };
 
@@ -225,6 +161,7 @@ public:
         assert(v.has_value());
         return std::any_cast<const std::string>(v);
     }
+    bool hasValue() const override { return true; }
 };
 
 // A generic menu item visualizing a list if values and the currently selected value.
@@ -271,6 +208,7 @@ public:
         assert(valueIdx >= 0);
         return values[valueIdx];
     }
+    bool hasValue() const override { return valueIdx >= 0; }
     const std::string getLabel() const override
     {
         assert(valueIdx >= 0);
@@ -307,6 +245,7 @@ public:
         }
         return "";
     }
+    bool hasValue() const override { return true; }
 
     InputReactionHint handleInput(int &dirty) override;
 };
@@ -317,7 +256,6 @@ protected:
     MenuItemType type;
     std::string desc;
     std::vector<AbstractMenuItem*> items;
-    int max_width{0}; // cached on first draw
     bool layout_called{false};
 
     struct Scope
@@ -356,6 +294,7 @@ public:
     bool selectPrev();
     std::string getSelectedItemName() const;
     std::string getActiveTitle() const;
+    bool usesCustomHints() const;
     bool selectByName(const std::string &name);
     void resetAllItems();
     bool animating() const;
@@ -363,17 +302,11 @@ public:
     // returns true if the input was handled
     virtual InputReactionHint handleInput(int &dirty, int &quit);
 
-    SDL_Rect itemSizeHint(const AbstractMenuItem &item);
+    void fitVisibleRows(int height);
 
     void draw(SDL_Surface *surface, const SDL_Rect &dst, const SDL_Rect &dstTitle);
-    void drawList(SDL_Surface *surface, const SDL_Rect &dst, const SDL_Rect &dstTitle);
-    void drawListItem(SDL_Surface *surface, const SDL_Rect &dst, const AbstractMenuItem &item, bool selected);
-    void drawFixed(SDL_Surface *surface, const SDL_Rect &dst, const SDL_Rect &dstTitle);
-    void drawFixedItem(SDL_Surface *surface, const SDL_Rect &dst, const AbstractMenuItem &item, bool selected);
-    void drawInput(SDL_Surface *surface, const SDL_Rect &dst, const SDL_Rect &dstTitle);
-    void drawInputItem(SDL_Surface *surface, const SDL_Rect &dst, const AbstractMenuItem &item, bool selected);
-    void drawMain(SDL_Surface *surface, const SDL_Rect &dst, const SDL_Rect &dstTitle);
-    void drawMainItem(SDL_Surface *surface, const SDL_Rect &dst, const AbstractMenuItem &item, bool selected);
+    void drawRows(SDL_Surface *surface, const SDL_Rect &dst);
+    void drawRowItem(SDL_Surface *surface, const SDL_Rect &dst, const AbstractMenuItem &item, bool selected);
     void prepareSelectionAnim(int selected_row, int visible);
     float selectionAnimRow(int selected_row);
     int selectionBumpOffset();

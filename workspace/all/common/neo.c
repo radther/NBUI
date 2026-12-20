@@ -990,36 +990,128 @@ int NEO_text_wrapped(SDL_Surface* dst, TTF_Font* font, const char* wrapped,
 	return y - start_y;
 }
 
-void NEO_list_row(SDL_Surface* dst, SDL_Rect row, const char* text,
-		const char* meta, int state) {
-	if (!dst || !text) return;
+static void neo_row_shell(SDL_Surface* dst, SDL_Rect row, int state) {
 	int border = NEO_border_width();
 	int shadow = NEO_shadow_offset();
-	uint32_t text_color = state == NEO_ROW_SELECTED ?
-		NEO_color(NEO_ACCENT_INK) : NEO_color(NEO_INK);
-	TTF_Font* row_font = state == NEO_ROW_SELECTED ? font.neoBold : font.neo;
 	if (state == NEO_ROW_SELECTED) {
 		NEO_card(dst, row, NEO_color(NEO_ROLE_SELECT), border, shadow);
 	}
 	else if (state == NEO_ROW_INACTIVE) {
 		NEO_card_flat(dst, row, NEO_color(NEO_ROLE_SURFACE), border);
 	}
-	int pad = SCALE1(8);
-	int meta_w = (meta && *meta) ? NEO_text_width(font.label, meta) : 0;
-	int gap = meta_w ? SCALE1(4) : 0;
-	int text_w = row.w - pad * 2 - meta_w - gap;
+}
+
+static uint32_t neo_row_ink(int state) {
+	return state == NEO_ROW_SELECTED ? NEO_color(NEO_ACCENT_INK) : NEO_color(NEO_INK);
+}
+
+static TTF_Font* neo_row_font(int state) {
+	return state == NEO_ROW_SELECTED ? font.neoBold : font.neo;
+}
+
+static int neo_row_fit_meta(const char* meta, char* out, size_t out_size, int max_w) {
+	if (!meta || !*meta) {
+		if (out && out_size) out[0] = '\0';
+		return 0;
+	}
+	NEO_fit_text(font.label, meta, out, out_size, max_w);
+	return NEO_text_width(font.label, out);
+}
+
+static void neo_row_draw_text(SDL_Surface* dst, SDL_Rect row, const char* text,
+	int state, int pad, int trailing_w) {
+	int text_w = row.w - pad * 2 - trailing_w;
 	if (text_w < 1) text_w = 1;
 	char fitted[512];
-	NEO_fit_text(row_font, text, fitted, sizeof(fitted), text_w);
+	NEO_fit_text(neo_row_font(state), text, fitted, sizeof(fitted), text_w);
+	TTF_Font* row_font = neo_row_font(state);
 	int ty = row.y + (row.h - TTF_FontHeight(row_font)) / 2;
-	NEO_text(dst, row_font, fitted, row.x + pad, ty, text_w, text_color, -1);
+	NEO_text(dst, row_font, fitted, row.x + pad, ty, text_w, neo_row_ink(state), -1);
+}
+
+void NEO_list_row(SDL_Surface* dst, SDL_Rect row, const char* text,
+		const char* meta, int state) {
+	if (!dst || !text) return;
+	neo_row_shell(dst, row, state);
+	int pad = SCALE1(8);
+	char fitted_meta[512];
+	int meta_w = 0;
+	if (meta && *meta) {
+		int max_meta_w = MAX(1, row.w * 55 / 100);
+		meta_w = neo_row_fit_meta(meta, fitted_meta, sizeof(fitted_meta), max_meta_w);
+	}
+	int gap = meta_w ? SCALE1(4) : 0;
+	neo_row_draw_text(dst, row, text, state, pad, meta_w ? meta_w + gap : 0);
 	if (meta_w > 0) {
 		uint32_t meta_color = state == NEO_ROW_SELECTED ?
 			NEO_color(NEO_ACCENT_INK) : NEO_color(NEO_INK_SOFT);
 		int my = row.y + (row.h - TTF_FontHeight(font.label)) / 2;
-		NEO_text(dst, font.label, meta, row.x + row.w - pad - meta_w, my,
+		NEO_text(dst, font.label, fitted_meta, row.x + row.w - pad - meta_w, my,
 			meta_w, meta_color, 1);
 	}
+}
+
+void NEO_list_row_icons(SDL_Surface* dst, SDL_Rect row, const char* text,
+		int state, int icon_right, int icon_left) {
+	if (!dst || !text) return;
+	neo_row_shell(dst, row, state);
+	int pad = SCALE1(8);
+	int gap = SCALE1(5);
+	int assets[2] = { icon_right, icon_left };
+	SDL_Rect rects[2] = {0};
+	int icons = 0;
+	int trailing_w = 0;
+	for (int i = 0; i < 2; i++) {
+		if (assets[i] < 0) continue;
+		GFX_assetRect(assets[i], &rects[i]);
+		if (rects[i].w <= 0 || rects[i].h <= 0) continue;
+		if (icons > 0) trailing_w += gap;
+		trailing_w += rects[i].w;
+		icons++;
+	}
+	int right = row.x + row.w - pad;
+	uint32_t ink = neo_row_ink(state);
+	int x = right;
+	for (int i = 0; i < 2; i++) {
+		if (assets[i] < 0) continue;
+		SDL_Rect r = {0};
+		GFX_assetRect(assets[i], &r);
+		if (r.w <= 0 || r.h <= 0) continue;
+		x -= r.w;
+		int iy = row.y + (row.h - r.h) / 2;
+		GFX_blitAssetColor(assets[i], NULL, dst, &(SDL_Rect){x, iy}, ink);
+		x -= gap;
+	}
+	int text_trailing = icons ? trailing_w + SCALE1(4) : 0;
+	neo_row_draw_text(dst, row, text, state, pad, text_trailing);
+}
+
+void NEO_list_row_color(SDL_Surface* dst, SDL_Rect row, const char* text,
+		const char* meta, uint32_t swatch, int state) {
+	if (!dst || !text) return;
+	neo_row_shell(dst, row, state);
+	int pad = SCALE1(8);
+	int sw = SCALE1(10);
+	int gap = SCALE1(4);
+	SDL_Rect swatch_rect = {
+		row.x + row.w - pad - sw,
+		row.y + (row.h - sw) / 2,
+		sw, sw
+	};
+	char fitted_meta[512];
+	int meta_w = 0;
+	int max_meta_w = MAX(1, row.w * 45 / 100);
+	meta_w = neo_row_fit_meta(meta, fitted_meta, sizeof(fitted_meta), max_meta_w);
+	int trailing_w = sw + (meta_w > 0 ? meta_w + gap : 0);
+	neo_row_draw_text(dst, row, text, state, pad, trailing_w + gap);
+	if (meta_w > 0) {
+		uint32_t meta_color = state == NEO_ROW_SELECTED ?
+			NEO_color(NEO_ACCENT_INK) : NEO_color(NEO_INK_SOFT);
+		int my = row.y + (row.h - TTF_FontHeight(font.label)) / 2;
+		NEO_text(dst, font.label, fitted_meta, swatch_rect.x - gap - meta_w, my,
+			meta_w, meta_color, 1);
+	}
+	NEO_round_card_flat(dst, swatch_rect, swatch, MAX(2, SCALE1(1)), SCALE1(1));
 }
 
 void NEO_thumb_row(SDL_Surface* dst, SDL_Rect row, SDL_Surface* thumb,
