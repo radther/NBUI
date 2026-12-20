@@ -402,7 +402,8 @@ static SDL_Rect settings_list_rect(SDL_Surface* screen)
 {
     int pad = SCALE1(PADDING);
     int top = NEO_LIST_TOP;
-    int bottom = screen->h - pad - NEO_HINT_H - SCALE1(6);
+    int hints_top = screen->h - pad - NEO_HINT_H;
+    int bottom = hints_top - SCALE1(1);
     return {pad, top, screen->w - pad * 2, bottom - top};
 }
 

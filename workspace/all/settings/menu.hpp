@@ -278,6 +278,7 @@ protected:
     int bump_active{0};
 
     std::shared_mutex itemLock;
+    void clampScope();
 
 public:
     MenuList(MenuItemType type, const std::string &desc, std::vector<AbstractMenuItem*> items, MenuListCallback on_change = nullptr, MenuListCallback on_confirm = nullptr);

@@ -171,6 +171,10 @@ float NEO_ease_out_cubic(float t);
 float NEO_ease_in_out(float t);
 int NEO_lerp(int a, int b, float t);
 
+// Lookahead list scroll window: keep one item visible above and below the
+// selection whenever the list continues past the viewport edge.
+int NEO_list_scroll_start(int selected, int start, int count, int rows);
+
 // Spring easing shared with the main UI's pan transition (c1 = 1.2), plus
 // the 160ms selection bump used by the home and Settings lists.
 float NEO_spring_ease(float t);

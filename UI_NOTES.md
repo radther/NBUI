@@ -29,13 +29,17 @@ launcher.
   `NEO_spring_ease` / `NEO_shake` / `NEO_pop_blit` (main-UI pan spring, 160ms
   selection bump and overshooting pop-in overlay, used by Files and Pak Store),
   `NEO_scrollbar` (thin rounded scroll track, used by Pak Store, Game Tracker
-  and scrolling Settings lists), and `NEO_color_mix`
+  and scrolling Settings lists), `NEO_list_scroll_start` (shared lookahead
+  scroll helper keeping one row visible above/below the selection), and
+  `NEO_color_mix`
 - Main menu composition: `workspace/all/nextui/nextui.c`
 - Settings composition: `workspace/all/settings/menu.cpp`,
   `settings.cpp`, `wifimenu.cpp`, `btmenu.cpp`, `keyboardprompt.cpp`,
   `colorpickermenu.cpp`. List screens draw through the shared row components
-  with `NEO_scrollbar`, `NEO_message` and shared description text; the on-screen
-  keyboard and colour picker use shared cards, text and button groups.
+  with `NEO_scrollbar` (plus lookahead scrolling), `NEO_message`, a paper
+  description box above the standard `NEO_blitButtonGroup` footer hints; the
+  on-screen keyboard and colour picker use shared cards, text and button
+  groups.
 - Battery composition: `workspace/all/battery/battery.c`
 - Game Tracker composition: `workspace/all/gametime/gametime.c`
 - Block clock composition: `workspace/all/block/block.c`

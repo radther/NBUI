@@ -325,8 +325,25 @@ MenuList::~MenuList()
 
 static int neo_menu_desc_reserve()
 {
-    int line_h = font.neoSmall ? TTF_FontHeight(font.neoSmall) : SCALE1(12);
-    return line_h * 2 + NEO_shadow_offset();
+    int line_h = font.label ? TTF_FontHeight(font.label) : SCALE1(7);
+    return line_h * 2 + NEO_border_width() * 2 + NEO_shadow_offset();
+}
+
+void MenuList::clampScope()
+{
+    int rows = std::max(1, scope.max_visible_options);
+    if (scope.count <= 0) {
+        scope.start = 0;
+        scope.end = 0;
+        scope.selected = 0;
+        scope.visible_rows = 0;
+        return;
+    }
+    if (scope.selected >= scope.count) scope.selected = scope.count - 1;
+    if (scope.selected < 0) scope.selected = 0;
+    scope.start = NEO_list_scroll_start(scope.selected, scope.start, scope.count, rows);
+    scope.end = std::min(scope.count, scope.start + rows);
+    scope.visible_rows = std::min(scope.count, rows);
 }
 
 void MenuList::fitVisibleRows(int height)
@@ -335,21 +352,7 @@ void MenuList::fitVisibleRows(int height)
     if (rows < 1) rows = 1;
     if (rows == scope.max_visible_options) return;
     scope.max_visible_options = rows;
-    scope.visible_rows = std::min(scope.count, rows);
-    if (scope.count <= 0) {
-        scope.start = 0;
-        scope.end = 0;
-        scope.selected = 0;
-        return;
-    }
-    if (scope.selected >= scope.count) scope.selected = scope.count - 1;
-    if (scope.selected < 0) scope.selected = 0;
-    if (scope.selected < scope.start) scope.start = scope.selected;
-    if (scope.selected >= scope.start + rows) scope.start = scope.selected - rows + 1;
-    int max_start = std::max(0, scope.count - rows);
-    if (scope.start > max_start) scope.start = max_start;
-    if (scope.start < 0) scope.start = 0;
-    scope.end = std::min(scope.count, scope.start + rows);
+    clampScope();
 }
 
 void MenuList::performLayout(const SDL_Rect &dst)
@@ -365,8 +368,7 @@ void MenuList::performLayout(const SDL_Rect &dst)
     scope.max_visible_options = (dst.h - neo_menu_desc_reserve()) / NEO_ROW_H;
     if (scope.max_visible_options < 1)
         scope.max_visible_options = 1;
-    scope.end = std::min(scope.count, scope.max_visible_options);
-    scope.visible_rows = scope.end;
+    clampScope();
 
     for (auto itm : items)
         if (itm->getSubMenu())
@@ -377,37 +379,23 @@ void MenuList::performLayout(const SDL_Rect &dst)
 
 bool MenuList::selectNext()
 {
+    if (scope.count <= 0)
+        return true;
     scope.selected++;
     if (scope.selected >= scope.count)
-    {
         scope.selected = 0;
-        scope.start = 0;
-        scope.end = scope.visible_rows;
-    }
-    else if (scope.selected >= scope.end)
-    {
-        scope.start++;
-        scope.end++;
-    }
-
+    clampScope();
     return true;
 }
 
 bool MenuList::selectPrev()
 {
+    if (scope.count <= 0)
+        return true;
     scope.selected--;
     if (scope.selected < 0)
-    {
         scope.selected = scope.count - 1;
-        scope.start = std::max(0, scope.count - scope.max_visible_options);
-        scope.end = scope.count;
-    }
-    else if (scope.selected < scope.start)
-    {
-        scope.start--;
-        scope.end--;
-    }
-
+    clampScope();
     return true;
 }
 
@@ -573,12 +561,19 @@ void MenuList::draw(SDL_Surface *surface, const SDL_Rect &dst, const SDL_Rect &d
 
         if (cur && !cur->getDesc().empty())
         {
-            const int pad = SCALE1(8);
-            int max_w = dst.w - pad * 2;
-            if (max_w < 1) max_w = 1;
+            int border = NEO_border_width();
+            int shadow = NEO_shadow_offset();
+            int line_h = font.label ? TTF_FontHeight(font.label) : SCALE1(7);
+            int box_h = line_h * 2 + border * 2;
+            SDL_Rect box = {dst.x, dst.y + dst.h - shadow - box_h, dst.w, box_h};
+            NEO_card(surface, box, NEO_color(NEO_ROLE_SURFACE), border, shadow);
+
+            int pad_x = border + SCALE1(6);
+            int inner_w = box.w - pad_x * 2;
+            if (inner_w < 1) inner_w = 1;
             char wrapped[1024];
-            int lines = NEO_wrap_text_block(font.neoSmall, cur->getDesc().c_str(),
-                wrapped, sizeof(wrapped), max_w);
+            int lines = NEO_wrap_text_block(font.label, cur->getDesc().c_str(),
+                wrapped, sizeof(wrapped), inner_w);
             if (lines > 2)
             {
                 int seen = 0;
@@ -593,10 +588,11 @@ void MenuList::draw(SDL_Surface *surface, const SDL_Rect &dst, const SDL_Rect &d
             }
             if (wrapped[0])
             {
-                int h = NEO_wrapped_text_height(font.neoSmall, wrapped, 0);
-                int y = dst.y + dst.h - h;
-                NEO_text_wrapped(surface, font.neoSmall, wrapped, dst.x, y, dst.w,
-                    NEO_color(NEO_ROLE_SUBTEXT), 0, 0);
+                int inner_h = box.h - border * 2;
+                int th = NEO_wrapped_text_height(font.label, wrapped, 0);
+                int ty = box.y + border + std::max(0, (inner_h - th) / 2);
+                NEO_text_wrapped(surface, font.label, wrapped, box.x + pad_x, ty,
+                    inner_w, NEO_color(NEO_ROLE_SUBTEXT), 0, 0);
             }
         }
     }

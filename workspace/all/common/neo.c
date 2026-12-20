@@ -279,6 +279,26 @@ int NEO_lerp(int a, int b, float t) {
 	return a + (int)((b - a) * t);
 }
 
+int NEO_list_scroll_start(int selected, int start, int count, int rows) {
+	if (rows < 1) rows = 1;
+	if (count <= rows) return 0;
+	if (selected < 0) selected = 0;
+	if (selected >= count) selected = count - 1;
+	int first = start;
+	if (first < 0) first = 0;
+	if (first > count - rows) first = count - rows;
+	if (selected < first) first = selected;
+	if (selected >= first + rows) first = selected - rows + 1;
+	// Keep one row of lookahead visible in both directions, except at the
+	// actual top/bottom of the list where there is no further item.
+	if (selected > 0 && selected <= first) first = selected - 1;
+	if (selected < count - 1 && selected >= first + rows - 1) first = selected - rows + 2;
+	if (first < 0) first = 0;
+	if (first > count - rows) first = count - rows;
+	if (first < 0) first = 0;
+	return first;
+}
+
 SDL_Surface* NEO_make_background(int w, int h) {
 	(void)w;
 	(void)h;
@@ -561,6 +581,15 @@ static int neo_chip_width(const char* hint, const char* button, int h) {
 	return pad + neo_badge_width(button, h) + gap + NEO_text_width(font.neoSmall, hint) + gap;
 }
 
+static uint32_t neo_hint_accent(const char* button) {
+	if (!strcasecmp(button, "A")) return NEO_color(NEO_GREEN);
+	if (!strcasecmp(button, "B")) return NEO_color(NEO_RED);
+	if (!strcasecmp(button, "X")) return NEO_color(NEO_BLUE);
+	if (!strcasecmp(button, "Y")) return NEO_color(NEO_YELLOW);
+	if (!strcasecmp(button, "POWER")) return NEO_color(NEO_ORANGE);
+	return NEO_color(NEO_YELLOW);
+}
+
 static void neo_chip(SDL_Surface* dst, int x, int y, int w, int h, const char* hint, const char* button) {
 	int border = NEO_border_width();
 	int pad = SCALE1(3);
@@ -570,12 +599,7 @@ static void neo_chip(SDL_Surface* dst, int x, int y, int w, int h, const char* h
 	int badge_h = h - pad * 2;
 	int bx = x + pad;
 	int by = y + pad;
-	uint32_t accent = NEO_color(NEO_YELLOW);
-	if (!strcasecmp(button, "A")) accent = NEO_color(NEO_GREEN);
-	else if (!strcasecmp(button, "B")) accent = NEO_color(NEO_RED);
-	else if (!strcasecmp(button, "X")) accent = NEO_color(NEO_BLUE);
-	else if (!strcasecmp(button, "Y")) accent = NEO_color(NEO_YELLOW);
-	else if (!strcasecmp(button, "POWER")) accent = NEO_color(NEO_ORANGE);
+	uint32_t accent = neo_hint_accent(button);
 	NEO_card_flat(dst, (SDL_Rect){bx, by, badge_w, badge_h}, accent, MAX(2, SCALE1(1)));
 	NEO_text(dst, font.neoBold, button, bx, by + (badge_h - TTF_FontHeight(font.neoBold)) / 2, badge_w, neo_accent_ink(), 0);
 	int tx = bx + badge_w + gap;
