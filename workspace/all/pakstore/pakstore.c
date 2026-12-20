@@ -297,7 +297,7 @@ static void content_area(int* top, int* bottom) {
 	*bottom = screen->h - pad - NEO_HINT_H - SCALE1(6);
 }
 
-static void scroll_layout(SDL_Rect* card, SDL_Rect* view, SDL_Rect* scrollbar) {
+static void scroll_layout(SDL_Rect* card, SDL_Rect* view) {
 	int pad = SCALE1(PADDING);
 	int border = NEO_border_width();
 	int tag_h = SCALE1(11);
@@ -306,13 +306,11 @@ static void scroll_layout(SDL_Rect* card, SDL_Rect* view, SDL_Rect* scrollbar) {
 	int content_bottom = screen->h - pad - NEO_HINT_H - SCALE1(6);
 	SDL_Rect c = { pad, content_top, screen->w - pad * 2, content_bottom - content_top };
 	int inner = border + SCALE1(4);
-	SDL_Rect v = { c.x + inner, c.y + inner, c.w - inner * 2 - SCALE1(5), c.h - inner * 2 };
+	SDL_Rect v = { c.x + inner, c.y + inner, c.w - inner * 2, c.h - inner * 2 };
 	if (v.w < 1) v.w = 1;
 	if (v.h < 1) v.h = 1;
-	SDL_Rect sb = { c.x + c.w - inner - SCALE1(3), v.y, SCALE1(3), v.h };
 	*card = c;
 	*view = v;
-	*scrollbar = sb;
 }
 
 static void start_list_shake(int dir) {
@@ -333,22 +331,6 @@ static int move_selection(int* selected, int count, int delta, int just_pressed)
 		else if (just_pressed) *selected = 0;
 	}
 	return *selected != previous;
-}
-
-static void clamp_scroll(int selected, int* scroll, int count, int rows) {
-	if (!scroll) return;
-	if (rows < 1) rows = 1;
-	if (count <= rows) {
-		*scroll = 0;
-		return;
-	}
-	int start = *scroll;
-	if (selected < start) start = selected;
-	else if (selected >= start + rows) start = selected - rows + 1;
-	if (start < 0) start = 0;
-	if (start > count - rows) start = count - rows;
-	if (start < 0) start = 0;
-	*scroll = start;
 }
 
 ///////////////////////////////////////
@@ -1266,7 +1248,7 @@ static void draw_main_screen(void) {
 				if (i != main_selected && pass == 1) continue;
 				SDL_Rect row = { pad, list_top + i * NEO_ROW_H +
 					(i == main_selected ? NEO_shake_offset(&list_shake) : 0),
-					screen->w - pad * 2 - SCALE1(2), NEO_ROW_H };
+					screen->w - pad * 2, NEO_ROW_H };
 				char meta[32] = "";
 				const char* label = "";
 				int slot = 0;
@@ -1311,13 +1293,13 @@ static void draw_browse_screen(void) {
 	int rows = rows_for_area(top, bottom);
 	if (browse_cat_count > 0) {
 		if (browse_selected >= browse_cat_count) browse_selected = browse_cat_count - 1;
-		clamp_scroll(browse_selected, &browse_scroll, browse_cat_count, rows);
+		browse_scroll = NEO_list_scroll_start(browse_selected, browse_scroll, browse_cat_count, rows);
 		for (int i = 0; i < rows; i++) {
 			int index = browse_scroll + i;
 			if (index >= browse_cat_count) break;
 			SDL_Rect row = { pad, top + i * NEO_ROW_H +
 				(index == browse_selected ? NEO_shake_offset(&list_shake) : 0),
-				screen->w - pad * 2 - SCALE1(2), NEO_ROW_H };
+				screen->w - pad * 2, NEO_ROW_H };
 			char meta[32];
 			snprintf(meta, sizeof(meta), "%d", browse_cats[index].count);
 			NEO_list_row(screen, row, browse_cats[index].name, meta,
@@ -1348,14 +1330,14 @@ static void draw_paklist_screen(void) {
 	int rows = rows_for_area(top, bottom);
 	if (list_count > 0) {
 		if (list_selected >= list_count) list_selected = list_count - 1;
-		clamp_scroll(list_selected, &list_scroll, list_count, rows);
+		list_scroll = NEO_list_scroll_start(list_selected, list_scroll, list_count, rows);
 		for (int i = 0; i < rows; i++) {
 			int index = list_scroll + i;
 			if (index >= list_count) break;
 			const Pak* pak = &storefront.paks[list_indices[index]];
 			SDL_Rect row = { pad, top + i * NEO_ROW_H +
 				(index == list_selected ? NEO_shake_offset(&list_shake) : 0),
-				screen->w - pad * 2 - SCALE1(2), NEO_ROW_H };
+				screen->w - pad * 2, NEO_ROW_H };
 			const char* meta = pak_version_meta(pak, NULL, NULL);
 			NEO_list_row(screen, row, pak_display_name(pak), meta,
 				index == list_selected ? NEO_ROW_SELECTED : NEO_ROW_NORMAL);
@@ -1377,13 +1359,13 @@ static void draw_updates_screen(void) {
 	int item_count = updates_count + (include_all ? 1 : 0);
 	if (item_count > 0) {
 		if (updates_selected >= item_count) updates_selected = item_count - 1;
-		clamp_scroll(updates_selected, &updates_scroll, item_count, rows);
+		updates_scroll = NEO_list_scroll_start(updates_selected, updates_scroll, item_count, rows);
 		for (int i = 0; i < rows; i++) {
 			int index = updates_scroll + i;
 			if (index >= item_count) break;
 			SDL_Rect row = { pad, top + i * NEO_ROW_H +
 				(index == updates_selected ? NEO_shake_offset(&list_shake) : 0),
-				screen->w - pad * 2 - SCALE1(2), NEO_ROW_H };
+				screen->w - pad * 2, NEO_ROW_H };
 			const char* label;
 			char meta[32] = "";
 			if (include_all && index == 0) {
@@ -1416,14 +1398,14 @@ static void draw_manage_screen(void) {
 	int rows = rows_for_area(top, bottom);
 	if (manage_count > 0) {
 		if (manage_selected >= manage_count) manage_selected = manage_count - 1;
-		clamp_scroll(manage_selected, &manage_scroll, manage_count, rows);
+		manage_scroll = NEO_list_scroll_start(manage_selected, manage_scroll, manage_count, rows);
 		for (int i = 0; i < rows; i++) {
 			int index = manage_scroll + i;
 			if (index >= manage_count) break;
 			const Pak* pak = &storefront.paks[manage_indices[index]];
 			SDL_Rect row = { pad, top + i * NEO_ROW_H +
 				(index == manage_selected ? NEO_shake_offset(&list_shake) : 0),
-				screen->w - pad * 2 - SCALE1(2), NEO_ROW_H };
+				screen->w - pad * 2, NEO_ROW_H };
 			InstalledPak* inst = pakdb_find_installed(&installed, pak);
 			const char* meta = inst ? inst->version : "";
 			NEO_list_row(screen, row, pak_display_name(pak), meta,
@@ -1472,7 +1454,7 @@ static void draw_settings_screen(void) {
 		if (y + NEO_ROW_H > bottom) break;
 		SDL_Rect row = { pad, y +
 			(i == settings_selected ? NEO_shake_offset(&list_shake) : 0),
-			screen->w - pad * 2 - SCALE1(2), NEO_ROW_H };
+			screen->w - pad * 2, NEO_ROW_H };
 		NEO_list_row(screen, row, items[i].label, items[i].meta,
 			i == settings_selected ? NEO_ROW_SELECTED : NEO_ROW_NORMAL);
 	}
@@ -1526,16 +1508,16 @@ static void draw_tags_for_detail(const Pak* pak) {
 	}
 }
 
-static void detail_view_layout(SDL_Rect* card, SDL_Rect* view, SDL_Rect* sb) {
-	scroll_layout(card, view, sb);
+static void detail_view_layout(SDL_Rect* card, SDL_Rect* view) {
+	scroll_layout(card, view);
 }
 
 static void detail_rebuild_panel(void) {
 	if (!detail.active || detail.pak_index < 0 || detail.pak_index >= storefront.count)
 		return;
 	const Pak* pak = &storefront.paks[detail.pak_index];
-	SDL_Rect card, view, sb;
-	detail_view_layout(&card, &view, &sb);
+	SDL_Rect card, view;
+	detail_view_layout(&card, &view);
 	int width = view.w;
 	panel_clear(&detail.panel);
 	char temp[1024];
@@ -1618,8 +1600,8 @@ static void detail_enter(int pak_index, DetailSource source) {
 			detail.shot_state[i] = i < detail.shot_count ? 0 : 3;
 		detail.preview_h = detail.shot_count > 0 ? SHOT_STAGE_H + SHOT_GAP : 0;
 	}
-	SDL_Rect card, view, sb;
-	detail_view_layout(&card, &view, &sb);
+	SDL_Rect card, view;
+	detail_view_layout(&card, &view);
 	detail.preview_h = detail.shot_count > 0 ? SHOT_STAGE_H + SHOT_GAP : 0;
 	detail_rebuild_panel();
 	detail_start_next_fetch();
@@ -1642,8 +1624,8 @@ static void detail_draw(void) {
 	const Pak* pak = &storefront.paks[detail.pak_index];
 	header_draw(pak_display_name(pak));
 	draw_tags_for_detail(pak);
-	SDL_Rect card, view, sb;
-	detail_view_layout(&card, &view, &sb);
+	SDL_Rect card, view;
+	detail_view_layout(&card, &view);
 	NEO_card(screen, card, NEO_color(NEO_PAPER), NEO_border_width(), NEO_shadow_offset());
 	SDL_Rect clip = view;
 	SDL_SetClipRect(screen, &clip);
@@ -1696,7 +1678,6 @@ static void detail_draw(void) {
 	}
 	SDL_SetClipRect(screen, NULL);
 	int total_h = detail.preview_h + detail.panel.height;
-	NEO_scrollbar(screen, sb, detail.scroll, view.h, total_h);
 
 	InstalledPak* inst = pakdb_find_installed(&installed, pak);
 	int has_update = inst && pak_has_update(inst->version, pak->version);
@@ -1853,8 +1834,8 @@ static void draw_info_screen(void) {
 	x += NEO_tag(screen, font.label, PAKSTORE_SELF_VERSION, x, y, tag_h,
 		NEO_color(NEO_CYAN)) + SCALE1(2);
 	(void)x;
-	SDL_Rect card, view, sb;
-	scroll_layout(&card, &view, &sb);
+	SDL_Rect card, view;
+	scroll_layout(&card, &view);
 	NEO_card(screen, card, NEO_color(NEO_PAPER), NEO_border_width(), NEO_shadow_offset());
 	SDL_Rect clip = view;
 	SDL_SetClipRect(screen, &clip);
@@ -1863,13 +1844,12 @@ static void draw_info_screen(void) {
 		SDL_BlitSurface(info_panel.surface, NULL, screen, &dst);
 	}
 	SDL_SetClipRect(screen, NULL);
-	NEO_scrollbar(screen, sb, info_scroll, view.h, info_panel.height);
 	NEO_blitButtonGroup((char*[]){ "B", "BACK", NULL }, 0, screen, 1);
 }
 
 static void info_build(void) {
-	SDL_Rect card, view, sb;
-	scroll_layout(&card, &view, &sb);
+	SDL_Rect card, view;
+	scroll_layout(&card, &view);
 	int width = view.w;
 	panel_clear(&info_panel);
 	panel_section(&info_panel, "PAK STORE", width);
@@ -2665,8 +2645,8 @@ static void handle_settings(Uint32 now, int* dirty) {
 
 static void handle_info(Uint32 now, int* dirty) {
 	(void)now;
-	SDL_Rect card, view, sb;
-	scroll_layout(&card, &view, &sb);
+	SDL_Rect card, view;
+	scroll_layout(&card, &view);
 	int page = view.h * 3 / 4;
 	if (page < SCROLL_STEP) page = SCROLL_STEP;
 	int max_scroll = info_panel.height - view.h;

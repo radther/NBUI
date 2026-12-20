@@ -200,10 +200,6 @@ SDL_Rect NEO_toast_rect(SDL_Surface* dst, SDL_Surface* toast);
 void NEO_toast_draw(SDL_Surface* dst, SDL_Surface* base, SDL_Surface* toast,
 	SDL_Rect target, float progress);
 
-// Thin rounded scrollbar for scrolling text/list content. offset and view are
-// in the same units (pixels or rows) as total; hidden when everything fits.
-void NEO_scrollbar(SDL_Surface* dst, SDL_Rect track, int offset, int view, int total);
-
 // Bake a cream scrim into a loaded folder/quick-menu background so user art
 // still reads but never fights the chrome.
 void NEO_tint_background(SDL_Surface* surface, uint32_t scrim, int alpha);

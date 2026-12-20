@@ -1322,19 +1322,3 @@ void NEO_toast_draw(SDL_Surface* dst, SDL_Surface* base, SDL_Surface* toast,
 	SDL_Rect dst_rect = {target.x, y, toast->w, toast->h};
 	SDL_BlitSurface(toast, NULL, dst, &dst_rect);
 }
-
-void NEO_scrollbar(SDL_Surface* dst, SDL_Rect track, int offset, int view, int total) {
-	if (!dst || track.w <= 0 || track.h <= 0 || view <= 0 || total <= view) return;
-	if (offset < 0) offset = 0;
-	if (offset > total - view) offset = total - view;
-	int radius = MAX(1, SCALE1(1));
-	NEO_round_fill(dst, track, radius, NEO_color(NEO_BG));
-	int thumb_h = track.h * view / total;
-	int min_h = SCALE1(6);
-	if (thumb_h < min_h) thumb_h = min_h;
-	if (thumb_h > track.h) thumb_h = track.h;
-	int max_offset = total - view;
-	int thumb_y = track.y + (max_offset > 0 ? (track.h - thumb_h) * offset / max_offset : 0);
-	NEO_round_fill(dst, (SDL_Rect){ track.x, thumb_y, track.w, thumb_h },
-		radius, NEO_color(NEO_INK_SOFT));
-}

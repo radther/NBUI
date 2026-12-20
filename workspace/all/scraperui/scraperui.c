@@ -789,8 +789,9 @@ static void draw_main(int show_hints) {
 	int rows = (list_bottom - list_top) / NEO_ROW_H;
 	if (rows < 1) rows = 1;
 	if (rows > 10) rows = 10;
-	if (selected < scroll) scroll = selected;
-	if (selected >= scroll + rows) scroll = selected - rows + 1;
+	if (selected >= target_count) selected = target_count > 0 ? target_count - 1 : 0;
+	if (selected < 0) selected = 0;
+	scroll = NEO_list_scroll_start(selected, scroll, target_count, rows);
 
 	for (int i = 0; i < rows; i++) {
 		int index = scroll + i;

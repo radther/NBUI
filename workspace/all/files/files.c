@@ -338,18 +338,7 @@ static int pane_load(Pane* pane, const char* path, int fallback_index, const cha
 
 static void pane_adjust_scroll(Pane* pane) {
 	int rows = layout_rows > 0 ? layout_rows : 1;
-	int total = pane->count;
-	if (total <= rows) {
-		pane->scroll = 0;
-		return;
-	}
-	int start = pane->scroll;
-	if (pane->selected <= start) start = pane->selected - 1;
-	else if (pane->selected >= start + rows - 1) start = pane->selected - rows + 2;
-	if (start < 0) start = 0;
-	if (start > total - rows) start = total - rows;
-	if (start < 0) start = 0;
-	pane->scroll = start;
+	pane->scroll = NEO_list_scroll_start(pane->selected, pane->scroll, pane->count, rows);
 }
 
 static int pane_open(Pane* pane, const char* path, const char* select_name) {

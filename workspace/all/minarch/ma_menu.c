@@ -1014,44 +1014,28 @@ static int OptionAchievements_openMenu(MenuList* list, int i) {
 
 		if (PAD_justRepeated(BTN_UP)) {
 			selected--;
-			if (selected < 0) {
+			if (selected < 0)
 				selected = filtered_count - 1;
-				start = MAX(0, filtered_count - max_visible);
-			} else if (selected < start) {
-				start--;
-			}
 			Menu_motion_begin(0, -1);
 			dirty = 1;
 		} else if (PAD_justRepeated(BTN_DOWN)) {
 			selected++;
-			if (selected >= filtered_count) {
+			if (selected >= filtered_count)
 				selected = 0;
-				start = 0;
-			} else if (selected >= end) {
-				start++;
-			}
 			Menu_motion_begin(0, 1);
 			dirty = 1;
 		} else if (PAD_justRepeated(BTN_LEFT)) {
 			// Page up (move up by max_visible items)
 			selected -= max_visible;
-			if (selected < 0) {
+			if (selected < 0)
 				selected = 0;
-				start = 0;
-			} else {
-				start = selected;
-			}
 			Menu_motion_begin(0, -1);
 			dirty = 1;
 		} else if (PAD_justRepeated(BTN_RIGHT)) {
 			// Page down (move down by max_visible items)
 			selected += max_visible;
-			if (selected >= filtered_count) {
+			if (selected >= filtered_count)
 				selected = filtered_count - 1;
-				start = MAX(0, filtered_count - max_visible);
-			} else {
-				start = selected;
-			}
 			Menu_motion_begin(0, 1);
 			dirty = 1;
 		} else if (PAD_justPressed(BTN_B)) {
@@ -1059,12 +1043,6 @@ static int OptionAchievements_openMenu(MenuList* list, int i) {
 		} else if (PAD_justPressed(BTN_A)) {
 			// Show detail view (returns updated index after navigation)
 			selected = OptionAchievements_showDetail(NULL, selected);
-			// Adjust scroll position if needed
-			if (selected < start) {
-				start = selected;
-			} else if (selected >= start + max_visible) {
-				start = selected - max_visible + 1;
-			}
 			dirty = 1;
 		} else if (PAD_justPressed(BTN_X)) {
 			// Toggle mute for selected achievement
@@ -1079,6 +1057,17 @@ static int OptionAchievements_openMenu(MenuList* list, int i) {
 			selected = 0;
 			start = 0;
 			filter_dirty = 1;
+		}
+
+		if (filtered_count > 0) {
+			if (selected < 0) selected = 0;
+			if (selected >= filtered_count) selected = filtered_count - 1;
+			start = NEO_list_scroll_start(selected, start, filtered_count, max_visible);
+			end = MIN(start + max_visible, filtered_count);
+		} else {
+			selected = 0;
+			start = 0;
+			end = 0;
 		}
 
 		int list_x = SCALE1(PADDING);
@@ -1283,7 +1272,6 @@ int Menu_options(MenuList* list) {
 	int selected = 0;
 	int start = 0;
 	int end = MIN(count,max_visible_options);
-	int visible_rows = end;
 	
 	OptionSaveChanges_updateDesc();
 	OptionAchievements_updateDesc();
@@ -1295,15 +1283,8 @@ int Menu_options(MenuList* list) {
 			list->on_confirm(list, selected);
 			
 			selected += 1;
-			if (selected>=count) {
+			if (selected>=count)
 				selected = 0;
-				start = 0;
-				end = visible_rows;
-			}
-			else if (selected>=end) {
-				start += 1;
-				end += 1;
-			}
 			Menu_motion_begin(0, 1);
 			dirty = 1;
 			await_input = false;
@@ -1317,29 +1298,15 @@ int Menu_options(MenuList* list) {
 		}
 		if (PAD_justRepeated(BTN_UP)) {
 			selected -= 1;
-			if (selected<0) {
+			if (selected<0)
 				selected = count - 1;
-				start = MAX(0,count - max_visible_options);
-				end = count;
-			}
-			else if (selected<start) {
-				start -= 1;
-				end -= 1;
-			}
 			Menu_motion_begin(0, -1);
 			dirty = 1;
 		}
 		else if (PAD_justRepeated(BTN_DOWN)) {
 			selected += 1;
-			if (selected>=count) {
+			if (selected>=count)
 				selected = 0;
-				start = 0;
-				end = visible_rows;
-			}
-			else if (selected>=end) {
-				start += 1;
-				end += 1;
-			}
 			Menu_motion_begin(0, 1);
 			dirty = 1;
 		}
@@ -1408,15 +1375,8 @@ int Menu_options(MenuList* list) {
 				if (result==MENU_CALLBACK_NEXT_ITEM) {
 					// copied from PAD_justRepeated(BTN_DOWN) above
 					selected += 1;
-					if (selected>=count) {
+					if (selected>=count)
 						selected = 0;
-						start = 0;
-						end = visible_rows;
-					}
-					else if (selected>=end) {
-						start += 1;
-						end += 1;
-					}
 					Menu_motion_begin(0, 1);
 				}
 				dirty = 1;
@@ -1432,18 +1392,18 @@ int Menu_options(MenuList* list) {
 				
 				// copied from PAD_justRepeated(BTN_DOWN) above
 				selected += 1;
-				if (selected>=count) {
+				if (selected>=count)
 					selected = 0;
-					start = 0;
-					end = visible_rows;
-				}
-				else if (selected>=end) {
-					start += 1;
-					end += 1;
-				}
 				Menu_motion_begin(0, 1);
 				dirty = 1;
 			}
+		}
+		
+		if (count > 0) {
+			if (selected < 0) selected = 0;
+			if (selected >= count) selected = count - 1;
+			start = NEO_list_scroll_start(selected, start, count, max_visible_options);
+			end = MIN(count, start + max_visible_options);
 		}
 		
 		if (!defer_menu) PWR_update(&dirty, &show_settings, Menu_beforeSleep, Menu_afterSleep);

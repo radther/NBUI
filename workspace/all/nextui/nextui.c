@@ -225,18 +225,8 @@ typedef struct Directory {
 // cursor can reach the first/last item.
 static void Neo_adjust_list_window(Directory* top, int total, int selected) {
 	int rows = MAIN_ROW_COUNT;
-	if (total <= rows) {
-		top->start = 0;
-		top->end = total;
-		return;
-	}
-	int start = top->start;
-	if (selected <= start) start = selected - 1;
-	else if (selected >= start + rows - 1) start = selected - rows + 2;
-	if (start < 0) start = 0;
-	if (start > total - rows) start = total - rows;
-	top->start = start;
-	top->end = MIN(total, start + rows);
+	top->start = NEO_list_scroll_start(selected, top->start, total, rows);
+	top->end = MIN(total, top->start + rows);
 }
 
 static int getIndexChar(char* str) {

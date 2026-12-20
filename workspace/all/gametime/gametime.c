@@ -29,7 +29,6 @@ typedef struct {
 	int visible_rows;
 	int thumb_size;
 	int row_w;
-	int scroll_w;
 } Layout;
 
 static Layout layout;
@@ -139,8 +138,7 @@ static void initLayout(void) {
 	layout.thumb_size = layout.row_h - SCALE1(8);
 	if (layout.thumb_size < SCALE1(12)) layout.thumb_size = layout.row_h;
 
-	layout.scroll_w = SCALE1(3);
-	layout.row_w = screen->w - pad * 2 - layout.scroll_w - SCALE1(4) - NEO_shadow_offset();
+	layout.row_w = screen->w - pad * 2;
 	if (layout.row_w < SCALE1(60)) layout.row_w = SCALE1(60);
 }
 
@@ -176,26 +174,6 @@ static int move_selection(int* sel, int count, int delta, int just_pressed) {
 		else if (just_pressed) *sel = 0;
 	}
 	return *sel != previous;
-}
-
-static void clamp_scroll(int sel, int* start, int count, int rows) {
-	if (!start) return;
-	if (rows < 1) rows = 1;
-	if (count <= rows) {
-		*start = 0;
-		return;
-	}
-	int first = *start;
-	if (sel < first) first = sel;
-	if (sel >= first + rows) first = sel - rows + 1;
-	// Keep one row of lookahead visible in both directions, except at the
-	// actual top/bottom of the list where there is no further item.
-	if (sel > 0 && sel <= first) first = sel - 1;
-	if (sel < count - 1 && sel >= first + rows - 1) first = sel - rows + 2;
-	if (first < 0) first = 0;
-	if (first > count - rows) first = count - rows;
-	if (first < 0) first = 0;
-	*start = first;
 }
 
 static void draw_header(int show_setting) {
@@ -295,7 +273,7 @@ static void draw_list(void) {
 
 	if (selected >= count) selected = count - 1;
 	if (selected < 0) selected = 0;
-	clamp_scroll(selected, &scroll, count, layout.visible_rows);
+	scroll = NEO_list_scroll_start(selected, scroll, count, layout.visible_rows);
 
 	int end = MIN(count, scroll + layout.visible_rows);
 	int shake = NEO_shake_offset(&list_shake);
@@ -307,14 +285,6 @@ static void draw_list(void) {
 	if (selected >= scroll && selected < end) {
 		draw_game_row(selected, NEO_ROW_SELECTED, shake);
 	}
-
-	SDL_Rect sb = {
-		screen->w - layout.pad - layout.scroll_w,
-		layout.list_top,
-		layout.scroll_w,
-		layout.visible_rows * layout.row_h
-	};
-	NEO_scrollbar(screen, sb, scroll, layout.visible_rows, count);
 }
 
 static void draw_screen(int show_setting) {

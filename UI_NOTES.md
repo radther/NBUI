@@ -28,18 +28,17 @@ launcher.
   `NEO_toast_draw` (shared `BOOTING...` / `EXITING...` bottom status toast),
   `NEO_spring_ease` / `NEO_shake` / `NEO_pop_blit` (main-UI pan spring, 160ms
   selection bump and overshooting pop-in overlay, used by Files and Pak Store),
-  `NEO_scrollbar` (thin rounded scroll track, used by Pak Store, Game Tracker
-  and scrolling Settings lists), `NEO_list_scroll_start` (shared lookahead
-  scroll helper keeping one row visible above/below the selection), and
+  `NEO_list_scroll_start` (shared lookahead scroll helper keeping one row
+  visible above/below the selection, used by the main list, Files, Settings,
+  Game Tracker, Pak Store, Scraper and in-game pause lists), and
   `NEO_color_mix`
 - Main menu composition: `workspace/all/nextui/nextui.c`
 - Settings composition: `workspace/all/settings/menu.cpp`,
   `settings.cpp`, `wifimenu.cpp`, `btmenu.cpp`, `keyboardprompt.cpp`,
   `colorpickermenu.cpp`. List screens draw through the shared row components
-  with `NEO_scrollbar` (plus lookahead scrolling), `NEO_message`, a paper
-  description box above the standard `NEO_blitButtonGroup` footer hints; the
-  on-screen keyboard and colour picker use shared cards, text and button
-  groups.
+  and lookahead scrolling, `NEO_message`, a paper description box above the
+  standard `NEO_blitButtonGroup` footer hints; the on-screen keyboard and
+  colour picker use shared cards, text and button groups.
 - Battery composition: `workspace/all/battery/battery.c`
 - Game Tracker composition: `workspace/all/gametime/gametime.c`
 - Block clock composition: `workspace/all/block/block.c`
@@ -317,8 +316,8 @@ the old scroll hint chip.
   without rounded-corner clipping, matching the main UI's 3D media art. Game
   title, per-game total time as the bold right-hand score, and
   `AVG ... · N PLAYS` as the caption complete each row. The selected row is
-  the yellow Neo card with the shared 160ms bump; a thin `NEO_scrollbar`
-  replaces the old page arrows.
+  the yellow Neo card with the shared 160ms bump; lookahead scrolling keeps a
+  row visible above and below the selection when the list continues.
 - An empty database shows the four zeroed cards plus a `No play time yet`
   message card.
 
@@ -434,7 +433,7 @@ reaped on cancel and quit, so leaving the loading screen returns promptly.
   from `NEO_wrap_text_block` (`ABOUT`, `WHAT'S NEW IN`, `CHANGELOG`,
   `REPOSITORY`). Screenshots are fetched in the background with `curl`, shown
   in a letterboxed stage and cycled with `L/R` or `LEFT/RIGHT`; `UP/DOWN`
-  scrolls, `L2/R2` pages and `NEO_scrollbar` tracks the position.
+  scrolls and `L2/R2` pages.
 - `A` installs, updates or asks for confirmation before uninstalling. The
   progress screen is shared by single installs/updates/removals and Update All:
   the pak list keeps completed items in plain ink, the active item as the
@@ -447,7 +446,7 @@ reaped on cancel and quit, so leaving the loading screen returns promptly.
   footer hints while open.
 - Settings exposes Platform Filter, Experimental Paks (with warning
   confirmation, session-only), Discover Existing Installs and Info. Info and
-  the detail card share the same wrapped-panel/scrollbar pattern.
+  the detail card share the same wrapped-panel pattern.
 
 ## UpdaterNB
 
