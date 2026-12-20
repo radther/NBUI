@@ -160,22 +160,6 @@ static void start_list_shake(int dir) {
 	NEO_shake_start(&list_shake, dir, CFG_getMenuAnimations());
 }
 
-static int move_selection(int* sel, int count, int delta, int just_pressed) {
-	if (!sel || count <= 0) return 0;
-	int previous = *sel;
-	if (*sel >= count) *sel = count - 1;
-	if (*sel < 0) *sel = 0;
-	if (delta < 0) {
-		if (*sel > 0) (*sel)--;
-		else if (just_pressed) *sel = count - 1;
-	}
-	else if (delta > 0) {
-		if (*sel < count - 1) (*sel)++;
-		else if (just_pressed) *sel = 0;
-	}
-	return *sel != previous;
-}
-
 static void draw_header(int show_setting) {
 	int pad = layout.pad;
 	int hardware_w = NEO_blitHardwareGroup(screen, show_setting);
@@ -331,14 +315,14 @@ int main(int argc, char* argv[]) {
 		}
 		else if (play_activities && play_activities->count > 0 &&
 				PAD_justRepeated(BTN_UP)) {
-			if (move_selection(&selected, play_activities->count, -1, PAD_justPressed(BTN_UP))) {
+			if (NEO_list_move_selection(&selected, play_activities->count, -1, PAD_justPressed(BTN_UP))) {
 				start_list_shake(-1);
 				dirty = 1;
 			}
 		}
 		else if (play_activities && play_activities->count > 0 &&
 				PAD_justRepeated(BTN_DOWN)) {
-			if (move_selection(&selected, play_activities->count, 1, PAD_justPressed(BTN_DOWN))) {
+			if (NEO_list_move_selection(&selected, play_activities->count, 1, PAD_justPressed(BTN_DOWN))) {
 				start_list_shake(1);
 				dirty = 1;
 			}

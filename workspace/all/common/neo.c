@@ -212,6 +212,28 @@ void NEO_text(SDL_Surface* dst, TTF_Font* font, const char* text,
 	SDL_FreeSurface(s);
 }
 
+void NEO_text_alpha(SDL_Surface* dst, TTF_Font* font, const char* text,
+	int x, int y, int w, uint32_t rgba, int align, int alpha) {
+	if (alpha >= 255) {
+		NEO_text(dst, font, text, x, y, w, rgba, align);
+		return;
+	}
+	if (alpha <= 0 || !dst || !font || !text || !*text) return;
+	SDL_Color c = NEO_sdl_color(NEO_INK);
+	c.r = (rgba >> 24) & 0xff;
+	c.g = (rgba >> 16) & 0xff;
+	c.b = (rgba >> 8) & 0xff;
+	c.a = 255;
+	SDL_Surface* s = TTF_RenderUTF8_Blended(font, text, c);
+	if (!s) return;
+	SDL_SetSurfaceAlphaMod(s, (Uint8)alpha);
+	int tx = x;
+	if (align == 0) tx = x + (w - s->w) / 2;
+	else if (align > 0) tx = x + w - s->w;
+	SDL_BlitSurface(s, NULL, dst, &(SDL_Rect){tx, y, s->w, s->h});
+	SDL_FreeSurface(s);
+}
+
 void NEO_text_shadow(SDL_Surface* dst, TTF_Font* font, const char* text,
 	int x, int y, int w, uint32_t rgba, int align, int shadow) {
 	if (shadow <= 0) {
@@ -297,6 +319,22 @@ int NEO_list_scroll_start(int selected, int start, int count, int rows) {
 	if (first > count - rows) first = count - rows;
 	if (first < 0) first = 0;
 	return first;
+}
+
+int NEO_list_move_selection(int* selected, int count, int delta, int wrap) {
+	if (!selected || count <= 0) return 0;
+	int previous = *selected;
+	if (*selected >= count) *selected = count - 1;
+	if (*selected < 0) *selected = 0;
+	if (delta < 0) {
+		if (*selected > 0) (*selected)--;
+		else if (wrap) *selected = count - 1;
+	}
+	else if (delta > 0) {
+		if (*selected < count - 1) (*selected)++;
+		else if (wrap) *selected = 0;
+	}
+	return *selected != previous;
 }
 
 SDL_Surface* NEO_make_background(int w, int h) {
@@ -1242,6 +1280,36 @@ int NEO_shake_offset(NEO_Shake* shake) {
 
 int NEO_shake_active(const NEO_Shake* shake) {
 	return shake && shake->active;
+}
+
+float NEO_pop_progress(Uint32 start, int* active, Uint32 now) {
+	if (!active || !*active) return 1.0f;
+	float progress = now > start ? (float)(now - start) / (float)NEO_POP_MS : 0.0f;
+	if (progress >= 1.0f) {
+		progress = 1.0f;
+		*active = 0;
+	}
+	return progress;
+}
+
+float NEO_pop_fade(float progress) {
+	if (progress < 0.0f) progress = 0.0f;
+	if (progress > 1.0f) progress = 1.0f;
+	float fade_t = progress * 1.8f;
+	if (fade_t > 1.0f) fade_t = 1.0f;
+	return 0.25f + 0.75f * NEO_ease_out_cubic(fade_t);
+}
+
+void NEO_scrim(SDL_Surface* dst) {
+	if (!dst) return;
+	NEO_fill_alpha(dst, (SDL_Rect){0, 0, dst->w, dst->h}, 0x00000088);
+}
+
+void NEO_pop_scrim(SDL_Surface* dst, float progress) {
+	if (!dst) return;
+	float fade = NEO_pop_fade(progress);
+	uint32_t scrim = (uint32_t)(0x88 * fade) & 0xffu;
+	NEO_fill_alpha(dst, (SDL_Rect){0, 0, dst->w, dst->h}, scrim);
 }
 
 void NEO_pop_blit(SDL_Surface* dst, SDL_Surface* card, SDL_Rect target, float progress) {

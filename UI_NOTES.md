@@ -26,9 +26,13 @@ launcher.
   with title, right-aligned time/score meta and caption, used by Game
   Tracker), `NEO_toast_create` / `NEO_toast_rect` /
   `NEO_toast_draw` (shared `BOOTING...` / `EXITING...` bottom status toast),
-  `NEO_spring_ease` / `NEO_shake` / `NEO_pop_blit` (main-UI pan spring, 160ms
-  selection bounce and overshooting pop-in overlay; every list selection uses
-  the shared `NEO_Shake` helper across NextUI, Files, Settings, Game Tracker,
+  `NEO_text_alpha` (alpha-faded text used by the in-game pause menus),
+  `NEO_list_move_selection` (clamped/wrapping cursor step shared by Game
+  Tracker, Pak Store and Scraper), `NEO_spring_ease` / `NEO_shake` /
+  `NEO_pop_blit` / `NEO_pop_progress` / `NEO_pop_fade` / `NEO_scrim` /
+  `NEO_pop_scrim` (main-UI pan spring, 160ms selection bounce, overshooting
+  pop-in overlay and its timed scrim/fade; every list selection uses the
+  shared `NEO_Shake` helper across NextUI, Files, Settings, Game Tracker,
   Pak Store, Scraper and the in-game pause lists),
   `NEO_list_scroll_start` (shared lookahead scroll helper keeping one row
   visible above/below the selection, used by the main list, Files, Settings,
@@ -235,8 +239,11 @@ and graphs stay readable.
   with transitions off no toast or reveal is used.
 - Tools remember where they were launched from and return there instead of
   falling back to the systems list: a tool launched from the Tools list
-  restores that list and its selected pak; one launched from Quick Menu
-  restores Quick Menu with its row/column and the list underneath.
+  entered from Home restores that list and its selected pak; one launched from
+  Quick Menu (directly or through its Tools directory tile) restores Quick
+  Menu with its row/column and the list underneath. Back from a directory
+  opened from Quick Menu (including Tools) returns to Quick Menu; Back from
+  Tools opened from Home returns Home.
 - Game-switcher art keeps its short slide/fade transition.
 - No blur passes, no per-frame scaled surfaces; only opaque rects, rounded
   scanline fills, hard shadows and cached icons.

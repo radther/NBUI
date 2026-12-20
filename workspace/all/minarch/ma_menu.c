@@ -392,29 +392,6 @@ static int Menu_surface_matches(SDL_Surface* surface, SDL_Surface* like) {
 		&& surface->format->format == like->format->format;
 }
 
-static void Neo_text_alpha(SDL_Surface* dst, TTF_Font* f, const char* text,
-	int x, int y, int w, uint32_t rgba, int align, int alpha) {
-	if (alpha >= 255) {
-		NEO_text(dst, f, text, x, y, w, rgba, align);
-		return;
-	}
-	if (alpha <= 0 || !dst || !f || !text || !*text) return;
-
-	SDL_Color c = NEO_sdl_color(NEO_ROLE_TEXT);
-	c.r = (rgba >> 24) & 0xff;
-	c.g = (rgba >> 16) & 0xff;
-	c.b = (rgba >> 8) & 0xff;
-	c.a = 255;
-	SDL_Surface* s = TTF_RenderUTF8_Blended(f, text, c);
-	if (!s) return;
-	SDL_SetSurfaceAlphaMod(s, (Uint8)alpha);
-	int tx = x;
-	if (align == 0) tx = x + (w - s->w) / 2;
-	else if (align > 0) tx = x + w - s->w;
-	SDL_BlitSurface(s, NULL, dst, &(SDL_Rect){tx, y, s->w, s->h});
-	SDL_FreeSurface(s);
-}
-
 static void Neo_menu_fill(SDL_Surface* dst) {
 	Menu_drawBackdrop(dst);
 }
@@ -426,8 +403,8 @@ static int Neo_status_header(SDL_Surface* dst, const char* kicker, const char* t
 }
 
 static void Neo_menu_row(SDL_Surface* dst, SDL_Rect r, const char* label, const char* value, bool selected, int text_alpha) {
-	int border = MAX(3, SCALE1(1));
-	int shadow = MAX(5, SCALE1(2));
+	int border = NEO_border_width();
+	int shadow = NEO_shadow_offset();
 	int pad = SCALE1(12);
 	if (selected) NEO_card(dst, r, NEO_color(NEO_ROLE_SELECT), border, shadow);
 
@@ -439,20 +416,20 @@ static void Neo_menu_row(SDL_Surface* dst, SDL_Rect r, const char* label, const 
 		int max_value_w = r.w - pad * 2 - SCALE1(80);
 		if (max_value_w < SCALE1(40)) max_value_w = SCALE1(40);
 		value_w = MIN(NEO_text_width(font.neoSmall, value) + SCALE1(6), max_value_w);
-		GFX_truncateText(font.neoSmall, value, value_fit, value_w, 0);
+		NEO_fit_text(font.neoSmall, value, value_fit, sizeof(value_fit), value_w);
 	}
 	int label_w = r.w - pad * 2 - value_w;
 	if (label_w < SCALE1(40)) label_w = SCALE1(40);
 
 	char fitted[256];
-	GFX_truncateText(label_font, label, fitted, label_w, 0);
+	NEO_fit_text(label_font, label, fitted, sizeof(fitted), label_w);
 	uint32_t label_color = NEO_color(selected ? NEO_ACCENT_INK : NEO_INK);
 	uint32_t value_color = NEO_color(selected ? NEO_ACCENT_INK : NEO_INK_SOFT);
-	Neo_text_alpha(dst, label_font, fitted, r.x + pad,
+	NEO_text_alpha(dst, label_font, fitted, r.x + pad,
 		r.y + (r.h - TTF_FontHeight(label_font)) / 2, label_w, label_color, -1, text_alpha);
 
 	if (value_w) {
-		Neo_text_alpha(dst, font.neoSmall, value_fit,
+		NEO_text_alpha(dst, font.neoSmall, value_fit,
 			r.x + r.w - pad - value_w,
 			r.y + (r.h - TTF_FontHeight(font.neoSmall)) / 2,
 			value_w, value_color, 1, text_alpha);
@@ -520,8 +497,8 @@ static int Menu_preview_service(void) {
 }
 
 static void Neo_slot_preview(SDL_Surface* dst, SDL_Rect card) {
-	int border = MAX(3, SCALE1(1));
-	int shadow = MAX(5, SCALE1(2));
+	int border = NEO_border_width();
+	int shadow = NEO_shadow_offset();
 	int inset = border + SCALE1(2);
 	int pagination_h = SCALE1(9);
 	NEO_card(dst, card, NEO_color(NEO_PAPER), border, shadow);
@@ -663,7 +640,7 @@ static void Neo_achievement_row(SDL_Surface* dst, SDL_Rect r,
 
 	if (selected) {
 		NEO_card(dst, r, NEO_color(NEO_ROLE_SELECT),
-			MAX(3, SCALE1(1)), MAX(5, SCALE1(2)));
+			NEO_border_width(), NEO_shadow_offset());
 	}
 
 	uint32_t icon_color = NEO_color(selected ? NEO_ACCENT_INK : NEO_INK_SOFT);
@@ -700,11 +677,11 @@ static void Neo_achievement_row(SDL_Surface* dst, SDL_Rect r,
 	int title_w = r.x + r.w - pad - arrow_w - SCALE1(10) - x;
 	if (title_w < SCALE1(30)) title_w = SCALE1(30);
 	char fitted[256];
-	GFX_truncateText(font.neo, ach->title, fitted, title_w, 0);
-	Neo_text_alpha(dst, selected ? font.neoBold : font.neo, fitted,
+	NEO_fit_text(font.neo, ach->title, fitted, sizeof(fitted), title_w);
+	NEO_text_alpha(dst, selected ? font.neoBold : font.neo, fitted,
 		x, r.y + (r.h - TTF_FontHeight(font.neo)) / 2, title_w,
 		NEO_color(selected ? NEO_ACCENT_INK : NEO_INK), -1, text_alpha);
-	Neo_text_alpha(dst, font.neoBold, arrow,
+	NEO_text_alpha(dst, font.neoBold, arrow,
 		r.x + r.w - pad - arrow_w,
 		r.y + (r.h - TTF_FontHeight(font.neoBold)) / 2,
 		arrow_w, NEO_color(selected ? NEO_ACCENT_INK : NEO_INK_SOFT), 1, text_alpha);
@@ -767,7 +744,7 @@ static int OptionAchievements_showDetail(MenuList* list, int i) {
 			int card_h = screen->h - card_y - NEO_HINT_H - SCALE1(PADDING * 2);
 			int pad = SCALE1(14);
 			NEO_card(screen, (SDL_Rect){card_x, card_y, card_w, card_h},
-				NEO_color(NEO_PAPER), MAX(3, SCALE1(1)), MAX(5, SCALE1(2)));
+				NEO_color(NEO_PAPER), NEO_border_width(), NEO_shadow_offset());
 
 			int y = card_y + pad;
 			int badge_size = SCALE1(22);

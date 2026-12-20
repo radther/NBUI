@@ -441,11 +441,8 @@ static void render_challenge_indicator(int count) {
 	SDL_FreeSurface(surface);
 }
 
-// Neo-brutalist toast chrome. Kept local to the notification layer so the
-// in-game overlays share the same border/shadow language as the main UI
-// without pulling layout code into neo.c.
-static int notif_border_width(void) { return MAX(3, SCALE1(1)); }
-static int notif_shadow_offset(void) { return MAX(5, SCALE1(2)); }
+// Neo-brutalist toast chrome. The border/shadow metrics come from the shared
+// Neo library; the small corner radius stays local to the notification layer.
 static int notif_corner_radius(void) { return SCALE1(2); }
 
 static int notif_failed(const Notification* n) {
@@ -566,7 +563,7 @@ typedef struct {
 static NotifLayout notif_layout(const Notification* n) {
     NotifLayout l;
     memset(&l, 0, sizeof(l));
-    int border = notif_border_width();
+    int border = NEO_border_width();
     int pad_x = notif_padding_x;
     int pad_y = notif_padding_y;
     int max_w = screen_width - notif_margin * 2;
@@ -587,9 +584,9 @@ static NotifLayout notif_layout(const Notification* n) {
 // category badge: green save, blue load, yellow achievement, lilac offline,
 // red failure and cyan utility notices.
 static void render_notification_pill(Notification* n, int x, int y, const NotifLayout* l) {
-    int border = notif_border_width();
+    int border = NEO_border_width();
     SDL_Rect card = {x, y, l->card_w, l->card_h};
-    NEO_card(gl_notification_surface, card, NEO_color(NEO_PAPER), border, notif_shadow_offset());
+    NEO_card(gl_notification_surface, card, NEO_color(NEO_PAPER), border, NEO_shadow_offset());
 
     int inner_x = card.x + border + notif_padding_x;
     int inner_y = card.y + border + notif_padding_y;

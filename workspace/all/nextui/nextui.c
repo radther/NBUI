@@ -507,6 +507,17 @@ static int neo_ui_qm_row = 0;
 static int neo_ui_qm_col = 0;
 static int neo_ui_qm_slot = 0;
 static int neo_ui_qm_shift = 0;
+
+// A directory opened from Quick Menu (such as Tools) returns to Quick Menu
+// on Back or after a launched tool exits. Keep the list that was underneath
+// Quick Menu so closing it again lands where the user started.
+static int quick_origin_active = 0;
+static int quick_origin_depth = 0;
+static char quick_origin_path[PATH_MAX] = "";
+static char quick_underlay_path[PATH_MAX] = "";
+static int quick_underlay_selected = 0;
+static int quick_underlay_start = 0;
+static int quick_underlay_end = 0;
 ///////////////////////////////////////
 
 #define MAX_RECENTS 24 // a multiple of all menu rows
@@ -1118,15 +1129,19 @@ static Array* getEntries(char* path){
 
 static void saveToolReturnView(void) {
 	if (!top) return;
-	char mode = neo_ui_screen == SCREEN_QUICKMENU ? 'Q' : 'L';
+	int from_quick = neo_ui_screen == SCREEN_QUICKMENU || quick_origin_active;
+	char mode = from_quick ? 'Q' : 'L';
+	int use_underlay = quick_origin_active && quick_underlay_path[0];
+	const char* path = use_underlay ? quick_underlay_path : top->path;
+	int selected = use_underlay ? quick_underlay_selected : top->selected;
 	FILE* file = fopen(RETURN_VIEW_PATH, "w");
 	if (!file) return;
 	fprintf(file, "%c\n%d %d %d %d\n%d\n%s\n", mode,
-		mode == 'Q' ? neo_ui_qm_row : 0,
-		mode == 'Q' ? neo_ui_qm_col : 0,
-		mode == 'Q' ? neo_ui_qm_slot : 0,
-		mode == 'Q' ? neo_ui_qm_shift : 0,
-		top->selected, top->path);
+		from_quick ? neo_ui_qm_row : 0,
+		from_quick ? neo_ui_qm_col : 0,
+		from_quick ? neo_ui_qm_slot : 0,
+		from_quick ? neo_ui_qm_shift : 0,
+		selected, path);
 	fclose(file);
 }
 
@@ -1526,6 +1541,38 @@ Array* pathToStack(const char* path) {
 	return array;
 }
 
+static void restoreQuickUnderlay(void) {
+	if (quick_underlay_path[0]) {
+		DirectoryArray_free(stack);
+		stack = pathToStack(quick_underlay_path);
+		if (stack->count == 0) {
+			DirectoryArray_free(stack);
+			stack = pathToStack(SDCARD_PATH);
+		}
+		top = stack->items[stack->count - 1];
+		int count = top->entries->count;
+		int selected = quick_underlay_selected;
+		if (selected < 0) selected = 0;
+		if (selected >= count) selected = count > 0 ? count - 1 : 0;
+		top->selected = selected;
+		if (quick_underlay_end > quick_underlay_start &&
+				quick_underlay_start >= 0 && quick_underlay_end <= count) {
+			top->start = quick_underlay_start;
+			top->end = quick_underlay_end;
+		}
+		else {
+			Neo_adjust_list_window(top, count, selected);
+		}
+	}
+	quick_origin_active = 0;
+	quick_origin_depth = 0;
+	quick_origin_path[0] = '\0';
+	quick_underlay_path[0] = '\0';
+	quick_underlay_selected = 0;
+	quick_underlay_start = 0;
+	quick_underlay_end = 0;
+}
+
 static void openDirectory(char* path, int auto_launch) {
 	char auto_path[256];
 	if (hasCue(path, auto_path) && auto_launch) {
@@ -1864,11 +1911,6 @@ static inline int getNeedDraw(void) { return SDL_AtomicGet(&needDrawAtomic); }
 ///////////////////////////////////////
 // Neo-brutalist chrome
 
-static int Neo_border(void) { return MAX(3, SCALE1(1)); }
-static int Neo_shadow(void) { return MAX(5, SCALE1(2)); }
-
-static uint32_t Neo_ink(void) { return NEO_color(NEO_INK); }
-static uint32_t Neo_paper(void) { return NEO_color(NEO_PAPER); }
 
 static int Neo_blitHardwareGroup(SDL_Surface* dst, int show_setting) {
 	return NEO_blitHardwareGroup(dst, show_setting);
@@ -1887,15 +1929,13 @@ static void Neo_header(SDL_Surface* dst, const char* kicker, const char* title, 
 }
 
 static void Neo_art_frame(SDL_Surface* dst, SDL_Rect art) {
-	int b = Neo_border();
+	int b = NEO_border_width();
 	int gap = SCALE1(4);
-	int shadow = Neo_shadow();
+	int shadow = NEO_shadow_offset();
 	SDL_Rect frame = {art.x - b - gap, art.y - b - gap, art.w + (b + gap) * 2, art.h + (b + gap) * 2};
 	NEO_round_shadow(dst, frame, NEO_RADIUS, shadow, shadow, NEO_color(NEO_BLACK));
-	NEO_card_flat(dst, frame, Neo_paper(), b);
+	NEO_card_flat(dst, frame, NEO_color(NEO_PAPER), b);
 }
-
-static void Neo_fit_text(TTF_Font* font, const char* in, char* out, int maxw);
 
 static void Neo_wrap_title(TTF_Font* font, const char* title, int maxw, char* out, int out_size) {
 	char work[256];
@@ -1922,22 +1962,24 @@ static void Neo_wrap_title(TTF_Font* font, const char* title, int maxw, char* ou
 			snprintf(line, sizeof(line), "%s", words[i]);
 			if (line_count >= 2) {
 				// Last line: fit what remains and stop.
-				if (NEO_text_width(font, line) > maxw) Neo_fit_text(font, line, line, maxw);
-				strncat(out, line, out_size - strlen(out) - 1);
+				char fitted[256];
+				NEO_fit_text(font, line, fitted, sizeof(fitted), maxw);
+				strncat(out, fitted, out_size - strlen(out) - 1);
 				return;
 			}
 		}
 	}
 	if (line[0]) {
-		if (NEO_text_width(font, line) > maxw) Neo_fit_text(font, line, line, maxw);
-		strncat(out, line, out_size - strlen(out) - 1);
+		char fitted[256];
+		NEO_fit_text(font, line, fitted, sizeof(fitted), maxw);
+		strncat(out, fitted, out_size - strlen(out) - 1);
 	}
 }
 
 static void Neo_poster(SDL_Surface* dst, SDL_Rect r, const char* kicker, const char* title, const char* meta, int accent_role, int index) {
-	int b = Neo_border();
+	int b = NEO_border_width();
 	int pad = SCALE1(6);
-	NEO_card(dst, r, NEO_color(accent_role), b, Neo_shadow());
+	NEO_card(dst, r, NEO_color(accent_role), b, NEO_shadow_offset());
 
 	char num[8];
 	snprintf(num, sizeof(num), "%02d", index + 1);
@@ -1965,30 +2007,30 @@ static void Neo_poster(SDL_Surface* dst, SDL_Rect r, const char* kicker, const c
 	int sticker = SCALE1(34);
 	int sx = r.x + (r.w - sticker) / 2;
 	int sy = r.y + (int)(r.h * 0.60f) - sticker / 2;
-	NEO_round_card(dst, (SDL_Rect){sx, sy, sticker, sticker}, Neo_paper(), b, Neo_shadow(), sticker / 2);
+	NEO_round_card(dst, (SDL_Rect){sx, sy, sticker, sticker}, NEO_color(NEO_PAPER), b, NEO_shadow_offset(), sticker / 2);
 	char letter[2] = { (char)toupper((unsigned char)title[0]), 0 };
-	NEO_text(dst, font.display, letter, sx, sy + (sticker - TTF_FontHeight(font.display)) / 2, sticker, Neo_ink(), 0);
+	NEO_text(dst, font.display, letter, sx, sy + (sticker - TTF_FontHeight(font.display)) / 2, sticker, NEO_color(NEO_INK), 0);
 
 	int bottom = r.y + r.h - pad - SCALE1(9);
 	NEO_text(dst, font.label, "NBUI", r.x, bottom - SCALE1(24), r.w, poster_ink, 0);
 	NEO_fill(dst, (SDL_Rect){r.x + pad, bottom - SCALE1(4), r.w - pad * 2, MAX(2, SCALE1(1))}, poster_ink);
 
 	SDL_Rect chip = {r.x + pad, bottom, NEO_text_width(font.label, meta) + SCALE1(7), SCALE1(9)};
-	NEO_card_flat(dst, chip, Neo_paper(), MAX(2, SCALE1(1)));
-	NEO_text(dst, font.label, meta, chip.x, chip.y + (chip.h - TTF_FontHeight(font.label)) / 2, chip.w, Neo_ink(), 0);
+	NEO_card_flat(dst, chip, NEO_color(NEO_PAPER), MAX(2, SCALE1(1)));
+	NEO_text(dst, font.label, meta, chip.x, chip.y + (chip.h - TTF_FontHeight(font.label)) / 2, chip.w, NEO_color(NEO_INK), 0);
 
 	int arrow = SCALE1(9);
 	SDL_Rect ar = {r.x + r.w - pad - arrow, bottom, arrow, SCALE1(9)};
-	NEO_round_card_flat(dst, ar, Neo_ink(), 0, SCALE1(2));
-	NEO_text(dst, font.label, ">", ar.x, ar.y + (ar.h - TTF_FontHeight(font.label)) / 2, ar.w, Neo_paper(), 0);
+	NEO_round_card_flat(dst, ar, NEO_color(NEO_INK), 0, SCALE1(2));
+	NEO_text(dst, font.label, ">", ar.x, ar.y + (ar.h - TTF_FontHeight(font.label)) / 2, ar.w, NEO_color(NEO_PAPER), 0);
 }
 
 static void Neo_message(SDL_Surface* dst, const char* msg, SDL_Rect area) {
 	int w = MIN(area.w - SCALE1(80), SCALE1(520));
 	int h = SCALE1(40);
 	SDL_Rect card = {area.x + (area.w - w) / 2, area.y + (area.h - h) / 2, w, h};
-	NEO_card(dst, card, Neo_paper(), Neo_border(), Neo_shadow());
-	NEO_text(dst, font.neoBold, msg, card.x, card.y + (card.h - TTF_FontHeight(font.neoBold)) / 2, card.w, Neo_ink(), 0);
+	NEO_card(dst, card, NEO_color(NEO_PAPER), NEO_border_width(), NEO_shadow_offset());
+	NEO_text(dst, font.neoBold, msg, card.x, card.y + (card.h - TTF_FontHeight(font.neoBold)) / 2, card.w, NEO_color(NEO_INK), 0);
 }
 
 static uint32_t Neo_accent_for(const char* name, int index) {
@@ -3058,25 +3100,6 @@ static void Neo_launch_perform(void) {
 	quit = 1;
 }
 
-static void Neo_fit_text(TTF_Font* font, const char* in, char* out, int maxw) {
-	if (!in) { out[0] = '\0'; return; }
-	if (NEO_text_width(font, in) <= maxw) {
-		snprintf(out, 256, "%s", in);
-		return;
-	}
-	char tmp[256];
-	snprintf(tmp, sizeof(tmp), "%s", in);
-	int ell = NEO_text_width(font, "...");
-	int len = strlen(tmp);
-	while (len > 0) {
-		tmp[len] = '\0';
-		if (NEO_text_width(font, tmp) + ell <= maxw) break;
-		len--;
-	}
-	strncat(tmp, "...", sizeof(tmp) - strlen(tmp) - 1);
-	snprintf(out, 256, "%s", tmp);
-}
-
 #define NEO_ROW_TEXT_CACHE_MAX 24
 
 typedef struct {
@@ -3105,7 +3128,7 @@ static SDL_Surface* Neo_get_row_text(const char* name, int width) {
 	}
 
 	char fitted[256];
-	Neo_fit_text(font.neo, name, fitted, width);
+	NEO_fit_text(font.neo, name, fitted, sizeof(fitted), width);
 	SDL_LockMutex(fontMutex);
 	SDL_Surface* surf = TTF_RenderUTF8_Blended(font.neo, fitted, NEO_sdl_color(NEO_INK));
 	SDL_UnlockMutex(fontMutex);
@@ -3202,7 +3225,7 @@ static void Neo_draw_pill_text(int y) {
 }
 
 static void Neo_render_pill(const char* entry_name, int card_w, int card_h, bool fade_text) {
-	int sh = Neo_shadow();
+	int sh = NEO_shadow_offset();
 	SDL_LockMutex(animMutex);
 	if (globalpill) {
 		SDL_FreeSurface(globalpill);
@@ -3211,7 +3234,7 @@ static void Neo_render_pill(const char* entry_name, int card_w, int card_h, bool
 	globalpill = SDL_CreateRGBSurfaceWithFormat(0, card_w + sh, card_h + sh, 32, SDL_PIXELFORMAT_ARGB8888);
 	if (globalpill) {
 		SDL_FillRect(globalpill, NULL, SDL_MapRGBA(globalpill->format, 0, 0, 0, 0));
-		NEO_card(globalpill, (SDL_Rect){0, 0, card_w, card_h}, NEO_color(NEO_ROLE_SELECT), Neo_border(), sh);
+		NEO_card(globalpill, (SDL_Rect){0, 0, card_w, card_h}, NEO_color(NEO_ROLE_SELECT), NEO_border_width(), sh);
 	}
 
 	if (globalpill_text) {
@@ -3223,7 +3246,7 @@ static void Neo_render_pill(const char* entry_name, int card_w, int card_h, bool
 		SDL_FillRect(globalpill_text, NULL, SDL_MapRGBA(globalpill_text->format, 0, 0, 0, 0));
 		int text_w = card_w - SCALE1(8) * 2 - SCALE1(10);
 		char fitted[256];
-		Neo_fit_text(font.neoBold, entry_name, fitted, text_w);
+		NEO_fit_text(font.neoBold, entry_name, fitted, sizeof(fitted), text_w);
 		int ty = (card_h - TTF_FontHeight(font.neoBold)) / 2;
 		NEO_text(globalpill_text, font.neoBold, fitted, SCALE1(8), ty, text_w, NEO_color(NEO_ACCENT_INK), -1);
 	}
@@ -3937,11 +3960,19 @@ int main (int argc, char *argv[]) {
 			}
 			else if (PAD_justReleased(BTN_A)) {
 				Entry *selected = qm_row == 0 ? quick->items[qm_col] : quickActions->items[qm_col];
+				int quick_dir = selected->type == ENTRY_DIR;
 				if(selected->type != ENTRY_DIP) {
 					// Quick actions (Settings/Pak Store) launch immediately, so
 					// leave the list underneath Quick Menu untouched for the
 					// return trip. Directory tiles switch into the game list.
 					if (selected->type != ENTRY_PAK) {
+						if (quick_dir && top) {
+							quick_underlay_path[0] = '\0';
+							snprintf(quick_underlay_path, sizeof(quick_underlay_path), "%s", top->path);
+							quick_underlay_selected = top->selected;
+							quick_underlay_start = top->start;
+							quick_underlay_end = top->end;
+						}
 						currentScreen = SCREEN_GAMELIST;
 						total = top->entries->count;
 						// prevent restoring list state, game list screen currently isnt our nav origin
@@ -3958,6 +3989,11 @@ int main (int argc, char *argv[]) {
 					}
 				}
 				Entry_open(selected);
+				if (quick_dir) {
+					quick_origin_active = 1;
+					quick_origin_depth = stack->count;
+					snprintf(quick_origin_path, sizeof(quick_origin_path), "%s", top->path);
+				}
 				if (top->entries->count > 0) readyResume(top->entries->items[top->selected]);
 				dirty = 1;
 			}
@@ -4077,6 +4113,10 @@ int main (int argc, char *argv[]) {
 				neo_qm_anim_row = qm_row;
 				neo_qm_anim_col = qm_col;
 				NEO_shake_start(&neo_qm_shake, 0, 0);
+				quick_origin_active = 0;
+				quick_origin_depth = 0;
+				quick_origin_path[0] = '\0';
+				quick_underlay_path[0] = '\0';
 				dirty = 1;
 				folderbgchanged = 1; // The background painting code is a clusterfuck, just force a repaint here
 				if (!HAS_POWER_BUTTON && !simple_mode) PWR_enableSleep();
@@ -4175,6 +4215,22 @@ int main (int argc, char *argv[]) {
 				}
 				dirty = 1;
 
+				if (total>0) readyResume(top->entries->items[top->selected]);
+			}
+			else if (PAD_justPressed(BTN_B) &&
+					quick_origin_active && stack->count <= quick_origin_depth &&
+					exactMatch(top->path, quick_origin_path)) {
+				restoreQuickUnderlay();
+				currentScreen = SCREEN_QUICKMENU;
+				animationdirection = SLIDE_UP;
+				folderbgchanged = 1;
+				total = top->entries->count;
+				selected = top->selected;
+				neo_qm_anim_row = qm_row;
+				neo_qm_anim_col = qm_col;
+				NEO_shake_start(&neo_qm_shake, 0, 0);
+				if (!HAS_POWER_BUTTON && !simple_mode) PWR_enableSleep();
+				dirty = 1;
 				if (total>0) readyResume(top->entries->items[top->selected]);
 			}
 			else if (PAD_justPressed(BTN_B) && stack->count>1) {
@@ -4301,8 +4357,8 @@ int main (int argc, char *argv[]) {
 
 				if(CFG_getShowQuickswitcherUI()) {
 					int pad = SCALE1(PADDING);
-					int border = Neo_border();
-					int shadow = Neo_shadow();
+					int border = NEO_border_width();
+					int shadow = NEO_shadow_offset();
 					int top_size = SCALE1(78);
 					int top_gap = SCALE1(12);
 					int top_total = qm_slots * top_size + (qm_slots - 1) * top_gap;
@@ -4337,8 +4393,8 @@ int main (int argc, char *argv[]) {
 						int x = top_x + c * (top_size + top_gap) + (selected ? qm_shake_x : 0);
 						int y = top_y + (selected ? qm_shake_y : 0);
 						uint32_t accent = Neo_accent_for(item->name, c);
-						uint32_t fill = selected ? accent : Neo_paper();
-						uint32_t fg = selected ? NEO_color(NEO_ACCENT_INK) : Neo_ink();
+						uint32_t fill = selected ? accent : NEO_color(NEO_PAPER);
+						uint32_t fg = selected ? NEO_color(NEO_ACCENT_INK) : NEO_color(NEO_INK);
 						NEO_card(screen, (SDL_Rect){x, y, top_size, top_size}, fill, border, shadow);
 						if (!selected) {
 							int inset = border + SCALE1(3);
@@ -4362,7 +4418,7 @@ int main (int argc, char *argv[]) {
 					}
 					int action_x = (screen->w - action_total) / 2;
 					int action_y = top_y + top_size + SCALE1(30);
-					NEO_text(screen, font.label, "ACTIONS", action_x, action_y - TTF_FontHeight(font.label) - SCALE1(4), action_total, Neo_ink(), -1);
+					NEO_text(screen, font.label, "ACTIONS", action_x, action_y - TTF_FontHeight(font.label) - SCALE1(4), action_total, NEO_color(NEO_INK), -1);
 
 					for (int c = 0; c < quickActions->count; c++) {
 						Entry *item = quickActions->items[c];
@@ -4370,8 +4426,8 @@ int main (int argc, char *argv[]) {
 						int x = action_x + c * (action_size + action_gap) + (selected ? qm_shake_x : 0);
 						int y = action_y + (selected ? qm_shake_y : 0);
 						uint32_t accent = Neo_accent_for(item->name, c);
-						uint32_t fill = selected ? accent : Neo_paper();
-						uint32_t fg = selected ? NEO_color(NEO_ACCENT_INK) : Neo_ink();
+						uint32_t fill = selected ? accent : NEO_color(NEO_PAPER);
+						uint32_t fg = selected ? NEO_color(NEO_ACCENT_INK) : NEO_color(NEO_INK);
 						NEO_card(screen, (SDL_Rect){x, y, action_size, action_size}, fill, border, shadow);
 
 						int asset = ASSET_SETTINGS;
@@ -4421,8 +4477,8 @@ int main (int argc, char *argv[]) {
 					if(recents->count > 1) {
 						SDL_Rect lb = {sw_pad, screen->h / 2 - sw_side / 2, sw_side, sw_side};
 						SDL_Rect rb = {screen->w - sw_pad - sw_side, lb.y, sw_side, sw_side};
-						NEO_badge(screen, font.neoBold, lb, "<", NEO_color(NEO_LILAC), NEO_color(NEO_ACCENT_INK), Neo_border(), Neo_shadow());
-						NEO_badge(screen, font.neoBold, rb, ">", NEO_color(NEO_LILAC), NEO_color(NEO_ACCENT_INK), Neo_border(), Neo_shadow());
+						NEO_badge(screen, font.neoBold, lb, "<", NEO_color(NEO_LILAC), NEO_color(NEO_ACCENT_INK), NEO_border_width(), NEO_shadow_offset());
+						NEO_badge(screen, font.neoBold, rb, ">", NEO_color(NEO_LILAC), NEO_color(NEO_ACCENT_INK), NEO_border_width(), NEO_shadow_offset());
 					}
 
 					Neo_blitButtonGroup((char*[]){ "B","BACK", NULL }, 0, screen, 0);
@@ -4485,7 +4541,7 @@ int main (int argc, char *argv[]) {
 					for (int i = 0; i < recents->count; i++) {
 						int active = (i == switcher_selected);
 						SDL_Rect dr = {dx + i * (dot + gap), dy - (active ? SCALE1(2) : 0), dot, dot};
-						NEO_round_card(screen, dr, active ? NEO_color(NEO_YELLOW) : Neo_paper(), MAX(2, SCALE1(1)), active ? SCALE1(2) : 0, dot / 2);
+						NEO_round_card(screen, dr, active ? NEO_color(NEO_YELLOW) : NEO_color(NEO_PAPER), MAX(2, SCALE1(1)), active ? SCALE1(2) : 0, dot / 2);
 					}
 				}
 

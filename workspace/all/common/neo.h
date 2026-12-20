@@ -75,6 +75,8 @@ void NEO_card_flat(SDL_Surface* dst, SDL_Rect r, uint32_t fill, int border);
 int NEO_text_width(TTF_Font* font, const char* text);
 void NEO_text(SDL_Surface* dst, TTF_Font* font, const char* text,
 	int x, int y, int w, uint32_t rgba, int align);
+void NEO_text_alpha(SDL_Surface* dst, TTF_Font* font, const char* text,
+	int x, int y, int w, uint32_t rgba, int align, int alpha);
 void NEO_text_shadow(SDL_Surface* dst, TTF_Font* font, const char* text,
 	int x, int y, int w, uint32_t rgba, int align, int shadow);
 void NEO_badge(SDL_Surface* dst, TTF_Font* font, SDL_Rect r,
@@ -174,6 +176,9 @@ int NEO_lerp(int a, int b, float t);
 // Lookahead list scroll window: keep one item visible above and below the
 // selection whenever the list continues past the viewport edge.
 int NEO_list_scroll_start(int selected, int start, int count, int rows);
+// Shared list selection step: clamp, then move by delta. Wraps at the ends
+// when wrap is true; returns non-zero if the selection changed.
+int NEO_list_move_selection(int* selected, int count, int delta, int wrap);
 
 // Spring easing shared with the main UI's pan transition (c1 = 1.2), plus
 // the 160ms selection bump used by the home and Settings lists.
@@ -186,6 +191,13 @@ typedef struct {
 void NEO_shake_start(NEO_Shake* shake, int dir, int enabled);
 int NEO_shake_offset(NEO_Shake* shake);
 int NEO_shake_active(const NEO_Shake* shake);
+
+// Shared modal/overlay pop timeline (220ms) and scrim fade.
+#define NEO_POP_MS 220
+float NEO_pop_progress(Uint32 start, int* active, Uint32 now);
+float NEO_pop_fade(float progress);
+void NEO_scrim(SDL_Surface* dst);
+void NEO_pop_scrim(SDL_Surface* dst, float progress);
 
 // Pop an ARGB card surface above dst: scale with overshoot and fade in.
 // progress is 0..1; pass 1 for the settled card.

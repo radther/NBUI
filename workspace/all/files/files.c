@@ -34,7 +34,6 @@
 #define FILE_PATH_MAX 1024
 #define FILE_NAME_MAX 256
 #define MAX_MENU_OPTIONS 6
-#define MENU_POP_MS 220
 #define COPY_BUFFER_SIZE 65536
 #define START_OTHER_PATH ROMS_PATH
 
@@ -862,25 +861,13 @@ static void show_error_overlay(const char* fmt, ...) {
 
 static void draw_overlay(Uint32 now) {
 	if (ui_mode != UI_OVERLAY || overlay.kind == OVERLAY_NONE) return;
-	float progress = 1.0f;
-	if (overlay.pop_active) {
-		progress = (float)(now - overlay.start) / (float)MENU_POP_MS;
-		if (progress < 0.0f) progress = 0.0f;
-		if (progress >= 1.0f) {
-			progress = 1.0f;
-			overlay.pop_active = 0;
-		}
-	}
+	float progress = NEO_pop_progress(overlay.start, &overlay.pop_active, now);
 	int shake_offset = NEO_shake_offset(&overlay.shake);
 	if (!overlay.surface || overlay.card_dirty || shake_offset != overlay.last_shake) {
 		render_overlay_surface(shake_offset);
 		overlay.last_shake = shake_offset;
 	}
-	float fade_t = progress * 1.8f;
-	if (fade_t > 1.0f) fade_t = 1.0f;
-	float fade = 0.25f + 0.75f * NEO_ease_out_cubic(fade_t);
-	uint32_t scrim = (uint32_t)(0x88 * fade) & 0xffu;
-	NEO_fill_alpha(screen, (SDL_Rect){ 0, 0, screen->w, screen->h }, scrim);
+	NEO_pop_scrim(screen, progress);
 	if (overlay.surface) {
 		NEO_pop_blit(screen, overlay.surface, overlay.target, progress);
 	}
@@ -894,17 +881,9 @@ static void draw_overlay(Uint32 now) {
 
 static void overlay_move_selection(int delta, int just_pressed) {
 	if (overlay.option_count < 2) return;
-	int prev = overlay.selected;
-	if (delta < 0) {
-		if (overlay.selected > 0) overlay.selected--;
-		else if (just_pressed) overlay.selected = overlay.option_count - 1;
-	}
-	else {
-		if (overlay.selected < overlay.option_count - 1) overlay.selected++;
-		else if (just_pressed) overlay.selected = 0;
-	}
-	if (overlay.selected != prev) {
-		NEO_shake_start(&overlay.shake, delta < 0 ? -1 : 1, CFG_getMenuAnimations());
+	int dir = delta < 0 ? -1 : 1;
+	if (NEO_list_move_selection(&overlay.selected, overlay.option_count, dir, just_pressed)) {
+		NEO_shake_start(&overlay.shake, dir, CFG_getMenuAnimations());
 		overlay.card_dirty = 1;
 	}
 }
@@ -1145,21 +1124,9 @@ static void render_keyboard_surface(void) {
 
 static void draw_keyboard(Uint32 now) {
 	if (ui_mode != UI_KEYBOARD || kb.kind == KB_NONE) return;
-	float progress = 1.0f;
-	if (kb.pop_active) {
-		progress = (float)(now - kb.start) / (float)MENU_POP_MS;
-		if (progress < 0.0f) progress = 0.0f;
-		if (progress >= 1.0f) {
-			progress = 1.0f;
-			kb.pop_active = 0;
-		}
-	}
+	float progress = NEO_pop_progress(kb.start, &kb.pop_active, now);
 	if (!kb.surface || kb.card_dirty) render_keyboard_surface();
-	float fade_t = progress * 1.8f;
-	if (fade_t > 1.0f) fade_t = 1.0f;
-	float fade = 0.25f + 0.75f * NEO_ease_out_cubic(fade_t);
-	uint32_t scrim = (uint32_t)(0x88 * fade) & 0xffu;
-	NEO_fill_alpha(screen, (SDL_Rect){ 0, 0, screen->w, screen->h }, scrim);
+	NEO_pop_scrim(screen, progress);
 	if (kb.surface) NEO_pop_blit(screen, kb.surface, kb.target, progress);
 	NEO_blitButtonGroup((char*[]){ "A", "TYPE", "Y", "CANCEL", NULL }, 0, screen, 0);
 	NEO_blitButtonGroup((char*[]){ "B", "DEL", "X", "SAVE", NULL }, 1, screen, 1);

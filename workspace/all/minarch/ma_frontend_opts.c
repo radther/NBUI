@@ -61,7 +61,7 @@ int Menu_messageWithFont(char* message, char** pairs, TTF_Font* f) {
 		int card_y = content_top + (content_bottom - content_top - card_h) / 2;
 		if (card_y < content_top) card_y = content_top;
 		NEO_card(screen, (SDL_Rect){card_x, card_y, card_w, card_h},
-			NEO_color(NEO_PAPER), MAX(3, SCALE1(1)), MAX(5, SCALE1(2)));
+			NEO_color(NEO_PAPER), NEO_border_width(), NEO_shadow_offset());
 
 		int y = card_y + pad;
 		for (int i = 0; i < line_count; i++) {

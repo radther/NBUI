@@ -39,7 +39,6 @@ extern char** environ;
 #define MAX_BROWSE_CATS 24
 #define MAX_DETAIL_BLOCKS 220
 #define MAX_INFO_BLOCKS 48
-#define MENU_POP_MS 220
 #define SCROLL_STEP SCALE1(12)
 #define SHOT_STAGE_H SCALE1(86)
 #define SHOT_GAP SCALE1(4)
@@ -315,22 +314,6 @@ static void scroll_layout(SDL_Rect* card, SDL_Rect* view) {
 
 static void start_list_shake(int dir) {
 	NEO_shake_start(&list_shake, dir, CFG_getMenuAnimations());
-}
-
-static int move_selection(int* selected, int count, int delta, int just_pressed) {
-	if (!selected || count <= 0) return 0;
-	int previous = *selected;
-	if (*selected >= count) *selected = count - 1;
-	if (*selected < 0) *selected = 0;
-	if (delta < 0) {
-		if (*selected > 0) (*selected)--;
-		else if (just_pressed) *selected = count - 1;
-	}
-	else if (delta > 0) {
-		if (*selected < count - 1) (*selected)++;
-		else if (just_pressed) *selected = 0;
-	}
-	return *selected != previous;
 }
 
 ///////////////////////////////////////
@@ -871,21 +854,10 @@ static void overlay_render(void) {
 
 static void overlay_draw(Uint32 now) {
 	if (overlay.kind == OVERLAY_NONE) return;
-	float progress = 1.0f;
-	if (overlay.pop_active) {
-		progress = (float)(now - overlay.start) / (float)MENU_POP_MS;
-		if (progress < 0.0f) progress = 0.0f;
-		if (progress >= 1.0f) {
-			progress = 1.0f;
-			overlay.pop_active = 0;
-		}
-	}
+	float progress = NEO_pop_progress(overlay.start, &overlay.pop_active, now);
 	if (!overlay.surface || overlay.card_dirty) overlay_render();
-	float fade_t = progress * 1.8f;
-	if (fade_t > 1.0f) fade_t = 1.0f;
-	float fade = 0.25f + 0.75f * NEO_ease_out_cubic(fade_t);
-	uint32_t scrim = (uint32_t)(0x88 * fade) & 0xffu;
-	NEO_fill_alpha(screen, (SDL_Rect){ 0, 0, screen->w, screen->h }, scrim);
+	float fade = NEO_pop_fade(progress);
+	NEO_pop_scrim(screen, progress);
 	if (overlay.surface)
 		NEO_pop_blit(screen, overlay.surface, overlay.target, progress);
 	int pad = SCALE1(PADDING);
@@ -2314,13 +2286,13 @@ static void handle_main(Uint32 now, int* dirty) {
 	int count = main_item_count();
 	if (count > 0) {
 		if (PAD_justRepeated(BTN_UP)) {
-			if (move_selection(&main_selected, count, -1, PAD_justPressed(BTN_UP))) {
+			if (NEO_list_move_selection(&main_selected, count, -1, PAD_justPressed(BTN_UP))) {
 				start_list_shake(-1);
 				*dirty = 1;
 			}
 		}
 		else if (PAD_justRepeated(BTN_DOWN)) {
-			if (move_selection(&main_selected, count, 1, PAD_justPressed(BTN_DOWN))) {
+			if (NEO_list_move_selection(&main_selected, count, 1, PAD_justPressed(BTN_DOWN))) {
 				start_list_shake(1);
 				*dirty = 1;
 			}
@@ -2363,14 +2335,14 @@ static void handle_browse(Uint32 now, int* dirty) {
 	(void)now;
 	if (browse_cat_count > 0) {
 		if (PAD_justRepeated(BTN_UP)) {
-			if (move_selection(&browse_selected, browse_cat_count, -1,
+			if (NEO_list_move_selection(&browse_selected, browse_cat_count, -1,
 					PAD_justPressed(BTN_UP))) {
 				start_list_shake(-1);
 				*dirty = 1;
 			}
 		}
 		else if (PAD_justRepeated(BTN_DOWN)) {
-			if (move_selection(&browse_selected, browse_cat_count, 1,
+			if (NEO_list_move_selection(&browse_selected, browse_cat_count, 1,
 					PAD_justPressed(BTN_DOWN))) {
 				start_list_shake(1);
 				*dirty = 1;
@@ -2392,14 +2364,14 @@ static void handle_paklist(Uint32 now, int* dirty) {
 	(void)now;
 	if (list_count > 0) {
 		if (PAD_justRepeated(BTN_UP)) {
-			if (move_selection(&list_selected, list_count, -1,
+			if (NEO_list_move_selection(&list_selected, list_count, -1,
 					PAD_justPressed(BTN_UP))) {
 				start_list_shake(-1);
 				*dirty = 1;
 			}
 		}
 		else if (PAD_justRepeated(BTN_DOWN)) {
-			if (move_selection(&list_selected, list_count, 1,
+			if (NEO_list_move_selection(&list_selected, list_count, 1,
 					PAD_justPressed(BTN_DOWN))) {
 				start_list_shake(1);
 				*dirty = 1;
@@ -2423,14 +2395,14 @@ static void handle_updates(Uint32 now, int* dirty) {
 	int item_count = updates_count + (include_all ? 1 : 0);
 	if (item_count > 0) {
 		if (PAD_justRepeated(BTN_UP)) {
-			if (move_selection(&updates_selected, item_count, -1,
+			if (NEO_list_move_selection(&updates_selected, item_count, -1,
 					PAD_justPressed(BTN_UP))) {
 				start_list_shake(-1);
 				*dirty = 1;
 			}
 		}
 		else if (PAD_justRepeated(BTN_DOWN)) {
-			if (move_selection(&updates_selected, item_count, 1,
+			if (NEO_list_move_selection(&updates_selected, item_count, 1,
 					PAD_justPressed(BTN_DOWN))) {
 				start_list_shake(1);
 				*dirty = 1;
@@ -2462,14 +2434,14 @@ static void handle_manage(Uint32 now, int* dirty) {
 	(void)now;
 	if (manage_count > 0) {
 		if (PAD_justRepeated(BTN_UP)) {
-			if (move_selection(&manage_selected, manage_count, -1,
+			if (NEO_list_move_selection(&manage_selected, manage_count, -1,
 					PAD_justPressed(BTN_UP))) {
 				start_list_shake(-1);
 				*dirty = 1;
 			}
 		}
 		else if (PAD_justRepeated(BTN_DOWN)) {
-			if (move_selection(&manage_selected, manage_count, 1,
+			if (NEO_list_move_selection(&manage_selected, manage_count, 1,
 					PAD_justPressed(BTN_DOWN))) {
 				start_list_shake(1);
 				*dirty = 1;
@@ -2618,13 +2590,13 @@ static void handle_settings_toggle(int action) {
 static void handle_settings(Uint32 now, int* dirty) {
 	(void)now;
 	if (PAD_justRepeated(BTN_UP)) {
-		if (move_selection(&settings_selected, 4, -1, PAD_justPressed(BTN_UP))) {
+		if (NEO_list_move_selection(&settings_selected, 4, -1, PAD_justPressed(BTN_UP))) {
 			start_list_shake(-1);
 			*dirty = 1;
 		}
 	}
 	else if (PAD_justRepeated(BTN_DOWN)) {
-		if (move_selection(&settings_selected, 4, 1, PAD_justPressed(BTN_DOWN))) {
+		if (NEO_list_move_selection(&settings_selected, 4, 1, PAD_justPressed(BTN_DOWN))) {
 			start_list_shake(1);
 			*dirty = 1;
 		}

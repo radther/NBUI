@@ -219,28 +219,6 @@ static void ensure_credentials_template(void) {
 	fclose(file);
 }
 
-static void fit_text(TTF_Font* font, const char* in, char* out, int maxw) {
-	if (!in) {
-		out[0] = '\0';
-		return;
-	}
-	if (NEO_text_width(font, in) <= maxw) {
-		snprintf(out, 256, "%s", in);
-		return;
-	}
-	char tmp[256];
-	snprintf(tmp, sizeof(tmp), "%s", in);
-	int ell = NEO_text_width(font, "...");
-	int len = (int)strlen(tmp);
-	while (len > 0) {
-		tmp[len] = '\0';
-		if (NEO_text_width(font, tmp) + ell <= maxw) break;
-		len--;
-	}
-	strncat(tmp, "...", sizeof(tmp) - strlen(tmp) - 1);
-	snprintf(out, 256, "%s", tmp);
-}
-
 static int is_hidden(const char* name) {
 	return !name || !name[0] || name[0] == '.';
 }
@@ -772,24 +750,10 @@ static void draw_status_tags(int x, int y) {
 static void draw_target_row(int index, int y, int is_selected) {
 	int pad = SCALE1(PADDING);
 	SDL_Rect row = {pad, y, screen->w - pad * 2, NEO_ROW_H};
-	TTF_Font* row_font = is_selected ? font.neoBold : font.neo;
-	uint32_t text_color = NEO_color(is_selected ? NEO_ACCENT_INK : NEO_INK);
-
 	char count[32];
 	snprintf(count, sizeof(count), "%d", targets[index].roms);
-	int count_w = NEO_text_width(font.label, count);
-	int text_w = row.w - SCALE1(8) * 2 - count_w - SCALE1(6);
-	char fitted[256];
-	fit_text(row_font, targets[index].label, fitted, text_w);
-	if (is_selected)
-		NEO_card(screen, row, NEO_color(NEO_ROLE_SELECT),
-			NEO_border_width(), NEO_shadow_offset());
-	NEO_text(screen, row_font, fitted, row.x + SCALE1(8),
-		row.y + (row.h - TTF_FontHeight(row_font)) / 2,
-		0, text_color, -1);
-	NEO_text(screen, font.label, count, row.x + row.w - SCALE1(8),
-		row.y + (row.h - TTF_FontHeight(font.label)) / 2,
-		0, NEO_color(is_selected ? NEO_ACCENT_INK : NEO_INK_SOFT), 1);
+	NEO_list_row(screen, row, targets[index].label, count,
+		is_selected ? NEO_ROW_SELECTED : NEO_ROW_NORMAL);
 }
 
 static void draw_main(int show_hints) {
@@ -829,7 +793,7 @@ static void draw_main(int show_hints) {
 
 	if (warning) {
 		char fitted[256];
-		fit_text(font.label, warning, fitted, screen->w - pad * 2);
+		NEO_fit_text(font.label, warning, fitted, sizeof(fitted), screen->w - pad * 2);
 		uint32_t color = notice[0] && notice_ok ? NEO_color(NEO_GREEN) : NEO_color(NEO_RED);
 		NEO_text(screen, font.label, fitted, pad, notice_y, 0, color, -1);
 	}
@@ -841,7 +805,7 @@ static void draw_main(int show_hints) {
 
 static void draw_clear_confirm(void) {
 	draw_main(0);
-	NEO_fill_alpha(screen, (SDL_Rect){0, 0, screen->w, screen->h}, 0x00000088);
+	NEO_scrim(screen);
 	int pad = SCALE1(PADDING);
 	int inner = SCALE1(5);
 	int card_w = MIN(screen->w - pad * 2, SCALE1(190));
@@ -867,11 +831,11 @@ static void draw_clear_confirm(void) {
 	NEO_tag(screen, font.label, "CLEAR CACHE", x, y, tag_h, NEO_color(NEO_ORANGE));
 	y += tag_h + SCALE1(3);
 	char fitted[256];
-	fit_text(font.neoBold, "Remove all scraped data?", fitted, inner_w);
+	NEO_fit_text(font.neoBold, "Remove all scraped data?", fitted, sizeof(fitted), inner_w);
 	NEO_text(screen, font.neoBold, fitted, x, y, 0, NEO_color(NEO_INK), -1);
 	y += title_h + SCALE1(3);
 	for (int i = 0; i < line_count; i++) {
-		fit_text(font.label, lines[i], fitted, inner_w);
+		NEO_fit_text(font.label, lines[i], fitted, sizeof(fitted), inner_w);
 		uint32_t color = i < 2 ? NEO_color(NEO_INK) : NEO_color(NEO_INK_SOFT);
 		NEO_text(screen, font.label, fitted, x, y, 0, color, -1);
 		y += body_h + line_gap;
@@ -1025,7 +989,7 @@ static void draw_running(void) {
 		int text_x = row.x + SCALE1(8);
 		int text_w = row.w - SCALE1(8) * 2 - (is_active ? SCALE1(10) : 0);
 		char fitted[256];
-		fit_text(row_font, game->label, fitted, text_w);
+		NEO_fit_text(row_font, game->label, fitted, sizeof(fitted), text_w);
 		NEO_text(screen, row_font, fitted, text_x,
 			row.y + (row.h - TTF_FontHeight(row_font)) / 2,
 			0, color, -1);
@@ -1153,7 +1117,7 @@ static void draw_done(void) {
 	NEO_text(screen, font.label, kicker, x, y, 0, NEO_color(NEO_INK_SOFT), -1);
 	y += TTF_FontHeight(font.label) + SCALE1(1);
 	char title_buf[256];
-	fit_text(font.neoBold, last_target_label[0] ? last_target_label : "SCRAPER", title_buf, inner_w);
+	NEO_fit_text(font.neoBold, last_target_label[0] ? last_target_label : "SCRAPER", title_buf, sizeof(title_buf), inner_w);
 	NEO_text(screen, font.neoBold, title_buf, x, y, 0, NEO_color(NEO_INK), -1);
 	y += TTF_FontHeight(font.neoBold) + SCALE1(4);
 
@@ -1168,12 +1132,12 @@ static void draw_done(void) {
 		snprintf(body, sizeof(body), "All %d games have been processed.", scanned);
 	}
 	char fitted[256];
-	fit_text(font.neoSmall, body, fitted, inner_w);
+	NEO_fit_text(font.neoSmall, body, fitted, sizeof(fitted), inner_w);
 	NEO_text(screen, font.neoSmall, fitted, x, y, 0, NEO_color(NEO_INK_SOFT), -1);
 	y += TTF_FontHeight(font.neoSmall) + SCALE1(4);
 
 	if (notice[0]) {
-		fit_text(font.label, notice, fitted, inner_w);
+		NEO_fit_text(font.label, notice, fitted, sizeof(fitted), inner_w);
 		NEO_text(screen, font.label, fitted, x, y, 0, NEO_color(NEO_RED), -1);
 	}
 
@@ -1236,15 +1200,11 @@ int main(int argc, char** argv) {
 
 		if (state == UI_MAIN) {
 			if (PAD_justRepeated(BTN_UP) && target_count > 0) {
-				int previous = selected;
-				selected = selected > 0 ? selected - 1 : target_count - 1;
-				if (selected != previous)
+				if (NEO_list_move_selection(&selected, target_count, -1, 1))
 					NEO_shake_start(&list_shake, -1, CFG_getMenuAnimations());
 			}
 			else if (PAD_justRepeated(BTN_DOWN) && target_count > 0) {
-				int previous = selected;
-				selected = selected + 1 < target_count ? selected + 1 : 0;
-				if (selected != previous)
+				if (NEO_list_move_selection(&selected, target_count, 1, 1))
 					NEO_shake_start(&list_shake, 1, CFG_getMenuAnimations());
 			}
 			else if (PAD_justPressed(BTN_A)) {

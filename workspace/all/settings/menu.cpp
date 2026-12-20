@@ -787,7 +787,7 @@ static void drawOverlayLocal(SDL_Surface* screen) {
 
     if (!screen) return;
 
-    NEO_fill_alpha(screen, (SDL_Rect){0, 0, screen->w, screen->h}, 0x00000088);
+    NEO_scrim(screen);
 
     const int pad = SCALE1(PADDING);
     const int textPad = SCALE1(18);
@@ -820,7 +820,7 @@ static void drawOverlayLocal(SDL_Surface* screen) {
     if (cardH > maxH) cardH = maxH;
 
     SDL_Rect card = {(screen->w - cardW) / 2, (screen->h - cardH) / 2, cardW, cardH};
-    NEO_card(screen, card, NEO_color(NEO_PAPER), MAX(3, SCALE1(1)), MAX(5, SCALE1(2)));
+    NEO_card(screen, card, NEO_color(NEO_PAPER), NEO_border_width(), NEO_shadow_offset());
 
     int y = card.y + textPad;
     for (SDL_Surface* line : lines) {
