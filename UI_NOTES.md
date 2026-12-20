@@ -21,10 +21,13 @@ launcher.
   multi-line wrapping, used by Files and Pak Store), `NEO_list_row` /
   `NEO_list_row_icons` / `NEO_list_row_color` (home-style selectable row with
   normal, yellow selected and flat inactive states, plus optional value meta,
-  trailing system icons or colour swatch; used by Files, Pak Store, Settings
-  and its network/Bluetooth lists), `NEO_thumb_row` (thumbnail/box-art row
-  with title, right-aligned time/score meta and caption, used by Game
-  Tracker), `NEO_toast_create` / `NEO_toast_rect` /
+  trailing system icons or colour swatch; used by Files, Pak Store, Settings,
+  Led Control and its network/Bluetooth lists), `NEO_swatch` (shared outlined
+  colour chip used by colour rows and the Led Control light card),
+  `NEO_keycap` (recessed idle keycap that becomes an accent card with hard
+  shadow while pressed, used by the Input tester), `NEO_thumb_row`
+  (thumbnail/box-art row with title, right-aligned time/score meta and
+  caption, used by Game Tracker), `NEO_toast_create` / `NEO_toast_rect` /
   `NEO_toast_draw` (shared `BOOTING...` / `EXITING...` bottom status toast),
   `NEO_text_alpha` (alpha-faded text used by the in-game pause menus),
   `NEO_list_move_selection` (clamped/wrapping cursor step shared by Game
@@ -49,6 +52,8 @@ launcher.
 - Game Tracker composition: `workspace/all/gametime/gametime.c`
 - Block clock composition: `workspace/all/block/block.c`
 - Clock editor composition: `workspace/all/clock/clock.c`
+- Input tester composition: `workspace/all/minput/minput.c`
+- Led Control composition: `workspace/all/ledcontrol/ledcontrol.c`
 - Scraper composition: `workspace/all/scraperui/scraperui.c`
 - Files composition: `workspace/all/files/files.c`
 - Pak Store composition: `workspace/all/pakstore/pakstore.c`
@@ -345,6 +350,50 @@ with the selected field using the yellow selector card and a paper label
 sticker. The header hardware pill omits the clock and the gap carries a
 `12H` / `24H` mode tag. Values use the larger `NEO_ClockFace` display font
 from the shared library.
+
+## Input
+
+`Input.pak` is the Neo controller diagnostic screen (`minput.elf`). The header
+has the shared `TOOL` kicker, `INPUT` title, hardware pill and a green `LIVE`
+tag in the gap. The layout adapts to the detected hardware:
+
+- Two shoulder cards on top (lilac `L SHOULDER`, cyan `R SHOULDER`) show L1
+  with optional L2/L4 and R1 with optional R2/R4. Each button is a
+  `NEO_keycap`: recessed `NEO_BG` tile with ink outline when idle, accent card
+  with hard shadow and accent-ink label while pressed.
+- The middle row has `D-PAD` (yellow), `FACE` (orange) and `SYSTEM` (green)
+  cards. The D-pad and face buttons form 3x3 diamonds around a muted pivot
+  disc; face buttons use the shared button-hint accents (A green, B red,
+  X blue, Y yellow). The SYSTEM card lays out `VOL-`/`VOL+`, `MENU`/`POWER`
+  and `SELECT`/`START` keycaps in up to three rows, omitting unavailable
+  hardware groups.
+- When L3/R3 are present, a bottom row adds `L STICK` (lilac) and `R STICK`
+  (cyan) cards. Each has a circular muted well with an accent knob that tracks
+  the live joystick axes, turns yellow while the stick is clicked, and shows
+  live `X`/`Y` values.
+- `SELECT + START` exits; standard `NEO_blitButtonGroup` footer hints and
+  hardware brightness/volume hints are used. The screen redraws on any button
+  or axis change.
+
+## Led Control
+
+`LedControl.pak` is the Neo RGB lighting editor (`ledcontrol.elf`). The
+header uses the shared `TOOL` / `LED CONTROL` chrome and hardware pill
+(omitting the clock, matching the other tools).
+
+- A full-width paper light card shows the selected light as an orange
+  `LIGHT 1/4` tag, the light name, a `#RRGGBB` readout and a shared
+  `NEO_swatch` colour chip. `L1/R1` switches lights and plays a horizontal
+  bounce on the card.
+- Five shared rows (`NEO_list_row` / `NEO_list_row_color`) edit Effect, Color,
+  Speed, Brightness and Info brightness. `UP/DOWN` moves the yellow selection
+  with the shared vertical 160ms bounce; `LEFT/RIGHT` changes the value with
+  the shared horizontal bounce. Color rows show the live hex value and swatch;
+  Speed shows `ms`, and brightness values show percentages.
+- A paper hint card above the standard `NEO_blitButtonGroup` footer hints
+  describes the selected setting. `L/R` selects a light and `B` exits.
+- Devices without addressable RGB lights get a centered paper card with three
+  unlit LED discs and a short explanation instead of the editor.
 
 ## Scraper
 

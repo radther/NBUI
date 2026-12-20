@@ -81,6 +81,12 @@ void NEO_text_shadow(SDL_Surface* dst, TTF_Font* font, const char* text,
 	int x, int y, int w, uint32_t rgba, int align, int shadow);
 void NEO_badge(SDL_Surface* dst, TTF_Font* font, SDL_Rect r,
 	const char* label, uint32_t fill, uint32_t text, int border, int shadow);
+// Pressable keycap tile: recessed BG fill when idle, accent card with hard
+// shadow when pressed. Used by the Input tester and interactive control maps.
+void NEO_keycap(SDL_Surface* dst, SDL_Rect r, const char* label,
+	int pressed, uint32_t accent, TTF_Font* text_font);
+// Small outlined colour swatch used by list rows and colour previews.
+void NEO_swatch(SDL_Surface* dst, SDL_Rect r, uint32_t rgba);
 
 // Safe UTF-8 text fitting and wrapping. NEO_fit_text appends "..." when the
 // text is wider than max_w. NEO_wrap_text never drops characters: it inserts

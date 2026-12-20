@@ -1,4 +1,5 @@
 #include "neo.h"
+#include "api.h"
 #include "config.h"
 #include <math.h>
 #include <stdio.h>
@@ -251,6 +252,29 @@ void NEO_badge(SDL_Surface* dst, TTF_Font* font, SDL_Rect r,
 	NEO_text(dst, font, label, r.x, ty, r.w, text, 0);
 }
 
+void NEO_keycap(SDL_Surface* dst, SDL_Rect r, const char* label,
+	int pressed, uint32_t accent, TTF_Font* text_font) {
+	if (!dst || !label || r.w <= 0 || r.h <= 0) return;
+	int border = NEO_border_width();
+	if (pressed) {
+		NEO_round_card(dst, r, accent, border, NEO_shadow_offset(), NEO_RADIUS_SM);
+	}
+	else {
+		NEO_round_card_flat(dst, r, NEO_color(NEO_BG), border, NEO_RADIUS_SM);
+	}
+	TTF_Font* face = text_font ? text_font : font.neoBold;
+	char fitted[64];
+	NEO_fit_text(face, label, fitted, sizeof(fitted), MAX(1, r.w - SCALE1(4)));
+	int th = TTF_FontHeight(face);
+	NEO_text(dst, face, fitted, r.x, r.y + (r.h - th) / 2, r.w,
+		NEO_color(pressed ? NEO_ACCENT_INK : NEO_INK), 0);
+}
+
+void NEO_swatch(SDL_Surface* dst, SDL_Rect r, uint32_t rgba) {
+	if (!dst || r.w <= 0 || r.h <= 0) return;
+	NEO_round_card_flat(dst, r, rgba, MAX(2, SCALE1(1)), SCALE1(1));
+}
+
 void NEO_progress(SDL_Surface* dst, SDL_Rect r, int percent, uint32_t fill) {
 	if (!dst || r.w <= 0 || r.h <= 0) return;
 	if (percent < 0) percent = 0;
@@ -368,7 +392,6 @@ void NEO_tint_background(SDL_Surface* surface, uint32_t scrim, int alpha) {
 ///////////////////////////////////////
 // Shared Neo-brutalist chrome
 
-#include "api.h"
 #include <msettings.h>
 #include <string.h>
 
@@ -1173,7 +1196,7 @@ void NEO_list_row_color(SDL_Surface* dst, SDL_Rect row, const char* text,
 		NEO_text(dst, font.label, fitted_meta, swatch_rect.x - gap - meta_w, my,
 			meta_w, meta_color, 1);
 	}
-	NEO_round_card_flat(dst, swatch_rect, swatch, MAX(2, SCALE1(1)), SCALE1(1));
+	NEO_swatch(dst, swatch_rect, swatch);
 }
 
 void NEO_thumb_row(SDL_Surface* dst, SDL_Rect row, SDL_Surface* thumb,
