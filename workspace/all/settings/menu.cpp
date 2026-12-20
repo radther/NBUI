@@ -8,6 +8,7 @@ extern "C"
 #include "defines.h"
 #include "api.h"
 #include "utils.h"
+#include "config.h"
 }
 
 #include <cmath>
@@ -610,11 +611,7 @@ void MenuList::prepareSelectionAnim(int selected_row, int visible)
         else if (scope.start > anim_last_start) dir = 1;
         else if (scope.start < anim_last_start) dir = -1;
         if (dir != 0)
-        {
-            bump_start = SDL_GetTicks();
-            bump_dir = dir;
-            bump_active = 1;
-        }
+            NEO_shake_start(&bump, dir, CFG_getMenuAnimations());
         anim_last_selected = scope.selected;
         anim_last_start = scope.start;
     }
@@ -627,15 +624,7 @@ float MenuList::selectionAnimRow(int selected_row)
 
 int MenuList::selectionBumpOffset()
 {
-    if (!bump_active) return 0;
-    float t = (float)(SDL_GetTicks() - bump_start) / 160.0f;
-    if (t >= 1.0f)
-    {
-        t = 1.0f;
-        bump_active = 0;
-        return 0;
-    }
-    return bump_dir * (int)(SCALE1(4) * sinf(t * 3.14159265f));
+    return NEO_shake_offset(&bump);
 }
 
 void MenuList::drawRows(SDL_Surface *surface, const SDL_Rect &dst)
@@ -719,7 +708,15 @@ void MenuList::resetAllItems()
 
 bool MenuList::animating() const
 {
-    return bump_active != 0;
+    if (NEO_shake_active(&bump))
+        return true;
+    if (!items.empty())
+    {
+        auto cur = items.at(scope.selected);
+        if (cur && cur->isDeferred() && cur->getSubMenu())
+            return cur->getSubMenu()->animating();
+    }
+    return false;
 }
 
 static void presentOverlay(const std::string& message, OverlayDismissMode dismissMode, int progress)

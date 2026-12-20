@@ -27,7 +27,9 @@ launcher.
   Tracker), `NEO_toast_create` / `NEO_toast_rect` /
   `NEO_toast_draw` (shared `BOOTING...` / `EXITING...` bottom status toast),
   `NEO_spring_ease` / `NEO_shake` / `NEO_pop_blit` (main-UI pan spring, 160ms
-  selection bump and overshooting pop-in overlay, used by Files and Pak Store),
+  selection bounce and overshooting pop-in overlay; every list selection uses
+  the shared `NEO_Shake` helper across NextUI, Files, Settings, Game Tracker,
+  Pak Store, Scraper and the in-game pause lists),
   `NEO_list_scroll_start` (shared lookahead scroll helper keeping one row
   visible above/below the selection, used by the main list, Files, Settings,
   Game Tracker, Pak Store, Scraper and in-game pause lists), and

@@ -2020,9 +2020,6 @@ static const char* Neo_short_action(const char* name) {
 // Cached 3D physical-media art for the game list
 
 #define NEO_CART_CACHE_MAX 6
-// Match the selected-row pop exactly: 160 ms, 4 px * scale, sin(pi*t).
-#define NEO_SELECT_BUMP_MS 160
-#define NEO_SELECT_BUMP_PX 4
 #define NEO_CART_FLOAT_RATE 1.7f
 #define NEO_CART_FLOAT_CENTER_MS ((Uint32)((M_PI * 0.5 / NEO_CART_FLOAT_RATE) * 1000.0))
 
@@ -2671,9 +2668,7 @@ static int neo_transition_page_y = 0;
 static char neo_cart_current_path[MAX_PATH];
 static Uint32 neo_cart_float_epoch = 0;
 static Uint32 neo_cart_yaw_epoch = 0;
-static Uint32 neo_cart_bump_start = 0;
-static int neo_cart_bump_dir = 0;
-static int neo_cart_bump_active = 0;
+static NEO_Shake neo_cart_shake;
 static int neo_cart_last_row = -1;
 static int neo_cart_last_start = -1;
 
@@ -2681,9 +2676,7 @@ static void Neo_cart_overlay_hide(void) {
 	neo_cart_overlay_visible = 0;
 	neo_cart_overlay_cart = NULL;
 	neo_cart_current_path[0] = '\0';
-	neo_cart_bump_active = 0;
-	neo_cart_bump_dir = 0;
-	neo_cart_bump_start = 0;
+	NEO_shake_start(&neo_cart_shake, 0, 0);
 	neo_cart_last_row = -1;
 	neo_cart_last_start = -1;
 	neo_cart_float_epoch = SDL_GetTicks();
@@ -2763,11 +2756,8 @@ static void Neo_cart_tick(Entry* entry) {
 			else if (list_start > neo_cart_last_start) dir = 1;
 			else if (list_start < neo_cart_last_start) dir = -1;
 		}
-		if (dir != 0 && CFG_getMenuAnimations()) {
-			neo_cart_bump_start = now;
-			neo_cart_bump_dir = dir;
-			neo_cart_bump_active = 1;
-		}
+		if (dir != 0)
+			NEO_shake_start(&neo_cart_shake, dir, CFG_getMenuAnimations());
 	}
 	neo_cart_last_row = cart_row;
 	neo_cart_last_start = list_start;
@@ -2778,16 +2768,10 @@ static void Neo_cart_tick(Entry* entry) {
 	float pitch = -3.0f * (float)M_PI / 180.0f;
 	float yaw = yaw_base;
 
-	if (neo_cart_bump_active) {
-		float t = (float)(now - neo_cart_bump_start) / (float)NEO_SELECT_BUMP_MS;
-		if (t >= 1.0f) {
-			neo_cart_bump_active = 0;
+	if (NEO_shake_active(&neo_cart_shake)) {
+		bump = NEO_shake_offset(&neo_cart_shake);
+		if (!NEO_shake_active(&neo_cart_shake))
 			neo_cart_float_epoch = now - NEO_CART_FLOAT_CENTER_MS;
-		}
-		else {
-			float e = sinf(t * (float)M_PI);
-			bump = neo_cart_bump_dir * (int)(SCALE1(NEO_SELECT_BUMP_PX) * e);
-		}
 		// The pop is anchored at the centre of the float, not at the bottom.
 		bob = 0;
 	}
@@ -2839,7 +2823,7 @@ static SDL_Texture* neo_transition_pill_text_tex = NULL;
 // Pill layer helpers are defined below; the live transition draws that layer
 // every frame so the bump and text fade keep animating on the incoming page.
 static int neo_pill_to_y;
-static int neo_pill_bump_animating;
+static NEO_Shake neo_pill_shake;
 static SDL_Surface* globalpill_text;
 static int Neo_pill_render_y(void);
 static int Neo_pill_text_fading(void);
@@ -2925,7 +2909,7 @@ static void Neo_transition_draw(Uint32 now, int screen_id) {
 	}
 
 	if (screen_id == SCREEN_GAMELIST && neo_transition_show_pill && globalpill) {
-		int draw_pill = neo_transition_pill_dirty || neo_pill_bump_animating || Neo_pill_text_fading();
+		int draw_pill = neo_transition_pill_dirty || NEO_shake_active(&neo_pill_shake) || Neo_pill_text_fading();
 		if (neo_transition_pill_dirty) {
 			Neo_transition_refresh_pill_textures();
 			neo_transition_pill_dirty = 0;
@@ -3177,12 +3161,10 @@ static SDL_Surface* Neo_get_icon(const char* name) {
 	return converted;
 }
 
-static Uint32 neo_qm_anim_start = 0;
+static NEO_Shake neo_qm_shake;
 static int neo_qm_anim_row = -1;
 static int neo_qm_anim_col = -1;
-static int neo_qm_shake_x = 0;
-static int neo_qm_shake_y = 0;
-#define NEO_QM_SHAKE_MS 160
+static int neo_qm_shake_axis = 0;
 
 
 static int neo_pill_to_y = 0;
@@ -3196,24 +3178,8 @@ static SDL_Surface* globalpill_text = NULL;
 static Uint32 neo_pill_text_start = 0;
 static int neo_pill_text_fade = 0;
 
-static Uint32 neo_pill_bump_start = 0;
-static int neo_pill_bump_dir = 0;
-static int neo_pill_bump_animating = 0;
-
-static int Neo_pill_bump_offset(void) {
-	if (!neo_pill_bump_animating) return 0;
-	float t = (float)(SDL_GetTicks() - neo_pill_bump_start) / (float)NEO_SELECT_BUMP_MS;
-	if (t >= 1.0f) {
-		t = 1.0f;
-		neo_pill_bump_animating = 0;
-		return 0;
-	}
-	float e = sinf(t * 3.14159265f);
-	return neo_pill_bump_dir * (int)(SCALE1(NEO_SELECT_BUMP_PX) * e);
-}
-
 static int Neo_pill_render_y(void) {
-	return neo_pill_to_y + Neo_pill_bump_offset();
+	return neo_pill_to_y + NEO_shake_offset(&neo_pill_shake);
 }
 
 static float Neo_pill_text_mix(void) {
@@ -3285,12 +3251,9 @@ static void Neo_update_selection_pill(const char* name, int selected_row, int li
 		else if (list_start < neo_pill_last_start) dir = -1;
 	}
 	neo_pill_to_y = target_y;
-	neo_pill_bump_animating = 0;
-	if (selection_changed && dir != 0 && CFG_getMenuAnimations()) {
-		neo_pill_bump_start = SDL_GetTicks();
-		neo_pill_bump_dir = dir;
-		neo_pill_bump_animating = 1;
-	}
+	NEO_shake_start(&neo_pill_shake, 0, 0);
+	if (selection_changed && dir != 0)
+		NEO_shake_start(&neo_pill_shake, dir, CFG_getMenuAnimations());
 	Neo_render_pill(name, card_w, card_h, selection_changed && same_depth);
 	neo_pill_last_row = selected_row;
 	neo_pill_last_start = list_start;
@@ -3842,7 +3805,7 @@ int main (int argc, char *argv[]) {
 			if (qm_shift < 0) qm_shift = 0;
 			neo_qm_anim_row = qm_row;
 			neo_qm_anim_col = qm_col;
-			neo_qm_anim_start = 0;
+			NEO_shake_start(&neo_qm_shake, 0, 0);
 		}
 		else {
 			currentScreen = SCREEN_GAMELIST;
@@ -3922,8 +3885,8 @@ int main (int argc, char *argv[]) {
 
 		if (thumbchanged || folderbgchanged) dirty = 1;
 		// Keep redrawing until the shake renders its final zero-offset frame;
-		// the render clears neo_qm_anim_start when the shake reaches the end.
-		if (currentScreen == SCREEN_QUICKMENU && neo_qm_anim_start) dirty = 1;
+		// the render clears the shake when it reaches the end.
+		if (currentScreen == SCREEN_QUICKMENU && NEO_shake_active(&neo_qm_shake)) dirty = 1;
 
 		PAD_poll();
 		if (PAD_shouldQuit()) {
@@ -4113,9 +4076,7 @@ int main (int argc, char *argv[]) {
 				qm_slot = 0;
 				neo_qm_anim_row = qm_row;
 				neo_qm_anim_col = qm_col;
-				neo_qm_anim_start = 0;
-				neo_qm_shake_x = 0;
-				neo_qm_shake_y = 0;
+				NEO_shake_start(&neo_qm_shake, 0, 0);
 				dirty = 1;
 				folderbgchanged = 1; // The background painting code is a clusterfuck, just force a repaint here
 				if (!HAS_POWER_BUTTON && !simple_mode) PWR_enableSleep();
@@ -4353,30 +4314,22 @@ int main (int argc, char *argv[]) {
 						int prev_col = neo_qm_anim_col;
 						neo_qm_anim_row = qm_row;
 						neo_qm_anim_col = qm_col;
-						neo_qm_shake_x = 0;
-						neo_qm_shake_y = 0;
+						int dir = 0;
 						if (prev_row >= 0 && prev_col >= 0) {
-							if (qm_row != prev_row) neo_qm_shake_y = (qm_row > prev_row) ? 1 : -1;
-							else if (qm_col != prev_col) neo_qm_shake_x = (qm_col > prev_col) ? 1 : -1;
-							neo_qm_anim_start = now;
+							if (qm_row != prev_row) {
+								dir = (qm_row > prev_row) ? 1 : -1;
+								neo_qm_shake_axis = 1;
+							}
+							else if (qm_col != prev_col) {
+								dir = (qm_col > prev_col) ? 1 : -1;
+								neo_qm_shake_axis = 0;
+							}
 						}
-						else {
-							neo_qm_anim_start = 0;
-						}
+						NEO_shake_start(&neo_qm_shake, dir, CFG_getMenuAnimations());
 					}
-					int qm_shake_x = 0;
-					int qm_shake_y = 0;
-					if (neo_qm_anim_start) {
-						float qm_t = (float)(now - neo_qm_anim_start) / (float)NEO_QM_SHAKE_MS;
-						if (qm_t >= 1.0f) {
-							neo_qm_anim_start = 0;
-						}
-						else {
-							float qm_e = sinf(qm_t * 3.14159265f);
-							qm_shake_x = neo_qm_shake_x * (int)(SCALE1(4) * qm_e);
-							qm_shake_y = neo_qm_shake_y * (int)(SCALE1(4) * qm_e);
-						}
-					}
+					int qm_shake_offset = NEO_shake_offset(&neo_qm_shake);
+					int qm_shake_x = neo_qm_shake_axis == 0 ? qm_shake_offset : 0;
+					int qm_shake_y = neo_qm_shake_axis == 1 ? qm_shake_offset : 0;
 
 					for (int c = 0; c < quick->count; c++) {
 						Entry *item = quick->items[c];
@@ -4761,7 +4714,7 @@ int main (int argc, char *argv[]) {
 			else dirty = 0;
 		} else if (neo_transition_active) {
 			Neo_transition_draw((Uint32)now, currentScreen);
-		} else if(neo_pill_bump_animating || Neo_pill_text_fading() || folderbgchanged || thumbchanged) {
+		} else if(NEO_shake_active(&neo_pill_shake) || Neo_pill_text_fading() || folderbgchanged || thumbchanged) {
 			// Selection card and background updates.
 			Neo_refresh_background_layer(0);
 			SDL_LockMutex(thumbMutex);

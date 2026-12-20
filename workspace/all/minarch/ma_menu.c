@@ -178,13 +178,10 @@ static Uint32 menu_backdrop_format = 0;
 
 // Selection motion, matched to the home list: instant selection, a short
 // directional card shake, and a 70ms fade-in for the selected label.
-#define MENU_SHAKE_MS 160
 #define MENU_FADE_MS 70
-static uint32_t menu_shake_start = 0;
+static NEO_Shake menu_shake;
+static int menu_shake_axis = 0;
 static uint32_t menu_fade_start = 0;
-static int menu_shake_x = 0;
-static int menu_shake_y = 0;
-static int menu_shake_active = 0;
 static int menu_fade_active = 0;
 
 // +1 opens a submenu (new screen enters from the right), -1 closes one.
@@ -326,10 +323,9 @@ void Menu_drawBackdrop(SDL_Surface* dst) {
 }
 
 static void Menu_motion_reset(void) {
-	menu_shake_active = 0;
+	NEO_shake_start(&menu_shake, 0, 0);
+	menu_shake_axis = 0;
 	menu_fade_active = 0;
-	menu_shake_x = 0;
-	menu_shake_y = 0;
 }
 
 static void Menu_motion_begin(int dx, int dy) {
@@ -337,28 +333,21 @@ static void Menu_motion_begin(int dx, int dy) {
 		Menu_motion_reset();
 		return;
 	}
-	uint32_t now = SDL_GetTicks();
-	menu_shake_start = now;
-	menu_fade_start = now;
-	menu_shake_x = dx;
-	menu_shake_y = dy;
-	menu_shake_active = 1;
+	menu_shake_axis = dx != 0 ? 0 : 1;
+	int dir = dx != 0 ? (dx > 0 ? 1 : -1) : (dy > 0 ? 1 : -1);
+	NEO_shake_start(&menu_shake, dir, 1);
+	menu_fade_start = SDL_GetTicks();
 	menu_fade_active = 1;
 }
 
 static void Menu_motion_offset(int* dx, int* dy) {
 	*dx = 0;
 	*dy = 0;
-	if (!menu_shake_active) return;
-
-	float t = (float)(SDL_GetTicks() - menu_shake_start) / (float)MENU_SHAKE_MS;
-	if (t >= 1.0f) {
-		menu_shake_active = 0;
-		return;
+	int offset = NEO_shake_offset(&menu_shake);
+	if (offset != 0) {
+		if (menu_shake_axis == 0) *dx = offset;
+		else *dy = offset;
 	}
-	float e = sinf(t * 3.14159265f);
-	*dx = menu_shake_x * (int)(SCALE1(4) * e);
-	*dy = menu_shake_y * (int)(SCALE1(4) * e);
 }
 
 static float Menu_motion_text_mix(void) {
@@ -374,7 +363,7 @@ static float Menu_motion_text_mix(void) {
 }
 
 static int Menu_motion_active(void) {
-	return menu_shake_active || menu_fade_active;
+	return NEO_shake_active(&menu_shake) || menu_fade_active;
 }
 
 static void Menu_present(SDL_Surface* dst) {

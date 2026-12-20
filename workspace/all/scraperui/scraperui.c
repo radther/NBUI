@@ -61,6 +61,7 @@ static ScrapeTarget targets[MAX_TARGETS];
 static int target_count;
 static int selected;
 static int scroll;
+static NEO_Shake list_shake;
 static UiState state = UI_MAIN;
 
 static char notice[256];
@@ -768,6 +769,29 @@ static void draw_status_tags(int x, int y) {
 	NEO_tag(screen, font.label, cred, x, y, h, fill);
 }
 
+static void draw_target_row(int index, int y, int is_selected) {
+	int pad = SCALE1(PADDING);
+	SDL_Rect row = {pad, y, screen->w - pad * 2, NEO_ROW_H};
+	TTF_Font* row_font = is_selected ? font.neoBold : font.neo;
+	uint32_t text_color = NEO_color(is_selected ? NEO_ACCENT_INK : NEO_INK);
+
+	char count[32];
+	snprintf(count, sizeof(count), "%d", targets[index].roms);
+	int count_w = NEO_text_width(font.label, count);
+	int text_w = row.w - SCALE1(8) * 2 - count_w - SCALE1(6);
+	char fitted[256];
+	fit_text(row_font, targets[index].label, fitted, text_w);
+	if (is_selected)
+		NEO_card(screen, row, NEO_color(NEO_ROLE_SELECT),
+			NEO_border_width(), NEO_shadow_offset());
+	NEO_text(screen, row_font, fitted, row.x + SCALE1(8),
+		row.y + (row.h - TTF_FontHeight(row_font)) / 2,
+		0, text_color, -1);
+	NEO_text(screen, font.label, count, row.x + row.w - SCALE1(8),
+		row.y + (row.h - TTF_FontHeight(font.label)) / 2,
+		0, NEO_color(is_selected ? NEO_ACCENT_INK : NEO_INK_SOFT), 1);
+}
+
 static void draw_main(int show_hints) {
 	NEO_fill(screen, (SDL_Rect){0, 0, screen->w, screen->h}, NEO_color(NEO_BG));
 	int pad = SCALE1(PADDING);
@@ -793,31 +817,15 @@ static void draw_main(int show_hints) {
 	if (selected < 0) selected = 0;
 	scroll = NEO_list_scroll_start(selected, scroll, target_count, rows);
 
+	int shake = NEO_shake_offset(&list_shake);
 	for (int i = 0; i < rows; i++) {
 		int index = scroll + i;
 		if (index >= target_count) break;
-		int y = list_top + i * NEO_ROW_H;
-		SDL_Rect row = {pad, y, screen->w - pad * 2, NEO_ROW_H};
-		int is_selected = index == selected;
-		TTF_Font* row_font = is_selected ? font.neoBold : font.neo;
-		uint32_t text_color = NEO_color(is_selected ? NEO_ACCENT_INK : NEO_INK);
-
-		char count[32];
-		snprintf(count, sizeof(count), "%d", targets[index].roms);
-		int count_w = NEO_text_width(font.label, count);
-		int text_w = row.w - SCALE1(8) * 2 - count_w - SCALE1(6);
-		char fitted[256];
-		fit_text(row_font, targets[index].label, fitted, text_w);
-		if (is_selected)
-			NEO_card(screen, row, NEO_color(NEO_ROLE_SELECT),
-				NEO_border_width(), NEO_shadow_offset());
-		NEO_text(screen, row_font, fitted, row.x + SCALE1(8),
-			row.y + (row.h - TTF_FontHeight(row_font)) / 2,
-			0, text_color, -1);
-		NEO_text(screen, font.label, count, row.x + row.w - SCALE1(8),
-			row.y + (row.h - TTF_FontHeight(font.label)) / 2,
-			0, NEO_color(is_selected ? NEO_ACCENT_INK : NEO_INK_SOFT), 1);
+		if (index == selected) continue;
+		draw_target_row(index, list_top + i * NEO_ROW_H, 0);
 	}
+	if (selected >= scroll && selected < scroll + rows && selected < target_count)
+		draw_target_row(selected, list_top + (selected - scroll) * NEO_ROW_H + shake, 1);
 
 	if (warning) {
 		char fitted[256];
@@ -1227,11 +1235,17 @@ int main(int argc, char** argv) {
 		}
 
 		if (state == UI_MAIN) {
-			if (PAD_justRepeated(BTN_UP)) {
+			if (PAD_justRepeated(BTN_UP) && target_count > 0) {
+				int previous = selected;
 				selected = selected > 0 ? selected - 1 : target_count - 1;
+				if (selected != previous)
+					NEO_shake_start(&list_shake, -1, CFG_getMenuAnimations());
 			}
-			else if (PAD_justRepeated(BTN_DOWN)) {
+			else if (PAD_justRepeated(BTN_DOWN) && target_count > 0) {
+				int previous = selected;
 				selected = selected + 1 < target_count ? selected + 1 : 0;
+				if (selected != previous)
+					NEO_shake_start(&list_shake, 1, CFG_getMenuAnimations());
 			}
 			else if (PAD_justPressed(BTN_A)) {
 				if (!exists(SCRAPER_PATH)) {

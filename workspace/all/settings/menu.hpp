@@ -273,9 +273,7 @@ protected:
 
     int anim_last_selected{-1};
     int anim_last_start{0};
-    Uint32 bump_start{0};
-    int bump_dir{0};
-    int bump_active{0};
+    NEO_Shake bump{};
 
     std::shared_mutex itemLock;
     void clampScope();
