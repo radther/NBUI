@@ -154,8 +154,8 @@ start_capture() {
 	name=$1
 	OUT="$OUT_DIR/$name.mp4"
 	ffmpeg -hide_banner -loglevel error -nostdin -y \
-		-f x11grab -draw_mouse 0 -framerate 30 -video_size 1024x768 -i "$D+0,0" \
-		-c:v libx264 -preset veryfast -crf 16 -pix_fmt yuv420p -movflags +faststart -r 30 \
+		-f x11grab -draw_mouse 0 -framerate 60 -video_size 1024x768 -i "$D+0,0" \
+		-c:v libx264 -preset veryfast -crf 18 -pix_fmt yuv420p -movflags +faststart -r 60 \
 		"$OUT" &
 	FF_PID=$!
 	sleep 0.75
