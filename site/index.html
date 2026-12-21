@@ -1,0 +1,1696 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>NBUI — Neo UI for your pocket library</title>
+<meta name="description" content="NBUI wraps a fast GPU-driven handheld emulation core in a bright, tactile Neo interface: cream paper, thick ink, springy 60 fps motion, floating 3D game media, rebuilt tools and on-device updates.">
+<meta name="theme-color" content="#F4EDDE" id="themeColor">
+<link rel="icon" type="image/png" href="assets/img/nbui-logo.png">
+<link rel="preload" href="assets/fonts/font-display.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="preload" href="assets/fonts/font-neo.ttf" as="font" type="font/ttf" crossorigin>
+<script>
+  try { if (localStorage.getItem('nbui-theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch (e) {}
+  document.documentElement.classList.add('js');
+</script>
+<style>
+/* ---------- Fonts ---------- */
+@font-face {
+  font-family: 'NeoDisplay';
+  src: url('assets/fonts/font-display.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'NeoBody';
+  src: url('assets/fonts/font-neo.ttf') format('truetype');
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'NeoBold';
+  src: url('assets/fonts/font-neo-bold.ttf') format('truetype');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'NeoLabel';
+  src: url('assets/fonts/font-label.ttf') format('truetype');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* ---------- Tokens ---------- */
+:root {
+  color-scheme: light;
+  --bg: #F4EDDE;
+  --paper: #FFFBF1;
+  --ink: #13110E;
+  --ink-soft: #5A5247;
+  --yellow: #FFD138;
+  --orange: #FF5C2B;
+  --red: #FF3D36;
+  --blue: #476BFF;
+  --green: #A6F061;
+  --lilac: #FF8CB8;
+  --cyan: #26CCDB;
+  --muted: #D5CEC1;
+  --accent-ink: #13110E;
+  --paper-light: #FFFBF1;
+  --ink-dark: #13110E;
+  --shadow-color: #13110E;
+  --page-x: clamp(16px, 4.2vw, 48px);
+  --maxw: 1240px;
+  --bw: 3px;
+  --sh: 6px;
+  --r: clamp(16px, 2vw, 22px);
+  --font-display: 'NeoDisplay', 'Arial Black', Impact, sans-serif;
+  --font-body: 'NeoBody', 'Trebuchet MS', system-ui, sans-serif;
+  --font-bold: 'NeoBold', 'Trebuchet MS', system-ui, sans-serif;
+  --font-label: 'NeoLabel', 'Courier New', monospace;
+  --ease-out: cubic-bezier(.2, .75, .25, 1);
+  --ease-spring: cubic-bezier(.22, 1.3, .36, 1);
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #161B23;
+  --paper: #202430;
+  --ink: #EDEDE9;
+  --ink-soft: #9DA3B0;
+  --yellow: #F1CC63;
+  --orange: #F29D52;
+  --red: #EF6E50;
+  --blue: #7C9FD6;
+  --green: #A3C47A;
+  --lilac: #C98BA6;
+  --cyan: #4FB3A7;
+  --muted: #34383F;
+  --shadow-color: #000000;
+}
+
+/* ---------- Reset / base ---------- */
+*, *::before, *::after { box-sizing: border-box; }
+html {
+  background: var(--bg);
+  scroll-behavior: smooth;
+  -webkit-text-size-adjust: 100%;
+}
+body {
+  margin: 0;
+  min-width: 300px;
+  overflow-x: clip;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: clamp(0.96rem, 1.15vw, 1.04rem);
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  transition: background-color .28s ease, color .28s ease;
+}
+img, video { display: block; max-width: 100%; }
+a { color: inherit; }
+button { font: inherit; color: inherit; }
+p { margin: 0; text-wrap: pretty; }
+h1, h2, h3 { margin: 0; font-family: var(--font-display); font-weight: 400; letter-spacing: -0.035em; text-wrap: balance; }
+::selection { background: var(--yellow); color: var(--accent-ink); }
+:focus-visible { outline: 3px solid var(--blue); outline-offset: 3px; }
+html[data-theme="dark"] :focus-visible { outline-color: var(--cyan); }
+
+.skip-link {
+  position: absolute;
+  left: 12px;
+  top: -80px;
+  z-index: 100;
+  padding: 10px 14px;
+  border: var(--bw) solid var(--ink);
+  border-radius: 10px;
+  background: var(--paper);
+  box-shadow: 4px 4px 0 var(--shadow-color);
+  font-family: var(--font-label);
+  font-size: 0.72rem;
+  text-decoration: none;
+}
+.skip-link:focus { top: 10px; }
+
+.wrap {
+  width: 100%;
+  max-width: var(--maxw);
+  margin-inline: auto;
+  padding-inline: var(--page-x);
+}
+
+section[id] { scroll-margin-top: 84px; }
+
+/* ---------- Shared pieces ---------- */
+.kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  padding: 7px 10px;
+  border: 2px solid var(--ink);
+  border-radius: 8px;
+  background: var(--ink);
+  color: var(--bg);
+  box-shadow: 3px 3px 0 var(--yellow);
+  font-family: var(--font-label);
+  font-size: clamp(0.6rem, 0.8vw, 0.68rem);
+  line-height: 1;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+.kicker::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--orange);
+  box-shadow: 0 0 0 1.5px var(--bg);
+}
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 5px 8px;
+  border: 2px solid var(--ink);
+  border-radius: 7px;
+  background: var(--tag, var(--yellow));
+  color: var(--accent-ink);
+  font-family: var(--font-label);
+  font-size: 0.61rem;
+  line-height: 1;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.clip-spec {
+  font-family: var(--font-label);
+  font-size: 0.58rem;
+  line-height: 1.2;
+  letter-spacing: 0.05em;
+  color: var(--ink-soft);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.card {
+  position: relative;
+  height: 100%;
+  padding: clamp(15px, 1.8vw, 22px);
+  border: var(--bw) solid var(--ink);
+  border-radius: var(--r);
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: var(--sh) var(--sh) 0 var(--shadow-color);
+  transition: background-color .28s ease, color .28s ease, border-color .28s ease, box-shadow .28s ease;
+}
+.card--accent {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.card--accent .tag {
+  border-color: var(--accent-ink);
+  background: var(--paper-light);
+  color: var(--ink-dark);
+}
+.card--accent .clip-spec { color: rgba(19, 17, 14, 0.72); }
+.card--accent h3 { color: var(--accent-ink); }
+.card--accent .card-copy { color: rgba(21, 18, 14, 0.8); }
+
+.card-title {
+  margin-top: 12px;
+  font-size: clamp(1.5rem, 2.35vw, 2.25rem);
+  line-height: 0.92;
+}
+.card-copy {
+  margin-top: 8px;
+  color: var(--ink-soft);
+  font-size: clamp(0.93rem, 1.08vw, 1.02rem);
+  line-height: 1.4;
+}
+
+.clip-frame {
+  position: relative;
+  margin-top: 16px;
+  overflow: hidden;
+  border: var(--bw) solid var(--ink);
+  border-radius: 12px;
+  background: var(--paper-light);
+  box-shadow: 4px 4px 0 var(--shadow-color);
+}
+.card--accent .clip-frame {
+  border-color: var(--accent-ink);
+  box-shadow: 4px 4px 0 var(--accent-ink);
+}
+.clip-frame video,
+.clip-frame img {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  background: var(--paper-light);
+  pointer-events: none;
+  user-select: none;
+}
+
+.btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 11px 17px;
+  border: var(--bw) solid var(--ink);
+  border-radius: 12px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 5px 5px 0 var(--shadow-color);
+  font-family: var(--font-bold);
+  font-size: 0.95rem;
+  line-height: 1.1;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+  transition: transform .12s ease, box-shadow .12s ease, background-color .25s ease, color .25s ease;
+}
+.btn:hover {
+  transform: translate(-2px, -2px);
+  box-shadow: 7px 7px 0 var(--shadow-color);
+}
+.btn:active {
+  transform: translate(3px, 3px);
+  box-shadow: 2px 2px 0 var(--shadow-color);
+}
+.btn--hot {
+  background: var(--yellow);
+  color: var(--accent-ink);
+  border-color: var(--ink);
+}
+.btn--ink {
+  background: var(--ink);
+  color: var(--bg);
+}
+
+/* ---------- Header ---------- */
+.site-header {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  border-bottom: var(--bw) solid var(--ink);
+  background: var(--bg);
+  transition: background-color .28s ease, border-color .28s ease;
+}
+.header-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 68px;
+  padding-block: 8px;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+  text-decoration: none;
+}
+.brand img {
+  width: auto;
+  height: 39px;
+  flex: none;
+}
+.brand-sub {
+  padding-left: 11px;
+  border-left: 2px solid var(--ink);
+  color: var(--ink-soft);
+  font-family: var(--font-label);
+  font-size: 0.55rem;
+  line-height: 1.35;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.nav {
+  display: flex;
+  align-items: center;
+  gap: clamp(12px, 1.7vw, 24px);
+}
+.nav-links {
+  display: flex;
+  align-items: center;
+  gap: clamp(12px, 1.7vw, 24px);
+}
+.nav-links a {
+  position: relative;
+  padding: 5px 0;
+  font-family: var(--font-label);
+  font-size: 0.63rem;
+  letter-spacing: 0.07em;
+  text-decoration: none;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.nav-links a::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--ink);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform .2s var(--ease-out);
+}
+.nav-links a:hover::after { transform: scaleX(1); }
+
+.theme-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 8px 11px;
+  border: var(--bw) solid var(--ink);
+  border-radius: 10px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 4px 4px 0 var(--shadow-color);
+  font-family: var(--font-label);
+  font-size: 0.59rem;
+  line-height: 1;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform .12s ease, box-shadow .12s ease, background-color .25s ease;
+}
+.theme-btn:hover { transform: translate(-1px, -1px); box-shadow: 5px 5px 0 var(--shadow-color); }
+.theme-btn:active { transform: translate(2px, 2px); box-shadow: 2px 2px 0 var(--shadow-color); }
+.theme-btn__dot {
+  display: block;
+  width: 13px;
+  height: 13px;
+  flex: none;
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+  background: linear-gradient(90deg, var(--ink) 50%, transparent 50%);
+}
+html[data-theme="dark"] .theme-btn__dot { background: var(--yellow); }
+
+/* ---------- Hero ---------- */
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.04fr) minmax(0, 0.96fr);
+  gap: clamp(28px, 4.8vw, 58px);
+  align-items: center;
+  padding-top: clamp(36px, 5.6vw, 78px);
+  padding-bottom: clamp(46px, 6.8vw, 92px);
+}
+.hero-copy { min-width: 0; }
+.hero h1 {
+  margin-top: clamp(16px, 2.1vw, 24px);
+  font-size: clamp(2.5rem, 6.1vw, 5.7rem);
+  line-height: 0.86;
+  letter-spacing: -0.045em;
+}
+.hero h1 .line { display: block; }
+.pulse-word {
+  display: inline-block;
+  margin-top: 0.08em;
+  padding: 0 0.12em 0.03em;
+  border: var(--bw) solid var(--ink);
+  border-radius: 0.16em;
+  background: var(--orange);
+  color: var(--accent-ink);
+  box-shadow: 0.075em 0.075em 0 var(--shadow-color);
+  transform: rotate(-1.5deg);
+  transform-origin: left center;
+}
+.lede {
+  max-width: 48ch;
+  margin-top: clamp(16px, 2.2vw, 22px);
+  color: var(--ink-soft);
+  font-size: clamp(1rem, 1.33vw, 1.16rem);
+  line-height: 1.42;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 18px;
+}
+.chips .tag { white-space: normal; }
+.hero-ctas { margin-top: 22px; }
+.hero-meta {
+  margin-top: 16px;
+  color: var(--ink-soft);
+  font-family: var(--font-label);
+  font-size: 0.59rem;
+  line-height: 1.55;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.hero-visual {
+  position: relative;
+  min-width: 0;
+}
+.hero-screen {
+  transform: rotate(-1.15deg);
+  transform-origin: center;
+}
+.hero-screen .card-top { margin-bottom: 12px; }
+.hero-caption {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 12px;
+  color: var(--ink-soft);
+  font-family: var(--font-label);
+  font-size: 0.57rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.hero-sticker {
+  position: absolute;
+  z-index: 3;
+  top: -20px;
+  right: -12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 86px;
+  height: 86px;
+  border: var(--bw) solid var(--ink);
+  border-radius: 50%;
+  background: var(--red);
+  color: var(--paper-light);
+  box-shadow: 4px 4px 0 var(--shadow-color);
+  font-family: var(--font-display);
+  font-size: 1.44rem;
+  line-height: 0.86;
+  letter-spacing: -0.02em;
+  text-align: center;
+  transform: rotate(8deg);
+  animation: bob 6s ease-in-out infinite;
+}
+.hero-sticker small {
+  margin-top: 4px;
+  font-family: var(--font-label);
+  font-size: 0.5rem;
+  line-height: 1;
+  letter-spacing: 0.07em;
+}
+
+/* ---------- Sections ---------- */
+.section {
+  padding-block: clamp(48px, 6.8vw, 96px);
+  border-top: var(--bw) solid var(--ink);
+}
+.section-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.78fr);
+  gap: clamp(14px, 3vw, 42px);
+  align-items: end;
+  margin-bottom: clamp(22px, 3.1vw, 38px);
+}
+.section-head h2 {
+  margin-top: 11px;
+  font-size: clamp(2rem, 4.55vw, 3.75rem);
+  line-height: 0.88;
+  letter-spacing: -0.04em;
+}
+.section-dek {
+  color: var(--ink-soft);
+  font-size: clamp(0.97rem, 1.2vw, 1.08rem);
+  line-height: 1.42;
+  max-width: 44ch;
+}
+
+/* ---------- Flow bento ---------- */
+.flow-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: clamp(16px, 2vw, 24px);
+  align-items: stretch;
+}
+.span-7 { grid-column: span 7; }
+.span-5 { grid-column: span 5; }
+.span-6 { grid-column: span 6; }
+.span-4 { grid-column: span 4; }
+.flow-card, .tool-card, .shot-card {
+  display: flex;
+  flex-direction: column;
+}
+.flow-card .card-copy,
+.tool-card .card-copy,
+.shot-card .card-copy { padding-bottom: 14px; }
+.flow-card .clip-frame,
+.tool-card .clip-frame,
+.shot-card .clip-frame { margin-top: auto; }
+
+/* ---------- Tools ---------- */
+.tools-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: clamp(16px, 2vw, 24px);
+  align-items: stretch;
+}
+.tool-card .card-title { font-size: clamp(1.35rem, 2vw, 1.95rem); }
+.tool-card .card-copy { font-size: clamp(0.92rem, 1.06vw, 1rem); }
+.quote-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 22px;
+  background: var(--yellow);
+  color: var(--accent-ink);
+}
+.quote-card .tag {
+  border-color: var(--accent-ink);
+  background: var(--paper-light);
+  color: var(--ink-dark);
+}
+.quote-card .quote-title {
+  margin-top: 16px;
+  font-family: var(--font-display);
+  font-size: clamp(1.8rem, 3vw, 2.7rem);
+  line-height: 0.86;
+  letter-spacing: -0.04em;
+}
+.quote-card .card-copy { color: rgba(21, 18, 14, 0.8); }
+.quote-card .clip-spec { color: rgba(19, 17, 14, 0.72); }
+
+/* ---------- Design / theme ---------- */
+.design-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.04fr) minmax(0, 0.96fr);
+  gap: clamp(20px, 3vw, 40px);
+  align-items: start;
+}
+.theme-stage .card-top { margin-bottom: 12px; }
+.theme-screen {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border: var(--bw) solid var(--ink);
+  border-radius: 12px;
+  background: var(--paper-light);
+  box-shadow: 4px 4px 0 var(--shadow-color);
+}
+.theme-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: opacity .3s ease;
+}
+.theme-img--dark { opacity: 0; }
+html[data-theme="dark"] .theme-img--dark { opacity: 1; }
+html[data-theme="dark"] .theme-img--light { opacity: 0; }
+.theme-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-top: 12px;
+  color: var(--ink-soft);
+  font-family: var(--font-label);
+  font-size: 0.58rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.design-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.design-lead {
+  color: var(--ink-soft);
+  font-size: clamp(0.98rem, 1.22vw, 1.08rem);
+  line-height: 1.42;
+}
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.stat {
+  padding: 12px 10px;
+  border: var(--bw) solid var(--ink);
+  border-radius: 14px;
+  background: var(--paper);
+  box-shadow: 4px 4px 0 var(--shadow-color);
+  transition: background-color .28s ease, border-color .28s ease;
+}
+.stat strong {
+  display: block;
+  font-family: var(--font-display);
+  font-size: clamp(1.24rem, 2.2vw, 1.9rem);
+  font-weight: 400;
+  line-height: 0.9;
+  letter-spacing: -0.03em;
+}
+.stat span {
+  display: block;
+  margin-top: 7px;
+  color: var(--ink-soft);
+  font-family: var(--font-label);
+  font-size: 0.53rem;
+  line-height: 1.4;
+  letter-spacing: 0.045em;
+  text-transform: uppercase;
+}
+.palette-panel {
+  padding: 14px;
+  border: var(--bw) solid var(--ink);
+  border-radius: 14px;
+  background: var(--paper);
+  box-shadow: 4px 4px 0 var(--shadow-color);
+  transition: background-color .28s ease, border-color .28s ease;
+}
+.palette-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.palette-head .tag { background: var(--lilac); }
+.swatch-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.swatch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 7px;
+  border: 2px solid var(--ink);
+  border-radius: 7px;
+  background: var(--bg);
+  font-family: var(--font-label);
+  font-size: 0.53rem;
+  line-height: 1;
+  letter-spacing: 0.04em;
+}
+.swatch i {
+  display: block;
+  width: 12px;
+  height: 12px;
+  flex: none;
+  border: 1.5px solid var(--ink);
+  border-radius: 3px;
+  background: var(--swatch);
+}
+.design-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.design-note {
+  color: var(--ink-soft);
+  font-family: var(--font-label);
+  font-size: 0.56rem;
+  line-height: 1.4;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* ---------- Built for play ---------- */
+.shots-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(16px, 2vw, 24px);
+  margin-bottom: clamp(16px, 2.2vw, 24px);
+}
+.power-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(12px, 1.7vw, 20px);
+}
+.power-card {
+  padding: clamp(14px, 1.7vw, 19px);
+  border: var(--bw) solid var(--ink);
+  border-radius: 16px;
+  background: var(--paper);
+  box-shadow: 4px 4px 0 var(--shadow-color);
+  transition: background-color .28s ease, border-color .28s ease;
+}
+.power-card .tag { margin-bottom: 10px; }
+.power-card h3 {
+  margin-bottom: 6px;
+  font-family: var(--font-bold);
+  font-size: clamp(1.02rem, 1.35vw, 1.16rem);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+.power-card p {
+  color: var(--ink-soft);
+  font-size: clamp(0.9rem, 1.05vw, 0.98rem);
+  line-height: 1.42;
+}
+
+/* ---------- Install ---------- */
+.install-section { padding-bottom: clamp(52px, 6.8vw, 92px); }
+.install-card {
+  position: relative;
+  overflow: hidden;
+  padding: clamp(20px, 3.8vw, 48px);
+  border: var(--bw) solid var(--ink);
+  border-radius: clamp(20px, 2.5vw, 28px);
+  background: var(--yellow);
+  color: var(--accent-ink);
+  box-shadow: 8px 8px 0 var(--shadow-color);
+}
+.install-card .tag {
+  border-color: var(--accent-ink);
+  background: var(--paper-light);
+  color: var(--ink-dark);
+}
+.install-card h2 {
+  max-width: 11ch;
+  margin-top: 16px;
+  font-size: clamp(2.2rem, 5.3vw, 4.6rem);
+  line-height: 0.87;
+  letter-spacing: -0.04em;
+}
+.install-card > p {
+  max-width: 56ch;
+  margin-top: 16px;
+  color: rgba(21, 18, 14, 0.8);
+  font-size: clamp(1rem, 1.25vw, 1.1rem);
+  line-height: 1.42;
+}
+.install-card .btn-row { margin-top: 22px; }
+.install-card .btn {
+  border-color: var(--accent-ink);
+  box-shadow: 5px 5px 0 var(--accent-ink);
+  color: var(--accent-ink);
+}
+.install-card .btn:hover { box-shadow: 7px 7px 0 var(--accent-ink); }
+.install-card .btn:active { box-shadow: 2px 2px 0 var(--accent-ink); }
+.install-card .btn--ink {
+  background: var(--accent-ink);
+  color: var(--paper-light);
+}
+.install-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(14px, 2.3vw, 28px);
+  margin-top: 30px;
+  padding-top: 22px;
+  border-top: var(--bw) solid var(--accent-ink);
+}
+.step .step-num {
+  display: inline-block;
+  margin-bottom: 8px;
+  font-family: var(--font-label);
+  font-size: 0.62rem;
+  letter-spacing: 0.08em;
+}
+.step h3 {
+  margin-bottom: 6px;
+  font-family: var(--font-bold);
+  font-size: clamp(1rem, 1.3vw, 1.14rem);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+.step p {
+  color: rgba(21, 18, 14, 0.78);
+  font-size: clamp(0.87rem, 1vw, 0.95rem);
+  line-height: 1.42;
+}
+.device-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 24px;
+  padding-top: 18px;
+  border-top: var(--bw) solid var(--accent-ink);
+}
+.device-label {
+  margin-right: 4px;
+  font-family: var(--font-label);
+  font-size: 0.57rem;
+  letter-spacing: 0.07em;
+}
+.device-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 8px;
+  border: 2px solid var(--accent-ink);
+  border-radius: 7px;
+  background: var(--paper-light);
+  font-family: var(--font-label);
+  font-size: 0.56rem;
+  line-height: 1.1;
+  letter-spacing: 0.04em;
+}
+
+/* ---------- Footer ---------- */
+.site-footer {
+  padding-block: clamp(28px, 4vw, 44px);
+  border-top: var(--bw) solid var(--ink);
+}
+.footer-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+  gap: clamp(18px, 3vw, 48px);
+  align-items: start;
+}
+.footer-brand img { width: auto; height: 46px; }
+.footer-tagline {
+  max-width: 38ch;
+  margin-top: 12px;
+  color: var(--ink-soft);
+  font-size: 0.95rem;
+  line-height: 1.4;
+}
+.footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin-bottom: 14px;
+}
+.footer-links a {
+  font-family: var(--font-bold);
+  font-size: 0.93rem;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
+}
+.footer-links a:hover { text-decoration-thickness: 3px; }
+.fineprint {
+  color: var(--ink-soft);
+  font-family: var(--font-label);
+  font-size: 0.57rem;
+  line-height: 1.55;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+.footer-bottom {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 18px;
+  margin-top: 22px;
+  padding-top: 14px;
+  border-top: 2px solid var(--ink);
+  color: var(--ink-soft);
+  font-family: var(--font-label);
+  font-size: 0.55rem;
+  line-height: 1.4;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+/* ---------- Motion ---------- */
+@keyframes rise {
+  from { opacity: 0; transform: translateY(18px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes cardIn {
+  from { opacity: 0; transform: translateY(22px) rotate(-3deg) scale(.985); }
+  to { opacity: 1; transform: translateY(0) rotate(-1.15deg) scale(1); }
+}
+@keyframes bob {
+  0%, 100% { transform: translateY(0) rotate(8deg); }
+  50% { transform: translateY(-6px) rotate(5deg); }
+}
+.hero-copy > * { animation: rise .55s var(--ease-out) both; }
+.hero-copy > :nth-child(2) { animation-delay: .04s; }
+.hero-copy > :nth-child(3) { animation-delay: .10s; }
+.hero-copy > :nth-child(4) { animation-delay: .16s; }
+.hero-copy > :nth-child(5) { animation-delay: .22s; }
+.hero-copy > :nth-child(6) { animation-delay: .26s; }
+.hero-screen { animation: cardIn .68s var(--ease-spring) both; }
+
+html.js .reveal {
+  opacity: 0;
+  transform: translateY(16px);
+  transition: opacity .55s ease, transform .6s var(--ease-out);
+}
+html.js .reveal.reveal-in {
+  opacity: 1;
+  transform: none;
+}
+
+/* ---------- Responsive ---------- */
+@media (max-width: 1040px) {
+  .hero {
+    grid-template-columns: minmax(0, 1fr);
+    gap: clamp(28px, 5vw, 44px);
+  }
+  .hero-copy { max-width: 760px; }
+  .hero-visual { width: min(100%, 700px); }
+  .design-grid { grid-template-columns: minmax(0, 1fr); }
+  .theme-stage { width: min(100%, 700px); }
+}
+
+@media (max-width: 940px) {
+  .nav-links { display: none; }
+  .flow-grid,
+  .tools-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .flow-grid > *,
+  .tools-grid > * { grid-column: auto; }
+  .shots-grid { grid-template-columns: minmax(0, 1fr); }
+  .shot-card { max-width: 640px; }
+  .install-steps { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .section-head {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    align-items: start;
+  }
+  .section-dek { max-width: 56ch; }
+}
+
+@media (max-width: 680px) {
+  .header-inner { min-height: 60px; }
+  .brand img { height: 34px; }
+  .brand-sub { font-size: 0.49rem; padding-left: 9px; }
+  .theme-btn { padding: 7px 9px; min-height: 36px; font-size: 0.55rem; }
+  .hero h1 { font-size: clamp(2.42rem, 12.8vw, 4rem); }
+  .hero-sticker {
+    top: -14px;
+    right: -2px;
+    width: 72px;
+    height: 72px;
+    font-size: 1.18rem;
+  }
+  .hero-sticker small { font-size: 0.43rem; }
+  .flow-grid,
+  .tools-grid,
+  .power-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .quote-card { min-height: 0; }
+  .stat-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .stat { padding: 11px 8px; }
+  .stat span { font-size: 0.49rem; }
+  .footer-grid { grid-template-columns: minmax(0, 1fr); }
+  .install-card h2 { max-width: 13ch; }
+  .section { padding-block: clamp(42px, 11vw, 64px); }
+}
+
+@media (max-width: 390px) {
+  .brand-sub { display: none; }
+  .hero h1 { font-size: clamp(2.25rem, 12.2vw, 3rem); }
+  .btn { width: 100%; }
+  .hero-ctas .btn-row { align-items: stretch; }
+  .hero-ctas .btn { width: 100%; }
+  .install-card .btn-row { align-items: stretch; }
+  .install-card .btn { width: 100%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after {
+    animation-duration: .001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .001ms !important;
+  }
+  html.js .reveal { opacity: 1 !important; transform: none !important; }
+}
+</style>
+</head>
+<body>
+
+<a class="skip-link" href="#main">Skip to content</a>
+
+<header class="site-header">
+  <div class="wrap header-inner">
+    <a class="brand" href="#top" aria-label="NBUI home">
+      <img src="assets/img/nbui-logo.png" alt="NBUI" width="90" height="39">
+      <span class="brand-sub">Neo UI<br>Pocket Library</span>
+    </a>
+    <nav class="nav" aria-label="Primary">
+      <div class="nav-links">
+        <a href="#ui">UI tour</a>
+        <a href="#tools">Tools</a>
+        <a href="#design">Design</a>
+        <a href="#play">Built for play</a>
+        <a href="#install">Install</a>
+      </div>
+      <button class="theme-btn" type="button" data-theme-toggle aria-pressed="false" aria-label="Switch to dark theme">
+        <span class="theme-btn__dot" aria-hidden="true"></span>
+        <span data-theme-label>DARK MODE</span>
+      </button>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+
+  <!-- ================= HERO ================= -->
+  <section class="hero wrap" id="top" aria-labelledby="hero-title">
+    <div class="hero-copy">
+      <span class="kicker">Neo UI · Pocket Library</span>
+      <h1 id="hero-title">
+        <span class="line">A POCKET</span>
+        <span class="line">LIBRARY</span>
+        <span class="line">WITH A</span>
+        <span class="line"><span class="pulse-word">PULSE.</span></span>
+      </h1>
+      <p class="lede">NBUI wraps a fast, GPU-driven handheld emulation core in a bright, tactile interface. Cream paper, thick ink, springy 60 fps motion and one shared design language across every screen — from boot to pause menu.</p>
+      <div class="chips" aria-label="Highlights">
+        <span class="tag" style="--tag:var(--yellow)">60 FPS MOTION</span>
+        <span class="tag" style="--tag:var(--cyan)">LIGHT + DARK</span>
+        <span class="tag" style="--tag:var(--lilac)">FLOATING 3D MEDIA</span>
+        <span class="tag" style="--tag:var(--green)">ON-DEVICE UPDATES</span>
+      </div>
+      <div class="hero-ctas btn-row">
+        <a class="btn btn--hot" href="https://github.com/radther/NBUI/releases/latest" target="_blank" rel="noopener">Get the latest release <span aria-hidden="true">↗</span></a>
+        <a class="btn" href="#ui">Take the tour <span aria-hidden="true">↓</span></a>
+      </div>
+      <p class="hero-meta">Free community firmware · Latest release 26.10 · Brick, Smart Pro &amp; H700</p>
+    </div>
+
+    <div class="hero-visual">
+      <div class="hero-sticker" aria-hidden="true"><span>NEO</span><small>60 FPS</small></div>
+      <div class="card hero-screen">
+        <div class="card-top">
+          <span class="tag" style="--tag:var(--yellow)">LIVE DEMO</span>
+          <span class="clip-spec">GAME BOY ADVANCE · 60 FPS</span>
+        </div>
+        <div class="clip-frame">
+          <video muted loop playsinline preload="metadata" poster="assets/posters/gba-scroll.jpg" aria-label="Game Boy Advance game list scrolling with floating 3D cartridge artwork and springy selection bounce">
+            <source src="assets/clips/gba-scroll.mp4" type="video/mp4">
+          </video>
+        </div>
+        <div class="hero-caption">
+          <span>Floating cartridge art</span>
+          <span>Spring-bounce selection</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= FLOW ================= -->
+  <section class="section" id="ui" aria-labelledby="ui-title">
+    <div class="wrap">
+      <header class="section-head reveal">
+        <div>
+          <span class="kicker">01 / The Neo layer</span>
+          <h2 id="ui-title">EVERY SCREEN, ONE TACTILE LANGUAGE.</h2>
+        </div>
+        <p class="section-dek">Neo isn't a coat of paint. It's a shared set of rows, cards, tags, badges and motion that makes the launcher, quick menu and built-in tools feel like they were printed from the same sheet.</p>
+      </header>
+
+      <div class="flow-grid">
+        <article class="card card--accent flow-card span-7 reveal" style="--accent:var(--yellow)">
+          <div class="card-top">
+            <span class="tag">01 / HOME</span>
+            <span class="clip-spec">SYSTEMS · RECENTS · TOOLS</span>
+          </div>
+          <h3 class="card-title">A library that moves.</h3>
+          <p class="card-copy">Systems, collections, recents and tools live in one confident list. Selected rows bounce, the window keeps its place, and every console gets its own personality.</p>
+          <div class="clip-frame">
+            <video muted loop playsinline preload="metadata" poster="assets/posters/home-scroll.jpg" aria-label="Systems list scrolling with springy selections">
+              <source src="assets/clips/home-scroll.mp4" type="video/mp4">
+            </video>
+          </div>
+        </article>
+
+        <article class="card card--accent flow-card span-5 reveal" style="--accent:var(--cyan)">
+          <div class="card-top">
+            <span class="tag">02 / QUICK MENU</span>
+            <span class="clip-spec">4 TILES · 7 ACTIONS</span>
+          </div>
+          <h3 class="card-title">One hop to everything.</h3>
+          <p class="card-copy">Recents, Collections, Games and Tools sit up top. Settings, Pak Store, Wi-Fi, Bluetooth, Sleep, Reboot and Power wait below — all clear, all reachable in one overlay.</p>
+          <div class="clip-frame">
+            <video muted loop playsinline preload="metadata" poster="assets/posters/quick-menu.jpg" aria-label="Quick menu navigating between tiles and actions">
+              <source src="assets/clips/quick-menu.mp4" type="video/mp4">
+            </video>
+          </div>
+        </article>
+
+        <article class="card card--accent flow-card span-4 reveal" style="--accent:var(--lilac)">
+          <div class="card-top">
+            <span class="tag">03 / COLLECTIONS</span>
+            <span class="clip-spec">CUSTOM SHELVES</span>
+          </div>
+          <h3 class="card-title">Shelves, your way.</h3>
+          <p class="card-copy">Gather favorites and custom lists from across your systems and open them like any other library. Same row language, same media, same springy feel.</p>
+          <div class="clip-frame">
+            <video muted loop playsinline preload="metadata" poster="assets/posters/collections.jpg" aria-label="Opening a collection and scrolling through its games">
+              <source src="assets/clips/collections.mp4" type="video/mp4">
+            </video>
+          </div>
+        </article>
+
+        <article class="card flow-card span-4 reveal">
+          <div class="card-top">
+            <span class="tag" style="--tag:var(--blue)">04 / RECENTS</span>
+            <span class="clip-spec">BACK IN, FAST</span>
+          </div>
+          <h3 class="card-title">Back in, fast.</h3>
+          <p class="card-copy">Your most recent games stay one action away, with floating media and a clean path straight back into play.</p>
+          <div class="clip-frame">
+            <video muted loop playsinline preload="metadata" poster="assets/posters/recents.jpg" aria-label="Opening the Recently Played list and flipping between recent games">
+              <source src="assets/clips/recents.mp4" type="video/mp4">
+            </video>
+          </div>
+        </article>
+
+        <article class="card card--accent flow-card span-4 reveal" style="--accent:var(--green)">
+          <div class="card-top">
+            <span class="tag">05 / QUICK ACTIONS</span>
+            <span class="clip-spec">WI-FI · BLUETOOTH</span>
+          </div>
+          <h3 class="card-title">Switches in reach.</h3>
+          <p class="card-copy">Toggle Wi-Fi or Bluetooth without leaving the overlay, watch the hardware pill update in place, then drop back to exactly where you were.</p>
+          <div class="clip-frame">
+            <video muted loop playsinline preload="metadata" poster="assets/posters/quick-actions.jpg" aria-label="Toggling Wi-Fi and Bluetooth from the quick menu">
+              <source src="assets/clips/quick-actions.mp4" type="video/mp4">
+            </video>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= TOOLS ================= -->
+  <section class="section" id="tools" aria-labelledby="tools-title">
+    <div class="wrap">
+      <header class="section-head reveal">
+        <div>
+          <span class="kicker">02 / Built-in tools</span>
+          <h2 id="tools-title">THE WHOLE TOOLBOX GOT THE SAME TREATMENT.</h2>
+        </div>
+        <p class="section-dek">No mismatched screens or one-off widgets. From playtime stats to card management, the built-in apps share the same Neo rows, tags, cards and motion — so moving between them feels natural.</p>
+      </header>
+
+      <div class="tools-grid">
+        <article class="card card--accent tool-card span-6 reveal" style="--accent:var(--orange)">
+          <div class="card-top">
+            <span class="tag">ALL TOOLS</span>
+            <span class="clip-spec">ONE HOME</span>
+          </div>
+          <h3 class="card-title">The whole toolbox.</h3>
+          <p class="card-copy">Battery, Clock, Files, Game Tracker, Input, LED Control, Pak Store, Scraper and Settings sit together in one tidy, alphabetical list. Open one, and the list is right where you left it.</p>
+          <div class="clip-frame">
+            <video muted loop playsinline preload="metadata" poster="assets/posters/tools-list.jpg" aria-label="Scrolling the alphabetical Tools list">
+              <source src="assets/clips/tools-list.mp4" type="video/mp4">
+            </video>
+          </div>
+        </article>
+
+        <article class="card tool-card span-6 reveal">
+          <div class="card-top">
+            <span class="tag" style="--tag:var(--yellow)">GAME TRACKER</span>
+            <span class="clip-spec">PLAYTIME · SESSIONS</span>
+          </div>
+          <h3 class="card-title">Every session, remembered.</h3>
+          <p class="card-copy">Total playtime, games played, session counts and per-game averages, laid out in thumbnail rows you can skim at a glance.</p>
+          <div class="clip-frame">
+            <video muted loop playsinline preload="metadata" poster="assets/posters/gametracker-tool.jpg" aria-label="Game Tracker showing playtime stats and scrolling the games list">
+              <source src="assets/clips/gametracker-tool.mp4" type="video/mp4">
+            </video>
+          </div>
+        </article>
+
+        <article class="card card--accent tool-card span-4 reveal" style="--accent:var(--cyan)">
+          <div class="card-top">
+            <span class="tag">SCRAPER</span>
+            <span class="clip-spec">ARTWORK · METADATA</span>
+          </div>
+          <h3 class="card-title">Artwork, retrieved.</h3>
+          <p class="card-copy">Finds artwork and metadata for cartridge and disc libraries, streams progress as it works, then wraps up with a clear matched / skipped / error summary.</p>
+          <div class="clip-frame">
+            <video muted loop playsinline preload="metadata" poster="assets/posters/scraper.jpg" aria-label="Scraper downloading Game Boy Color artwork and finishing a scrape">
+              <source src="assets/clips/scraper.mp4" type="video/mp4">
+            </video>
+          </div>
+        </article>
+
+        <article class="card tool-card span-4 reveal">
+          <div class="card-top">
+            <span class="tag" style="--tag:var(--lilac)">PAK STORE</span>
+            <span class="clip-spec">COMMUNITY PAKS</span>
+          </div>
+          <h3 class="card-title">More play, on demand.</h3>
+          <p class="card-copy">Browse community paks and install them straight from the handheld. Available, installed and updates counts stay front and center.</p>
+          <div class="clip-frame">
+            <video muted loop playsinline preload="metadata" poster="assets/posters/pakstore-tool.jpg" aria-label="Pak Store opening its pak browser and scrolling categories">
+              <source src="assets/clips/pakstore-tool.mp4" type="video/mp4">
+            </video>
+          </div>
+        </article>
+
+        <article class="card tool-card span-4 reveal">
+          <div class="card-top">
+            <span class="tag" style="--tag:var(--green)">BATTERY</span>
+            <span class="clip-spec">HISTORY · PREDICTION</span>
+          </div>
+          <h3 class="card-title">Know your charge.</h3>
+          <p class="card-copy">A clear usage graph with 4H / 8H / 16H zoom, charge prediction and session stats help you plan longer play.</p>
+          <div class="clip-frame">
+            <video muted loop playsinline preload="metadata" poster="assets/posters/battery-tool.jpg" aria-label="Battery tool showing stats and switching graph zoom">
+              <source src="assets/clips/battery-tool.mp4" type="video/mp4">
+            </video>
+          </div>
+        </article>
+
+        <article class="card tool-card span-4 reveal">
+          <div class="card-top">
+            <span class="tag" style="--tag:var(--red)">LED CONTROL</span>
+            <span class="clip-spec">COLOR · EFFECTS · AMBIENT</span>
+          </div>
+          <h3 class="card-title">Set the mood.</h3>
+          <p class="card-copy">Per-key effects, color, speed, brightness and an ambient LED mode that follows your games — all tuned from one screen.</p>
+          <div class="clip-frame">
+            <video muted loop playsinline preload="metadata" poster="assets/posters/led-control.jpg" aria-label="LED Control scrolling through light settings">
+              <source src="assets/clips/led-control.mp4" type="video/mp4">
+            </video>
+          </div>
+        </article>
+
+        <article class="card tool-card span-4 reveal">
+          <div class="card-top">
+            <span class="tag" style="--tag:var(--blue)">FILES</span>
+            <span class="clip-spec">TWO PANES · PREVIEW</span>
+          </div>
+          <h3 class="card-title">Your card, two panes.</h3>
+          <p class="card-copy">A dual-pane browser with image previews, rename, copy/move, delete and an on-screen keyboard. Handy when you're away from a computer.</p>
+          <div class="clip-frame">
+            <video muted loop playsinline preload="metadata" poster="assets/posters/files-tool.jpg" aria-label="Files tool browsing two panes and opening its menu">
+              <source src="assets/clips/files-tool.mp4" type="video/mp4">
+            </video>
+          </div>
+        </article>
+
+        <article class="card tool-card span-4 reveal">
+          <div class="card-top">
+            <span class="tag" style="--tag:var(--orange)">INPUT TESTER</span>
+            <span class="clip-spec">BUTTONS · STICKS</span>
+          </div>
+          <h3 class="card-title">Test every button.</h3>
+          <p class="card-copy">A live input tester with keycaps for the D-pad, face buttons, shoulders, menu and sticks. Press anything and watch it light up.</p>
+          <div class="clip-frame">
+            <video muted loop playsinline preload="metadata" poster="assets/posters/input-tool.jpg" aria-label="Input tester lighting up buttons and directions as they are pressed">
+              <source src="assets/clips/input-tool.mp4" type="video/mp4">
+            </video>
+          </div>
+        </article>
+
+        <article class="card tool-card span-4 reveal">
+          <div class="card-top">
+            <span class="tag" style="--tag:var(--lilac)">CLOCK</span>
+            <span class="clip-spec">DATE · TIME · 12/24H</span>
+          </div>
+          <h3 class="card-title">Time, set your way.</h3>
+          <p class="card-copy">Big value cards make date and time editing painless, with 12/24-hour switching and support for NTP time zones and a real-time clock.</p>
+          <div class="clip-frame">
+            <video muted loop playsinline preload="metadata" poster="assets/posters/clock-tool.jpg" aria-label="Clock editor moving across value cards and adjusting time">
+              <source src="assets/clips/clock-tool.mp4" type="video/mp4">
+            </video>
+          </div>
+        </article>
+
+        <article class="card tool-card span-4 reveal">
+          <div class="card-top">
+            <span class="tag" style="--tag:var(--yellow)">SETTINGS</span>
+            <span class="clip-spec">DISPLAY · SYSTEM · NETWORK</span>
+          </div>
+          <h3 class="card-title">Tune the whole device.</h3>
+          <p class="card-copy">Appearance, display, system, network and in-game options — rebuilt with the same Neo menus and a plain-language description for every choice.</p>
+          <div class="clip-frame">
+            <video muted loop playsinline preload="metadata" poster="assets/posters/settings-tool.jpg" aria-label="Settings tool opening, scrolling categories and returning to the Tools list">
+              <source src="assets/clips/settings-tool.mp4" type="video/mp4">
+            </video>
+          </div>
+        </article>
+
+        <article class="card quote-card span-4 reveal">
+          <div>
+            <div class="card-top">
+              <span class="tag">SHARED SYSTEM</span>
+              <span class="clip-spec">ONE LIBRARY</span>
+            </div>
+            <p class="quote-title">ONE PAPER.<br>ONE INK.<br>ONE FEEL.</p>
+          </div>
+          <p class="card-copy">Cards, rows, tags, keycaps, stat tiles, progress bars and toasts come from one shared library. Tweak the language once and every tool follows.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= DESIGN / THEME ================= -->
+  <section class="section" id="design" aria-labelledby="design-title">
+    <div class="wrap">
+      <header class="section-head reveal">
+        <div>
+          <span class="kicker">03 / The system</span>
+          <h2 id="design-title">BRIGHT BY DAY. EASY AT NIGHT.</h2>
+        </div>
+        <p class="section-dek">One palette, two moods. Flip the theme and every card, tag, row, keycap and progress bar swaps together through shared color roles — no per-screen reskinning.</p>
+      </header>
+
+      <div class="design-grid">
+        <div class="card theme-stage reveal">
+          <div class="card-top">
+            <span class="tag" style="--tag:var(--cyan)">LIVE THEME PREVIEW</span>
+            <span class="clip-spec">LIGHT ↔ DARK</span>
+          </div>
+          <div class="theme-screen">
+            <img class="theme-img theme-img--light" src="assets/img/quick-light.png" alt="NBUI Quick Menu in the light Neo theme with cream paper and yellow highlights">
+            <img class="theme-img theme-img--dark" src="assets/img/quick-dark.png" alt="NBUI Quick Menu in the dark Neo theme with deep blue-gray paper and warm off-white ink">
+          </div>
+          <div class="theme-caption">
+            <span data-theme-caption>LIGHT THEME · CREAM PAPER</span>
+            <span>LIVE PREVIEW</span>
+          </div>
+        </div>
+
+        <div class="design-panel reveal">
+          <p class="design-lead">The Neo palette keeps cream paper, near-black ink and saturated accents for daylight, then shifts to deep blue-gray, warm off-white ink and softer accents for low light. Geometry, borders and hard shadows stay put.</p>
+
+          <div class="stat-grid" aria-label="Design details">
+            <div class="stat"><strong>60 FPS</strong><span>Spring-bounce selections, glassy pans and pop-in overlays tuned for smooth motion</span></div>
+            <div class="stat"><strong>160 ms</strong><span>Selection bounce: quick enough to feel instant, springy enough to feel physical</span></div>
+            <div class="stat"><strong>2 MOODS</strong><span>Light and dark follow the same palette roles, automatically</span></div>
+          </div>
+
+          <div class="palette-panel">
+            <div class="palette-head">
+              <span class="tag">PALETTE ROLES</span>
+              <span class="clip-spec">SHARED BY EVERY SCREEN</span>
+            </div>
+            <div class="swatch-list" aria-label="Neo palette">
+              <span class="swatch"><i style="--swatch:var(--paper)"></i>PAPER</span>
+              <span class="swatch"><i style="--swatch:var(--ink)"></i>INK</span>
+              <span class="swatch"><i style="--swatch:var(--yellow)"></i>YELLOW</span>
+              <span class="swatch"><i style="--swatch:var(--orange)"></i>ORANGE</span>
+              <span class="swatch"><i style="--swatch:var(--red)"></i>RED</span>
+              <span class="swatch"><i style="--swatch:var(--blue)"></i>BLUE</span>
+              <span class="swatch"><i style="--swatch:var(--green)"></i>GREEN</span>
+              <span class="swatch"><i style="--swatch:var(--lilac)"></i>LILAC</span>
+              <span class="swatch"><i style="--swatch:var(--cyan)"></i>CYAN</span>
+            </div>
+          </div>
+
+          <div class="design-actions">
+            <button class="btn btn--hot" type="button" data-theme-toggle aria-pressed="false">Flip to dark mode</button>
+            <span class="design-note">Changes the whole page</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= BUILT FOR PLAY ================= -->
+  <section class="section" id="play" aria-labelledby="play-title">
+    <div class="wrap">
+      <header class="section-head reveal">
+        <div>
+          <span class="kicker">04 / Built for play</span>
+          <h2 id="play-title">THE ENGINE UNDER THE PAPER.</h2>
+        </div>
+        <p class="section-dek">Good looks get you in the door; fast, flexible handheld emulation keeps you playing. Under the Neo layer is a modern GPU-driven core with the thoughtful extras you expect.</p>
+      </header>
+
+      <div class="shots-grid">
+        <article class="card shot-card reveal">
+          <div class="card-top">
+            <span class="tag" style="--tag:var(--blue)">IN-GAME / PAUSE</span>
+            <span class="clip-spec">SAME PAPER, IN PLAY</span>
+          </div>
+          <h3 class="card-title">Pause, but make it Neo.</h3>
+          <p class="card-copy">The pause menu, options, save and load previews, achievements and in-game toasts keep the same paper, ink and hard shadows over the dimmed game frame.</p>
+          <div class="clip-frame">
+            <img src="assets/img/pause.png" alt="NBUI in-game pause menu over a Game Boy Advance game, styled with Neo paper, ink and hard shadows">
+          </div>
+        </article>
+
+        <article class="card shot-card reveal">
+          <div class="card-top">
+            <span class="tag" style="--tag:var(--lilac)">GAME SWITCHER</span>
+            <span class="clip-spec">RECENTS, READY</span>
+          </div>
+          <h3 class="card-title">Swap games without ceremony.</h3>
+          <p class="card-copy">Recent games become big, art-filled cards. Short press Select in the menu to jump between them and resume right where you left off.</p>
+          <div class="clip-frame">
+            <img src="assets/img/switcher.png" alt="NBUI game switcher showing a Golden Sun Game Boy Advance cartridge card between navigation arrows">
+          </div>
+        </article>
+
+        <article class="card shot-card reveal">
+          <div class="card-top">
+            <span class="tag" style="--tag:var(--orange)">UPDATER / BOOT</span>
+            <span class="clip-spec">KEEP ON · STAY CURRENT</span>
+          </div>
+          <h3 class="card-title">Updates, on device.</h3>
+          <p class="card-copy">A built-in updater handles Base and Full releases, while NBUI's dark boot and install screens carry the identity from power-on to play.</p>
+          <div class="clip-frame">
+            <img src="assets/img/nbui-update-screen.png" alt="NBUI system update screen with progress bar, keep on message and NBUI wordmark">
+          </div>
+        </article>
+      </div>
+
+      <div class="power-grid">
+        <article class="power-card reveal">
+          <span class="tag" style="--tag:var(--green)">GPU EMULATION CORE</span>
+          <h3>Smooth by design.</h3>
+          <p>A fully OpenGL/GPU-based rendering pipeline built for tear-free play, with shader and overlay support throughout.</p>
+        </article>
+        <article class="power-card reveal">
+          <span class="tag" style="--tag:var(--yellow)">LOW LATENCY</span>
+          <h3>About one frame behind.</h3>
+          <p>Around 20 ms average input latency — roughly one frame at 60 fps — plus high-quality audio resampling for clean, clear sound.</p>
+        </article>
+        <article class="power-card reveal">
+          <span class="tag" style="--tag:var(--cyan)">POWER THAT ADAPTS</span>
+          <h3>Cool when calm, quick when needed.</h3>
+          <p>Dynamic CPU speed scaling saves battery and keeps heat down. Deep sleep offers instant-on wake with minimal drain.</p>
+        </article>
+        <article class="power-card reveal">
+          <span class="tag" style="--tag:var(--blue)">CONNECTED</span>
+          <h3>Wi-Fi, Bluetooth audio, time.</h3>
+          <p>Native Wi-Fi, Bluetooth audio, automatic NTP time sync, time zones and a real-time clock keep the library connected.</p>
+        </article>
+        <article class="power-card reveal">
+          <span class="tag" style="--tag:var(--lilac)">MAKE IT YOURS</span>
+          <h3>Personal, down to the LEDs.</h3>
+          <p>Light and dark themes, custom boot logos, LED colors and effects, ambient LED mode, variable rumble strength and haptic menu feedback.</p>
+        </article>
+        <article class="power-card reveal">
+          <span class="tag" style="--tag:var(--orange)">DISPLAY + SOUND</span>
+          <h3>Dial in the screen and the mix.</h3>
+          <p>Per-emulator audio quality and performance settings, plus display controls for brightness, color temperature, contrast, saturation and exposure.</p>
+        </article>
+        <article class="power-card reveal">
+          <span class="tag" style="--tag:var(--red)">LIBRARY EXTRAS</span>
+          <h3>The little things, handled.</h3>
+          <p>Cheats, shaders, overlays, PAL mode, FBNeo screen rotation, CJK-friendly fonts, scrolling titles for long names, saves and save states.</p>
+        </article>
+        <article class="power-card reveal">
+          <span class="tag" style="--tag:var(--green)">COMMUNITY PAKS</span>
+          <h3>Extend it your way.</h3>
+          <p>Community-maintained paks add emulators, tools and extras. Browse and grab them from Pak Store without leaving the device.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= INSTALL ================= -->
+  <section class="section install-section" id="install" aria-labelledby="install-title">
+    <div class="wrap">
+      <div class="install-card reveal">
+        <span class="tag">LATEST RELEASE · 26.10</span>
+        <h2 id="install-title">READY TO FLIP THE SWITCH?</h2>
+        <p>NBUI is free, non-commercial community firmware. Grab the latest Base or Full release for your handheld, keep your Roms and Saves, and update in place with the built-in updater.</p>
+        <div class="btn-row">
+          <a class="btn btn--ink" href="https://github.com/radther/NBUI/releases/latest" target="_blank" rel="noopener">Download latest release <span aria-hidden="true">↗</span></a>
+          <a class="btn" href="https://github.com/radther/NBUI" target="_blank" rel="noopener">Browse the source</a>
+        </div>
+
+        <div class="install-steps">
+          <div class="step">
+            <span class="step-num">01 / PACKAGE</span>
+            <h3>Pick your package.</h3>
+            <p>Base is the lean install; Full adds the complete extras bundle. Both ship as ready-to-use packages.</p>
+          </div>
+          <div class="step">
+            <span class="step-num">02 / LIBRARY</span>
+            <h3>Keep your library.</h3>
+            <p>Roms, Saves and your existing settings stay on the card through updates.</p>
+          </div>
+          <div class="step">
+            <span class="step-num">03 / UPDATE</span>
+            <h3>Update in place.</h3>
+            <p>Existing cards can use the built-in on-device updater; fresh installs follow the standard package layout.</p>
+          </div>
+        </div>
+
+        <div class="device-row" aria-label="Supported devices">
+          <span class="device-label">SUPPORTED DEVICES</span>
+          <span class="device-chip">TrimUI Brick</span>
+          <span class="device-chip">TrimUI Brick Pro</span>
+          <span class="device-chip">TrimUI Smart Pro</span>
+          <span class="device-chip">TrimUI Smart Pro S</span>
+          <span class="device-chip">Anbernic H700 devices</span>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <div class="footer-grid">
+      <div class="footer-brand">
+        <img src="assets/img/nbui-logo.png" alt="NBUI" width="106" height="46">
+        <p class="footer-tagline">Neo UI for your pocket library. Made with paper, ink and a little spring.</p>
+      </div>
+      <div>
+        <div class="footer-links">
+          <a href="https://github.com/radther/NBUI/releases/latest" target="_blank" rel="noopener">Releases</a>
+          <a href="https://github.com/radther/NBUI" target="_blank" rel="noopener">GitHub</a>
+          <a href="https://discord.gg/HKd7wqZk3h" target="_blank" rel="noopener">Discord</a>
+          <a href="https://github.com/radther/NBUI/blob/main/LICENSE" target="_blank" rel="noopener">License</a>
+        </div>
+        <p class="fineprint">NBUI is a free, non-commercial community firmware project, licensed under PolyForm Noncommercial 1.0.0. Game titles and artwork belong to their respective owners.</p>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <span>NBUI · NEO UI / POCKET LIBRARY</span>
+      <span>Printed with paper, ink &amp; 60 fps</span>
+    </div>
+  </div>
+</footer>
+
+<script>
+(() => {
+  const root = document.documentElement;
+  const metaTheme = document.getElementById('themeColor');
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+  /* ---------- Theme toggle ---------- */
+  function applyTheme(theme, persist) {
+    const dark = theme === 'dark';
+    root.dataset.theme = dark ? 'dark' : 'light';
+    if (metaTheme) metaTheme.setAttribute('content', dark ? '#161B23' : '#F4EDDE');
+    if (persist) {
+      try { localStorage.setItem('nbui-theme', dark ? 'dark' : 'light'); } catch (e) {}
+    }
+    document.querySelectorAll('[data-theme-toggle]').forEach(btn => {
+      btn.setAttribute('aria-pressed', String(dark));
+      btn.setAttribute('aria-label', dark ? 'Switch to light theme' : 'Switch to dark theme');
+      const label = btn.querySelector('[data-theme-label]');
+      if (label) label.textContent = dark ? 'LIGHT MODE' : 'DARK MODE';
+      else btn.textContent = dark ? 'Flip to light mode' : 'Flip to dark mode';
+    });
+    const caption = document.querySelector('[data-theme-caption]');
+    if (caption) caption.textContent = dark ? 'DARK THEME · MIDNIGHT INK' : 'LIGHT THEME · CREAM PAPER';
+  }
+  applyTheme(root.dataset.theme === 'dark' ? 'dark' : 'light', false);
+  document.querySelectorAll('[data-theme-toggle]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      applyTheme(root.dataset.theme === 'dark' ? 'light' : 'dark', true);
+    });
+  });
+
+  /* ---------- Autoplaying, muted, looping clips ---------- */
+  const videos = Array.from(document.querySelectorAll('video'));
+  const playClip = video => {
+    if (reduceMotion.matches) return;
+    video.muted = true;
+    video.defaultMuted = true;
+    video.loop = true;
+    video.playsInline = true;
+    if (video.paused) {
+      const p = video.play();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    }
+  };
+  const syncClips = () => {
+    if (reduceMotion.matches) {
+      videos.forEach(video => video.pause());
+      return;
+    }
+    const margin = Math.min(220, window.innerHeight * 0.25);
+    videos.forEach(video => {
+      const r = video.getBoundingClientRect();
+      if (r.bottom > -margin && r.top < window.innerHeight + margin) playClip(video);
+      else if (!video.paused) video.pause();
+    });
+  };
+  let clipTick = 0;
+  const scheduleClips = () => {
+    if (clipTick) return;
+    clipTick = requestAnimationFrame(() => {
+      clipTick = 0;
+      syncClips();
+    });
+  };
+  if (reduceMotion.matches) {
+    videos.forEach(video => video.pause());
+  } else {
+    syncClips();
+    // Re-check after layout/fonts settle and whenever the page scrolls or returns.
+    window.addEventListener('load', scheduleClips);
+    window.addEventListener('scroll', scheduleClips, { passive: true });
+    window.addEventListener('resize', scheduleClips, { passive: true });
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(scheduleClips);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) videos.forEach(video => video.pause());
+      else scheduleClips();
+    });
+    document.addEventListener('pointerdown', () => {
+      syncClips();
+    }, { passive: true });
+  }
+
+  /* ---------- Gentle scroll reveals (no scroll hijacking) ---------- */
+  const revealEls = Array.from(document.querySelectorAll('.reveal'));
+  if (!('IntersectionObserver' in window) || reduceMotion.matches) {
+    revealEls.forEach(el => el.classList.add('reveal-in'));
+  } else {
+    const revealObserver = new IntersectionObserver((entries, observer) => {
+      entries.forEach(entry => {
+        if (entry.isIntersecting) {
+          entry.target.classList.add('reveal-in');
+          observer.unobserve(entry.target);
+        }
+      });
+    }, { rootMargin: '0px 0px -7% 0px', threshold: 0.06 });
+    revealEls.forEach(el => revealObserver.observe(el));
+  }
+})();
+</script>
+</body>
+</html>

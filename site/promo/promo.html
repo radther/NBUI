@@ -1,0 +1,1167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>NBUI Promo — deterministic frame renderer</title>
+<link rel="icon" href="data:,">
+<style>
+@font-face {
+  font-family: 'NeoDisplay';
+  src: url('../assets/fonts/font-display.ttf') format('truetype');
+  font-weight: 400;
+  font-display: block;
+}
+@font-face {
+  font-family: 'NeoBody';
+  src: url('../assets/fonts/font-neo.ttf') format('truetype');
+  font-weight: 500;
+  font-display: block;
+}
+@font-face {
+  font-family: 'NeoBold';
+  src: url('../assets/fonts/font-neo-bold.ttf') format('truetype');
+  font-weight: 700;
+  font-display: block;
+}
+@font-face {
+  font-family: 'NeoLabel';
+  src: url('../assets/fonts/font-label.ttf') format('truetype');
+  font-weight: 700;
+  font-display: block;
+}
+
+:root {
+  --font-display: 'NeoDisplay', 'Arial Black', Impact, sans-serif;
+  --font-body: 'NeoBody', 'Trebuchet MS', system-ui, sans-serif;
+  --font-bold: 'NeoBold', 'Trebuchet MS', system-ui, sans-serif;
+  --font-label: 'NeoLabel', 'Courier New', monospace;
+  --ink: #13110E;
+  --paper: #FFFBF1;
+  --cream: #F4EDDE;
+  --yellow: #FFD138;
+  --orange: #FF5C2B;
+  --red: #FF3D36;
+  --blue: #476BFF;
+  --green: #A6F061;
+  --lilac: #FF8CB8;
+  --cyan: #26CCDB;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  width: 1920px;
+  height: 1080px;
+  overflow: hidden;
+  background: #13110E;
+}
+body {
+  font-family: var(--font-body);
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: geometricPrecision;
+}
+#stage {
+  position: relative;
+  width: 1920px;
+  height: 1080px;
+  overflow: hidden;
+  background: #13110E;
+}
+.scene {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: var(--s-bg);
+  color: var(--s-ink);
+  visibility: hidden;
+  will-change: transform;
+}
+.scene[data-in="up"] { box-shadow: 0 -18px 0 #13110E; }
+.scene[data-in="right"] { box-shadow: -18px 0 0 #13110E; }
+.scene[data-in="left"] { box-shadow: 18px 0 0 #13110E; }
+
+.s-cream  { --s-bg: #F4EDDE; --s-ink: #13110E; --s-soft: rgba(19,17,14,.8); --s-border: #13110E; --s-shadow: #13110E; }
+.s-yellow { --s-bg: #FFD138; --s-ink: #13110E; --s-soft: rgba(19,17,14,.8); --s-border: #13110E; --s-shadow: #13110E; }
+.s-cyan   { --s-bg: #26CCDB; --s-ink: #13110E; --s-soft: rgba(19,17,14,.8); --s-border: #13110E; --s-shadow: #13110E; }
+.s-green  { --s-bg: #A6F061; --s-ink: #13110E; --s-soft: rgba(19,17,14,.8); --s-border: #13110E; --s-shadow: #13110E; }
+.s-lilac  { --s-bg: #FF8CB8; --s-ink: #13110E; --s-soft: rgba(19,17,14,.8); --s-border: #13110E; --s-shadow: #13110E; }
+.s-orange { --s-bg: #FF5C2B; --s-ink: #13110E; --s-soft: rgba(19,17,14,.8); --s-border: #13110E; --s-shadow: #13110E; }
+.s-dark   { --s-bg: #161B23; --s-ink: #EDEDE9; --s-soft: #B9BEC8; --s-border: #EDEDE9; --s-shadow: #000000; }
+
+.tag {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 18px;
+  border: 4px solid #13110E;
+  border-radius: 12px;
+  background: #FFFBF1;
+  color: #13110E;
+  box-shadow: 6px 6px 0 var(--s-shadow);
+  font-family: var(--font-label);
+  font-size: 23px;
+  line-height: 1;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  will-change: transform, opacity;
+}
+.dot {
+  display: block;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border: 3px solid #13110E;
+  border-radius: 50%;
+  background: var(--dot, #FF5C2B);
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 10px 16px;
+  border: 4px solid #13110E;
+  border-radius: 10px;
+  background: #FFFBF1;
+  color: #13110E;
+  box-shadow: 5px 5px 0 var(--s-shadow);
+  font-family: var(--font-label);
+  font-size: 22px;
+  line-height: 1;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  will-change: transform, opacity;
+}
+
+.chrome {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 200;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 32px 62px 0;
+  pointer-events: none;
+  will-change: opacity;
+}
+.chrome-logo {
+  display: inline-flex;
+  padding: 6px 10px 6px 8px;
+  border: 4px solid #13110E;
+  border-radius: 16px;
+  background: #FFFBF1;
+  box-shadow: 5px 5px 0 #13110E;
+}
+.chrome-logo img { display: block; height: 40px; width: auto; }
+.chrome-right { display: flex; gap: 12px; align-items: center; }
+.chrome-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 10px 15px;
+  border: 4px solid #13110E;
+  border-radius: 11px;
+  background: #FFFBF1;
+  color: #13110E;
+  box-shadow: 5px 5px 0 #13110E;
+  font-family: var(--font-label);
+  font-size: 20px;
+  line-height: 1;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+#ticker {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 300;
+  display: flex;
+  align-items: center;
+  height: 56px;
+  overflow: hidden;
+  background: #13110E;
+  color: #FFFBF1;
+  border-top: 4px solid #13110E;
+}
+#ticker-track {
+  display: flex;
+  white-space: nowrap;
+  font-family: var(--font-label);
+  font-size: 22px;
+  line-height: 1;
+  letter-spacing: .08em;
+  will-change: transform;
+}
+#ticker-track span { padding-right: 64px; }
+
+/* ---------- Intro ---------- */
+.intro-kicker { position: absolute; left: 96px; top: 170px; }
+.intro-h {
+  position: absolute;
+  left: 90px;
+  top: 236px;
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 204px;
+  line-height: .85;
+  letter-spacing: -.045em;
+}
+.intro-h .mask { padding-bottom: .06em; margin-bottom: -.06em; }
+.intro-h .line { display: block; }
+.intro-pulse {
+  position: absolute;
+  left: 1016px;
+  top: 594px;
+  padding: 2px 38px 18px;
+  border: 6px solid #13110E;
+  border-radius: 28px;
+  background: #FF5C2B;
+  color: #13110E;
+  box-shadow: 12px 12px 0 #13110E;
+  font-family: var(--font-display);
+  font-size: 174px;
+  line-height: .9;
+  letter-spacing: -.045em;
+  white-space: nowrap;
+  transform-origin: 50% 50%;
+  will-change: transform, opacity;
+}
+.intro-dek {
+  position: absolute;
+  left: 96px;
+  top: 800px;
+  width: 870px;
+  font-size: 30px;
+  line-height: 1.36;
+  color: rgba(19,17,14,.8);
+  will-change: transform, opacity;
+}
+.intro-chips {
+  position: absolute;
+  left: 96px;
+  top: 916px;
+  display: flex;
+  gap: 12px;
+}
+
+/* ---------- Shared scene pieces ---------- */
+.mask { display: block; overflow: hidden; padding-bottom: .06em; margin-bottom: -.06em; }
+.line { display: block; will-change: transform; }
+.copy-left, .copy-right {
+  position: absolute;
+  top: 184px;
+  z-index: 20;
+}
+.copy-left { left: 96px; width: 780px; }
+.copy-right { left: 1088px; width: 744px; }
+.feature-h {
+  margin-top: 24px;
+  font-family: var(--font-display);
+  font-weight: 400;
+  line-height: .86;
+  letter-spacing: -.04em;
+  color: var(--s-ink);
+}
+.body-copy {
+  margin-top: 24px;
+  max-width: 720px;
+  font-family: var(--font-body);
+  font-weight: 500;
+  font-size: 30px;
+  line-height: 1.38;
+  color: var(--s-soft);
+  will-change: transform, opacity;
+}
+.chips-row { display: flex; flex-wrap: wrap; gap: 13px; margin-top: 26px; }
+
+.sys-h   { font-size: 116px; }
+.gba-h   { font-size: 116px; }
+.quick-h { font-size: 98px; }
+.gt-h    { font-size: 96px; }
+.scr-h   { font-size: 110px; }
+.bat-h   { font-size: 112px; }
+.files-h { font-size: 106px; }
+
+.shot {
+  position: absolute;
+  z-index: 10;
+  overflow: hidden;
+  border: 8px solid var(--s-border);
+  border-radius: 28px;
+  background: #FFFBF1;
+  box-shadow: 16px 16px 0 var(--s-shadow);
+  transform-origin: 50% 50%;
+  will-change: transform, opacity;
+}
+.shot video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.shot-right { left: 930px; top: 190px; width: 900px; height: 680px; }
+.shot-left  { left: 90px;  top: 190px; width: 900px; height: 680px; }
+.plate {
+  position: absolute;
+  z-index: 5;
+  width: 900px;
+  height: 680px;
+  border: 6px solid #13110E;
+  border-radius: 30px;
+  box-shadow: 12px 12px 0 var(--s-shadow);
+  transform-origin: 50% 50%;
+  will-change: transform, opacity;
+}
+.flash {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  background: #FFFBF1;
+  opacity: 0;
+}
+
+.sticker {
+  position: absolute;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 156px;
+  height: 156px;
+  border: 6px solid #13110E;
+  border-radius: 50%;
+  background: var(--yellow);
+  color: #13110E;
+  box-shadow: 10px 10px 0 var(--s-shadow);
+  font-family: var(--font-display);
+  font-size: 48px;
+  line-height: .82;
+  text-align: center;
+  transform-origin: 50% 50%;
+  will-change: transform, opacity;
+}
+.sticker small {
+  margin-top: 9px;
+  font-family: var(--font-label);
+  font-size: 18px;
+  line-height: 1;
+  letter-spacing: .03em;
+}
+.sticker--num { font-size: 60px; }
+.sticker--num small { font-size: 16px; margin-top: 8px; }
+
+/* ---------- Game Tracker stats ---------- */
+.stat-row {
+  display: grid;
+  grid-template-columns: 1.16fr .74fr 1.02fr;
+  gap: 12px;
+  margin-top: 24px;
+}
+.stat-card {
+  padding: 12px 14px 13px;
+  border: 4px solid #13110E;
+  border-radius: 14px;
+  background: #FFFBF1;
+  color: #13110E;
+  box-shadow: 6px 6px 0 var(--s-shadow);
+  will-change: transform, opacity;
+}
+.stat-label {
+  display: block;
+  font-family: var(--font-label);
+  font-size: 14px;
+  line-height: 1;
+  letter-spacing: .06em;
+  color: rgba(19,17,14,.65);
+}
+.stat-card strong {
+  display: block;
+  margin-top: 8px;
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 35px;
+  line-height: .84;
+  letter-spacing: -.02em;
+  white-space: nowrap;
+}
+
+/* ---------- Toolbox grid ---------- */
+.grid-tag { position: absolute; left: 96px; top: 168px; }
+.grid-h {
+  position: absolute;
+  left: 92px;
+  top: 228px;
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 126px;
+  line-height: .86;
+  letter-spacing: -.04em;
+  color: var(--s-ink);
+}
+.grid-row {
+  position: absolute;
+  left: 96px;
+  right: 96px;
+  top: 584px;
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 20px;
+}
+.grid-card {
+  position: relative;
+  transform-origin: 50% 70%;
+  will-change: transform, opacity;
+}
+.grid-card img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border: 6px solid var(--s-border);
+  border-radius: 18px;
+  background: #FFFBF1;
+  box-shadow: 8px 8px 0 var(--s-shadow);
+}
+.grid-card span {
+  display: block;
+  margin-top: 17px;
+  font-family: var(--font-label);
+  font-size: 18px;
+  line-height: 1;
+  letter-spacing: .08em;
+  text-align: center;
+  color: var(--s-ink);
+  text-transform: uppercase;
+}
+.grid-note {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 900px;
+  text-align: center;
+  font-family: var(--font-label);
+  font-size: 22px;
+  line-height: 1;
+  letter-spacing: .09em;
+  color: var(--s-soft);
+  text-transform: uppercase;
+  will-change: transform, opacity;
+}
+
+/* ---------- End card ---------- */
+#end-kicker {
+  position: absolute;
+  top: 106px;
+  left: 0;
+  right: 0;
+  margin: 0 auto;
+  width: fit-content;
+}
+#end-logo {
+  position: absolute;
+  top: 182px;
+  left: 0;
+  right: 0;
+  margin: 0 auto;
+  width: 446px;
+  height: auto;
+  transform-origin: 50% 50%;
+  will-change: transform, opacity;
+}
+.end-h {
+  position: absolute;
+  top: 432px;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 158px;
+  line-height: .86;
+  letter-spacing: -.04em;
+  color: #13110E;
+}
+.end-h .line { text-align: center; }
+#end-copy {
+  position: absolute;
+  top: 742px;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: 29px;
+  line-height: 1.35;
+  color: rgba(19,17,14,.82);
+  will-change: transform, opacity;
+}
+#end-btns {
+  position: absolute;
+  top: 812px;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 24px;
+}
+.end-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 22px 34px;
+  border: 5px solid #13110E;
+  border-radius: 18px;
+  background: #FFFBF1;
+  color: #13110E;
+  box-shadow: 8px 8px 0 #13110E;
+  font-family: var(--font-bold);
+  font-size: 29px;
+  line-height: 1;
+  white-space: nowrap;
+  will-change: transform, opacity;
+}
+.end-btn--primary {
+  background: #13110E;
+  color: #FFFBF1;
+  box-shadow: 8px 8px 0 #FFFBF1;
+}
+.end-ver {
+  position: absolute;
+  left: 118px;
+  top: 292px;
+  background: #FF5C2B;
+  will-change: transform, opacity;
+}
+.end-feel {
+  position: absolute;
+  right: 108px;
+  top: 296px;
+  background: #FFFBF1;
+  will-change: transform, opacity;
+}
+</style>
+</head>
+<body>
+<div id="stage">
+
+  <!-- ============================== 00 INTRO ============================== -->
+  <section class="scene s-cream" id="sc-intro" data-start="0" data-end="3.0" data-in="none" data-label="00 / NBUI">
+    <div class="tag intro-kicker" id="in-kicker"><i class="dot" style="--dot:#FF5C2B"></i>NEO UI · POCKET LIBRARY</div>
+    <h1 class="intro-h">
+      <span class="mask"><span class="line" id="in-l1">A POCKET</span></span>
+      <span class="mask"><span class="line" id="in-l2">LIBRARY</span></span>
+      <span class="mask"><span class="line" id="in-l3">WITH A</span></span>
+    </h1>
+    <div class="intro-pulse" id="in-pulse">PULSE.</div>
+    <div class="sticker" id="in-sticker" style="left:1646px;top:152px;background:#FF3D36;color:#FFFBF1;">NEO<small>60 FPS</small></div>
+    <p class="intro-dek" id="in-dek">A fast, GPU-driven handheld emulation core in a bright, tactile interface. Cream paper, thick ink, springy 60 fps motion.</p>
+    <div class="intro-chips">
+      <span class="chip" id="in-c1" style="background:#FFD138;">60 FPS MOTION</span>
+      <span class="chip" id="in-c2" style="background:#26CCDB;">LIGHT + DARK</span>
+      <span class="chip" id="in-c3" style="background:#FF8CB8;">FLOATING 3D MEDIA</span>
+      <span class="chip" id="in-c4" style="background:#A6F061;">ON-DEVICE UPDATES</span>
+    </div>
+  </section>
+
+  <!-- ============================== 01 SYSTEMS ============================== -->
+  <section class="scene s-yellow" id="sc-sys" data-start="3.0" data-end="7.5" data-in="up" data-label="01 / SYSTEMS">
+    <div class="copy-left">
+      <div class="tag" id="sys-tag"><i class="dot" style="--dot:#FF5C2B"></i>01 / SYSTEMS</div>
+      <h2 class="feature-h sys-h">
+        <span class="mask"><span class="line" id="sys-l1">A LIBRARY</span></span>
+        <span class="mask"><span class="line" id="sys-l2">THAT</span></span>
+        <span class="mask"><span class="line" id="sys-l3">MOVES.</span></span>
+      </h2>
+      <p class="body-copy" id="sys-copy">Systems, collections, recents and tools in one confident list. Selected rows bounce and every console keeps its own personality.</p>
+      <div class="chips-row">
+        <span class="chip" id="sys-c1">SYSTEMS</span>
+        <span class="chip" id="sys-c2">RECENTS</span>
+        <span class="chip" id="sys-c3">COLLECTIONS</span>
+        <span class="chip" id="sys-c4">TOOLS</span>
+      </div>
+    </div>
+    <div class="shot shot-right" id="sys-shot"><video id="vid-sys" src="../assets/clips/home-scroll.mp4" muted playsinline preload="auto"></video></div>
+    <div class="sticker" id="sys-sticker" style="left:1714px;top:156px;background:#FF5C2B;">60<small>FPS</small></div>
+  </section>
+
+  <!-- ============================== 02 GBA ============================== -->
+  <section class="scene s-dark" id="sc-gba" data-start="7.5" data-end="12.5" data-in="right" data-label="02 / GAME BOY ADVANCE">
+    <div class="plate" id="gba-plate" style="left:116px;top:214px;background:#FFD138;"></div>
+    <div class="shot shot-left" id="gba-shot"><video id="vid-gba" src="../assets/clips/gba-scroll.mp4" muted playsinline preload="auto"></video></div>
+    <div class="sticker" id="gba-sticker" style="left:926px;top:152px;background:#FF8CB8;">3D<small>CARTS</small></div>
+    <div class="copy-right">
+      <div class="tag" id="gba-tag"><i class="dot" style="--dot:#FFD138"></i>02 / GAME BOY ADVANCE</div>
+      <h2 class="feature-h gba-h">
+        <span class="mask"><span class="line" id="gba-l1">FLOATING</span></span>
+        <span class="mask"><span class="line" id="gba-l2">3D MEDIA.</span></span>
+      </h2>
+      <p class="body-copy" id="gba-copy">Real support scans get extruded into cartridges and discs that float, sway and pop with every selection. Each console gets its own physical shape.</p>
+      <div class="chips-row">
+        <span class="chip" id="gba-c1">REAL SCANS</span>
+        <span class="chip" id="gba-c2">SPRING POP</span>
+        <span class="chip" id="gba-c3">60 FPS</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================== 03 QUICK MENU ============================== -->
+  <section class="scene s-cyan" id="sc-quick" data-start="12.5" data-end="17.0" data-in="left" data-label="03 / QUICK MENU">
+    <div class="copy-left">
+      <div class="tag" id="quick-tag"><i class="dot" style="--dot:#FF5C2B"></i>03 / QUICK MENU</div>
+      <h2 class="feature-h quick-h">
+        <span class="mask"><span class="line" id="quick-l1">ONE HOP.</span></span>
+        <span class="mask"><span class="line" id="quick-l2">EVERYTHING.</span></span>
+      </h2>
+      <p class="body-copy" id="quick-copy">Recents, Collections, Games and Tools up top. Settings, Pak Store, Wi-Fi, Bluetooth, Sleep, Reboot and Power below — all in one overlay.</p>
+      <div class="chips-row">
+        <span class="chip" id="quick-c1">4 TILES</span>
+        <span class="chip" id="quick-c2">7 ACTIONS</span>
+        <span class="chip" id="quick-c3">SPRING NAV</span>
+      </div>
+    </div>
+    <div class="shot shot-right" id="quick-shot"><video id="vid-quick" src="../assets/clips/quick-menu.mp4" muted playsinline preload="auto"></video></div>
+    <div class="sticker sticker--num" id="quick-sticker" style="left:1720px;top:152px;background:#FFD138;">7<small>ACTIONS</small></div>
+  </section>
+
+  <!-- ============================== 04 GAME TRACKER ============================== -->
+  <section class="scene s-green" id="sc-gt" data-start="17.0" data-end="21.5" data-in="up" data-label="04 / GAME TRACKER">
+    <div class="shot shot-left" id="gt-shot"><video id="vid-gt" src="../assets/clips/gametracker-tool.mp4" muted playsinline preload="auto"></video></div>
+    <div class="sticker sticker--num" id="gt-sticker" style="left:926px;top:152px;background:#FF5C2B;">257<small>SESSIONS</small></div>
+    <div class="copy-right">
+      <div class="tag" id="gt-tag"><i class="dot" style="--dot:#FF5C2B"></i>04 / GAME TRACKER</div>
+      <h2 class="feature-h gt-h">
+        <span class="mask"><span class="line" id="gt-l1">EVERY</span></span>
+        <span class="mask"><span class="line" id="gt-l2">SESSION,</span></span>
+        <span class="mask"><span class="line" id="gt-l3">REMEMBERED.</span></span>
+      </h2>
+      <p class="body-copy" id="gt-copy">Total playtime, games played, session counts and per-game averages, laid out in thumbnail rows you can skim at a glance.</p>
+      <div class="stat-row">
+        <div class="stat-card" id="gt-s1"><span class="stat-label">TOTAL TIME</span><strong>20h 47m</strong></div>
+        <div class="stat-card" id="gt-s2"><span class="stat-label">GAMES</span><strong id="gt-s2v">0</strong></div>
+        <div class="stat-card" id="gt-s3"><span class="stat-label">SESSIONS</span><strong id="gt-s3v">0</strong></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================== 05 SCRAPER ============================== -->
+  <section class="scene s-lilac" id="sc-scr" data-start="21.5" data-end="26.0" data-in="right" data-label="05 / SCRAPER">
+    <div class="copy-left">
+      <div class="tag" id="scr-tag"><i class="dot" style="--dot:#FFD138"></i>05 / SCRAPER</div>
+      <h2 class="feature-h scr-h">
+        <span class="mask"><span class="line" id="scr-l1">ARTWORK,</span></span>
+        <span class="mask"><span class="line" id="scr-l2">RETRIEVED.</span></span>
+      </h2>
+      <p class="body-copy" id="scr-copy">Finds artwork and metadata for cartridge and disc libraries, streams progress as it works, then wraps up with a clean summary.</p>
+      <div class="chips-row">
+        <span class="chip" id="scr-c1">STREAMED</span>
+        <span class="chip" id="scr-c2">MATCHED</span>
+        <span class="chip" id="scr-c3">SUMMARY</span>
+      </div>
+    </div>
+    <div class="shot shot-right" id="scr-shot">
+      <video id="vid-scr" src="../assets/clips/scraper.mp4" muted playsinline preload="auto"></video>
+      <div class="flash" id="scr-flash"></div>
+    </div>
+    <div class="sticker sticker--num" id="scr-sticker" style="left:1722px;top:152px;background:#FFD138;"><span id="scr-st-big">ART</span><small id="scr-st-small">SCRAPE</small></div>
+  </section>
+
+  <!-- ============================== 06 BATTERY ============================== -->
+  <section class="scene s-orange" id="sc-bat" data-start="26.0" data-end="30.5" data-in="left" data-label="06 / BATTERY">
+    <div class="shot shot-left" id="bat-shot"><video id="vid-bat" src="../assets/clips/battery-tool.mp4" muted playsinline preload="auto"></video></div>
+    <div class="sticker sticker--num" id="bat-sticker" style="left:926px;top:152px;background:#FFFBF1;">100<small>%</small></div>
+    <div class="copy-right">
+      <div class="tag" id="bat-tag"><i class="dot" style="--dot:#FFFBF1"></i>06 / BATTERY</div>
+      <h2 class="feature-h bat-h">
+        <span class="mask"><span class="line" id="bat-l1">KNOW YOUR</span></span>
+        <span class="mask"><span class="line" id="bat-l2">CHARGE.</span></span>
+      </h2>
+      <p class="body-copy" id="bat-copy">A clear usage graph with 4H / 8H / 16H zoom, charge prediction and session stats help you plan longer play.</p>
+      <div class="chips-row">
+        <span class="chip" id="bat-c1">USAGE GRAPH</span>
+        <span class="chip" id="bat-c2">CHARGE PREDICTION</span>
+        <span class="chip" id="bat-c3">4H / 8H / 16H</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================== 07 FILES ============================== -->
+  <section class="scene s-cream" id="sc-files" data-start="30.5" data-end="35.0" data-in="up" data-label="07 / FILES">
+    <div class="copy-left">
+      <div class="tag" id="files-tag"><i class="dot" style="--dot:#476BFF"></i>07 / FILES</div>
+      <h2 class="feature-h files-h">
+        <span class="mask"><span class="line" id="files-l1">YOUR CARD,</span></span>
+        <span class="mask"><span class="line" id="files-l2">TWO PANES.</span></span>
+      </h2>
+      <p class="body-copy" id="files-copy">A dual-pane browser with image previews, rename, copy/move, delete and an on-screen keyboard. Handy when you're away from a computer.</p>
+      <div class="chips-row">
+        <span class="chip" id="files-c1">DUAL PANE</span>
+        <span class="chip" id="files-c2">IMAGE PREVIEWS</span>
+        <span class="chip" id="files-c3">FILE ACTIONS</span>
+      </div>
+    </div>
+    <div class="plate" id="files-plate" style="left:952px;top:214px;background:#476BFF;"></div>
+    <div class="shot shot-right" id="files-shot"><video id="vid-files" src="../assets/clips/files-tool.mp4" muted playsinline preload="auto"></video></div>
+    <div class="sticker sticker--num" id="files-sticker" style="left:1722px;top:152px;background:#FFD138;">2<small>PANES</small></div>
+  </section>
+
+  <!-- ============================== 08 TOOLBOX GRID ============================== -->
+  <section class="scene s-dark" id="sc-grid" data-start="35.0" data-end="37.0" data-in="right" data-label="08 / TOOLBOX">
+    <div class="tag grid-tag" id="grid-tag"><i class="dot" style="--dot:#FFD138"></i>08 / BUILT-IN TOOLS</div>
+    <h2 class="grid-h">
+      <span class="mask"><span class="line" id="grid-l1">THE WHOLE TOOLBOX.</span></span>
+      <span class="mask"><span class="line" id="grid-l2" style="color:#FFD138;">ONE LANGUAGE.</span></span>
+    </h2>
+    <div class="grid-row">
+      <div class="grid-card" id="grid-c1"><img src="../assets/img/grid-led.jpg" alt=""><span>LED CONTROL</span></div>
+      <div class="grid-card" id="grid-c2"><img src="../assets/img/grid-input.jpg" alt=""><span>INPUT TESTER</span></div>
+      <div class="grid-card" id="grid-c3"><img src="../assets/img/grid-clock.jpg" alt=""><span>CLOCK</span></div>
+      <div class="grid-card" id="grid-c4"><img src="../assets/img/grid-pakstore.jpg" alt=""><span>PAK STORE</span></div>
+      <div class="grid-card" id="grid-c5"><img src="../assets/img/grid-settings.jpg" alt=""><span>SETTINGS</span></div>
+      <div class="grid-card" id="grid-c6"><img src="../assets/img/grid-tools.jpg" alt=""><span>EVERY TOOL</span></div>
+    </div>
+    <div class="grid-note" id="grid-note">ONE PAPER · ONE INK · ONE FEEL</div>
+  </section>
+
+  <!-- ============================== 09 END CARD ============================== -->
+  <section class="scene s-yellow" id="sc-end" data-start="37.0" data-end="41.5" data-in="up" data-label="09 / NBUI">
+    <div class="tag" id="end-kicker"><i class="dot" style="--dot:#FF5C2B"></i>NEO UI · POCKET LIBRARY</div>
+    <img id="end-logo" src="../assets/img/nbui-logo.png" alt="NBUI">
+    <h2 class="end-h">
+      <span class="mask"><span class="line" id="end-l1">READY TO FLIP</span></span>
+      <span class="mask"><span class="line" id="end-l2">THE SWITCH?</span></span>
+    </h2>
+    <p id="end-copy">Free, non-commercial community firmware for TrimUI Brick, Smart Pro &amp; Anbernic H700.</p>
+    <div id="end-btns">
+      <div class="end-btn end-btn--primary" id="end-b1">DOWNLOAD LATEST RELEASE <span>↗</span></div>
+      <div class="end-btn" id="end-b2">GITHUB.COM/RADTHER/NBUI</div>
+    </div>
+    <div class="chip end-ver" id="end-ver">LATEST RELEASE · 26.10</div>
+    <div class="chip end-feel" id="end-feel">ONE PAPER · ONE INK · ONE FEEL</div>
+    <div class="sticker" id="end-sticker" style="left:1610px;top:552px;background:#FF5C2B;">NEO<small>60 FPS</small></div>
+  </section>
+
+  <!-- ============================== CHROME ============================== -->
+  <div class="chrome" id="chrome">
+    <div class="chrome-logo"><img src="../assets/img/nbui-logo.png" alt="NBUI"></div>
+    <div class="chrome-right">
+      <div class="chrome-pill" id="scene-label">00 / NBUI</div>
+      <div class="chrome-pill">NEO UI · POCKET LIBRARY</div>
+    </div>
+  </div>
+  <div id="ticker">
+    <div id="ticker-track">
+      <span>NBUI · NEO UI FOR YOUR POCKET LIBRARY · 60 FPS MOTION · FLOATING 3D MEDIA · LIGHT + DARK · THE WHOLE TOOLBOX, ONE LANGUAGE · FREE COMMUNITY FIRMWARE ·&nbsp;</span>
+      <span>NBUI · NEO UI FOR YOUR POCKET LIBRARY · 60 FPS MOTION · FLOATING 3D MEDIA · LIGHT + DARK · THE WHOLE TOOLBOX, ONE LANGUAGE · FREE COMMUNITY FIRMWARE ·&nbsp;</span>
+      <span>NBUI · NEO UI FOR YOUR POCKET LIBRARY · 60 FPS MOTION · FLOATING 3D MEDIA · LIGHT + DARK · THE WHOLE TOOLBOX, ONE LANGUAGE · FREE COMMUNITY FIRMWARE ·&nbsp;</span>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const clamp01 = x => x < 0 ? 0 : x > 1 ? 1 : x;
+  const seg = (u, a, b) => clamp01((u - a) / (b - a));
+  const eOutCubic = p => 1 - Math.pow(1 - p, 3);
+  const eOutExpo = p => p >= 1 ? 1 : 1 - Math.pow(2, -10 * p);
+  const eOutBack = (p, s = 1.7) => {
+    if (p <= 0) return 0;
+    if (p >= 1) return 1;
+    return 1 + (s + 1) * Math.pow(p - 1, 3) + s * Math.pow(p - 1, 2);
+  };
+  const lerp = (a, b, p) => a + (b - a) * p;
+  const fmt = n => n.toFixed(2);
+
+  const scenes = Array.from(document.querySelectorAll('.scene')).map(el => ({
+    el,
+    start: parseFloat(el.dataset.start),
+    end: parseFloat(el.dataset.end),
+    mode: el.dataset.in,
+    label: el.dataset.label
+  }));
+  const DURATION = scenes[scenes.length - 1].end;
+  const FPS = 60;
+  const WIDTH = 1920;
+  const HEIGHT = 1080;
+  window.DURATION = DURATION;
+  window.FPS = FPS;
+  window.WIDTH = WIDTH;
+  window.HEIGHT = HEIGHT;
+
+  const videoIds = ['vid-sys', 'vid-gba', 'vid-quick', 'vid-gt', 'vid-scr', 'vid-bat', 'vid-files'];
+  const videos = videoIds.map($);
+  let tickerWidth = 0;
+
+  /* ---------- deterministic animation helpers ---------- */
+  function animTag(el, u, delay = 0.03) {
+    const p = eOutExpo(seg(u, delay, delay + 0.42));
+    el.style.opacity = u >= delay ? '1' : '0';
+    el.style.transform = `translate3d(0,${fmt((1 - p) * -55)}px,0) rotate(${fmt((1 - p) * -2)}deg)`;
+  }
+
+  function animLine(el, u, delay, dur = 0.56) {
+    const p = eOutExpo(seg(u, delay, delay + dur));
+    el.style.transform = `translate3d(0,${fmt((1 - p) * 125)}%,0) rotate(${fmt((1 - p) * 2.5)}deg)`;
+  }
+
+  function animFade(el, u, delay, dur = 0.46, dy = 34) {
+    const p = eOutCubic(seg(u, delay, delay + dur));
+    el.style.opacity = fmt(p);
+    el.style.transform = `translate3d(0,${fmt((1 - p) * dy)}px,0)`;
+  }
+
+  function animPop(el, u, delay, opt = {}) {
+    const dur = opt.dur ?? 0.42;
+    const p = seg(u, delay, delay + dur);
+    const e = eOutBack(p, opt.back ?? 1.8);
+    const fromS = opt.fromS ?? 0.58;
+    const fromRot = opt.fromRot ?? 0;
+    const fromX = opt.fromX ?? 0;
+    const fromY = opt.fromY ?? 42;
+    const finalRot = opt.finalRot ?? 0;
+    const drift = opt.drift ?? 0;
+    const phase = opt.phase ?? 0;
+    const t0 = Math.max(0, u - delay);
+    el.style.opacity = u > delay ? '1' : '0';
+    const x = (1 - e) * fromX + Math.sin(t0 * 1.3 + phase) * drift;
+    const y = (1 - e) * fromY + (opt.bob ? Math.sin(t0 * 2.2 + phase) * opt.bob * e : 0);
+    const rot = finalRot + (1 - e) * fromRot + (opt.bobRot ? Math.cos(t0 * 1.6 + phase) * opt.bobRot * e : 0);
+    const sc = lerp(fromS, 1, e);
+    el.style.transform = `translate3d(${fmt(x)}px,${fmt(y)}px,0) rotate(${fmt(rot)}deg) scale(${sc.toFixed(4)})`;
+  }
+
+  function animShot(el, u, side, baseRot, delay = 0.02, opt = {}) {
+    const dur = opt.dur ?? 0.62;
+    const p = seg(u, delay, delay + dur);
+    const e = eOutExpo(p);
+    const fromX = side === 'right' ? 340 : side === 'left' ? -340 : 0;
+    const spin = side === 'right' ? 8 : side === 'left' ? -8 : 0;
+    const t0 = Math.max(0, u - delay);
+    const phase = opt.phase ?? 0;
+    const x = (1 - e) * fromX + (opt.driftX ? Math.sin(t0 * 1.2 + phase) * opt.driftX : 0);
+    const y = (1 - e) * 62 + Math.sin(t0 * 1.4 + phase) * (opt.bob ?? 4) * e;
+    const rot = baseRot + (1 - e) * spin + Math.sin(t0 * 1.15 + phase) * 0.35 * e + (opt.extraRot ?? 0);
+    const sc = lerp(opt.fromS ?? 0.94, 1, e) * (opt.extraScale ?? 1);
+    el.style.opacity = u > delay ? '1' : '0';
+    el.style.transform = `translate3d(${fmt(x)}px,${fmt(y)}px,0) rotate(${fmt(rot)}deg) scale(${sc.toFixed(4)})`;
+  }
+
+  function animPlate(el, u, side, baseRot, delay = 0.0, opt = {}) {
+    const dur = opt.dur ?? 0.68;
+    const p = seg(u, delay, delay + dur);
+    const e = eOutExpo(p);
+    const fromX = side === 'right' ? 400 : side === 'left' ? -400 : 0;
+    const spin = side === 'right' ? 7 : side === 'left' ? -7 : 0;
+    const t0 = Math.max(0, u - delay);
+    const phase = opt.phase ?? 0;
+    const x = (1 - e) * fromX;
+    const y = (1 - e) * 74 + Math.sin(t0 * 1.2 + phase) * 3 * e;
+    const rot = baseRot + (1 - e) * spin + Math.sin(t0 * 0.95 + phase) * 0.25 * e;
+    el.style.opacity = u > delay ? '1' : '0';
+    el.style.transform = `translate3d(${fmt(x)}px,${fmt(y)}px,0) rotate(${fmt(rot)}deg) scale(${lerp(0.95, 1, e).toFixed(4)})`;
+  }
+
+  function animSticker(el, u, delay, finalRot, opt = {}) {
+    const dur = opt.dur ?? 0.46;
+    const p = seg(u, delay, delay + dur);
+    const e = eOutBack(p, opt.back ?? 2.0);
+    const t0 = Math.max(0, u - delay);
+    const phase = opt.phase ?? 0;
+    const bob = opt.bob ?? 5;
+    const x = (1 - e) * (opt.fromX ?? 0);
+    const y = (1 - e) * (opt.fromY ?? -48) + Math.sin(t0 * 2.2 + phase) * bob * e;
+    const rot = finalRot + (1 - e) * (opt.fromRot ?? -26) + Math.cos(t0 * 1.7 + phase) * 0.8 * e + (opt.extraRot ?? 0);
+    const sc = lerp(opt.fromS ?? 0.2, 1, e) * (opt.extraScale ?? 1);
+    el.style.opacity = u > delay ? '1' : '0';
+    el.style.transform = `translate3d(${fmt(x)}px,${fmt(y)}px,0) rotate(${fmt(rot)}deg) scale(${sc.toFixed(4)})`;
+  }
+
+  function animChips(ids, u, start, gap = 0.075) {
+    ids.forEach((id, i) => animPop($(id), u, start + i * gap, { fromS: 0.7, fromY: 28, dur: 0.34 }));
+  }
+
+  function seek(id, target, pending) {
+    const v = $(id);
+    if (!v) return;
+    const max = isFinite(v.duration) && v.duration > 0 ? v.duration - 0.04 : target;
+    target = Math.max(0, Math.min(target, max));
+    if (Math.abs(v.currentTime - target) < 0.0008) return;
+    pending.push(new Promise(resolve => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        v.removeEventListener('seeked', finish);
+        resolve();
+      };
+      const timer = setTimeout(finish, 900);
+      v.addEventListener('seeked', finish, { once: true });
+      try { v.currentTime = target; } catch (e) { finish(); }
+    }));
+  }
+
+  /* ---------- scene renderers ---------- */
+  function renderIntro(u, pending) {
+    animTag($('in-kicker'), u, 0.0);
+    animLine($('in-l1'), u, -0.06, 0.56);
+    animLine($('in-l2'), u, 0.06, 0.56);
+    animLine($('in-l3'), u, 0.16, 0.56);
+
+    const pulse = $('in-pulse');
+    const pp = seg(u, 0.40, 0.86);
+    const pe = eOutBack(pp, 2.1);
+    const settled = Math.max(0, u - 0.86);
+    pulse.style.opacity = u > 0.40 ? '1' : '0';
+    const px = (1 - pe) * 260;
+    const py = (1 - pe) * 50 + Math.sin(settled * 2.0) * 3 * eOutCubic(seg(u, 0.86, 1.2));
+    const pr = -2 + (1 - pe) * 9 + Math.sin(settled * 1.2) * 0.5 * eOutCubic(seg(u, 0.86, 1.2));
+    pulse.style.transform = `translate3d(${fmt(px)}px,${fmt(py)}px,0) rotate(${fmt(pr)}deg) scale(${lerp(0.4, 1, pe).toFixed(4)})`;
+
+    animSticker($('in-sticker'), u, 0.78, 9, { bob: 6, phase: 0.4, fromY: -74 });
+    animFade($('in-dek'), u, 0.62, 0.5, 30);
+    animChips(['in-c1', 'in-c2', 'in-c3', 'in-c4'], u, 0.84, 0.08);
+  }
+
+  function renderSys(u, pending) {
+    animTag($('sys-tag'), u, 0.04);
+    animLine($('sys-l1'), u, 0.07, 0.54);
+    animLine($('sys-l2'), u, 0.18, 0.54);
+    animLine($('sys-l3'), u, 0.29, 0.54);
+    animFade($('sys-copy'), u, 0.35, 0.46, 32);
+    animChips(['sys-c1', 'sys-c2', 'sys-c3', 'sys-c4'], u, 0.52, 0.07);
+    animShot($('sys-shot'), u, 'right', -1.4, 0.02, { phase: 0.5 });
+    animSticker($('sys-sticker'), u, 0.74, 7, { bob: 5, phase: 0.2 });
+    seek('vid-sys', 0.65 + u * 0.60, pending);
+  }
+
+  function renderGba(u, pending) {
+    animTag($('gba-tag'), u, 0.04);
+    animLine($('gba-l1'), u, 0.07, 0.54);
+    animLine($('gba-l2'), u, 0.18, 0.54);
+    animFade($('gba-copy'), u, 0.35, 0.46, 32);
+    animChips(['gba-c1', 'gba-c2', 'gba-c3'], u, 0.52, 0.07);
+    animPlate($('gba-plate'), u, 'left', 2.4, 0.0, { phase: 0.7 });
+    animShot($('gba-shot'), u, 'left', -1.2, 0.03, { phase: 1.1 });
+    animSticker($('gba-sticker'), u, 0.74, 8, { bob: 5, phase: 0.8 });
+    seek('vid-gba', 0.78 + u * 0.72, pending);
+  }
+
+  function renderQuick(u, pending) {
+    animTag($('quick-tag'), u, 0.04);
+    animLine($('quick-l1'), u, 0.07, 0.54);
+    animLine($('quick-l2'), u, 0.18, 0.54);
+    animFade($('quick-copy'), u, 0.35, 0.46, 32);
+    animChips(['quick-c1', 'quick-c2', 'quick-c3'], u, 0.52, 0.07);
+    animShot($('quick-shot'), u, 'right', 1.3, 0.02, { phase: 1.8 });
+    animSticker($('quick-sticker'), u, 0.74, -7, { bob: 5, phase: 0.4 });
+    seek('vid-quick', 0.70 + u * 0.74, pending);
+  }
+
+  function renderGt(u, pending) {
+    animTag($('gt-tag'), u, 0.04);
+    animLine($('gt-l1'), u, 0.07, 0.54);
+    animLine($('gt-l2'), u, 0.17, 0.54);
+    animLine($('gt-l3'), u, 0.27, 0.54);
+    animFade($('gt-copy'), u, 0.36, 0.46, 32);
+    animPop($('gt-s1'), u, 0.58, { fromS: 0.68, fromY: 48 });
+    animPop($('gt-s2'), u, 0.67, { fromS: 0.68, fromY: 48 });
+    animPop($('gt-s3'), u, 0.76, { fromS: 0.68, fromY: 48 });
+    const g2 = Math.round(19 * eOutCubic(seg(u, 0.67, 1.02)));
+    const g3 = Math.round(257 * eOutCubic(seg(u, 0.76, 1.28)));
+    $('gt-s2v').textContent = String(g2);
+    $('gt-s3v').textContent = String(g3);
+    animShot($('gt-shot'), u, 'left', 1.2, 0.02, { phase: 2.0 });
+    animSticker($('gt-sticker'), u, 0.74, 7, { bob: 5, phase: 0.5 });
+    seek('vid-gt', 1.55 + u * 0.55, pending);
+  }
+
+  function renderScr(u, pending) {
+    animTag($('scr-tag'), u, 0.04);
+    animLine($('scr-l1'), u, 0.07, 0.54);
+    animLine($('scr-l2'), u, 0.18, 0.54);
+    animFade($('scr-copy'), u, 0.35, 0.46, 32);
+    animChips(['scr-c1', 'scr-c2', 'scr-c3'], u, 0.52, 0.07);
+
+    const cut = 2.0;
+    const after = u >= cut;
+    const target = after ? 8.85 : 3.2 + u * 1.10;
+    seek('vid-scr', target, pending);
+
+    const flash = $('scr-flash');
+    const fl = 1 - Math.min(1, Math.abs(u - cut) / 0.05);
+    flash.style.opacity = fl > 0 ? fl.toFixed(3) : '0';
+
+    const bump = Math.sin(clamp01(1 - Math.abs(u - cut) / 0.18) * Math.PI / 2);
+    animShot($('scr-shot'), u, 'right', 1.2, 0.02, { phase: 0.3, extraScale: 1 + 0.035 * bump });
+    $('scr-st-big').textContent = after ? '3/3' : 'ART';
+    $('scr-st-small').textContent = after ? 'MATCHED' : 'SCRAPE';
+    const pop = 1 + (after ? Math.exp(-Math.pow((u - cut) / 0.07, 2)) * 0.24 : 0);
+    animSticker($('scr-sticker'), u, 0.74, 8, { bob: 5, phase: 0.6, extraScale: pop });
+  }
+
+  function renderBat(u, pending) {
+    animTag($('bat-tag'), u, 0.04);
+    animLine($('bat-l1'), u, 0.07, 0.54);
+    animLine($('bat-l2'), u, 0.18, 0.54);
+    animFade($('bat-copy'), u, 0.35, 0.46, 32);
+    animChips(['bat-c1', 'bat-c2', 'bat-c3'], u, 0.52, 0.07);
+    animShot($('bat-shot'), u, 'left', -1.3, 0.02, { phase: 2.6 });
+    animSticker($('bat-sticker'), u, 0.74, -8, { bob: 5, phase: 1.0 });
+    seek('vid-bat', 1.55 + u * 0.47, pending);
+  }
+
+  function renderFiles(u, pending) {
+    animTag($('files-tag'), u, 0.04);
+    animLine($('files-l1'), u, 0.07, 0.54);
+    animLine($('files-l2'), u, 0.18, 0.54);
+    animFade($('files-copy'), u, 0.35, 0.46, 32);
+    animChips(['files-c1', 'files-c2', 'files-c3'], u, 0.52, 0.07);
+    animPlate($('files-plate'), u, 'right', 2.2, 0.0, { phase: 1.4 });
+    animShot($('files-shot'), u, 'right', -1.2, 0.03, { phase: 2.2 });
+    animSticker($('files-sticker'), u, 0.74, 8, { bob: 5, phase: 0.9 });
+    seek('vid-files', 2.65 + u * 0.58, pending);
+  }
+
+  function renderGrid(u, pending) {
+    animTag($('grid-tag'), u, 0.0);
+    animLine($('grid-l1'), u, 0.02, 0.36);
+    animLine($('grid-l2'), u, 0.07, 0.36);
+    const rots = [-2, 1.5, -1.5, 2, -1, 1.8];
+    for (let i = 0; i < 6; i++) {
+      const el = $('grid-c' + (i + 1));
+      const delay = 0.10 + i * 0.045;
+      const p = seg(u, delay, delay + 0.34);
+      const e = eOutBack(p, 1.7);
+      const t0 = Math.max(0, u - delay);
+      const r = rots[i];
+      el.style.opacity = u > delay ? '1' : '0';
+      const y = (1 - e) * 230 + Math.sin(t0 * 1.3 + i) * 3 * e;
+      const rot = r + (1 - e) * (r > 0 ? -12 : 12) + Math.sin(t0 * 1.2 + i) * 0.6 * e;
+      const sc = lerp(0.72, 1, e) * (1 + 0.02 * seg(u, 0.58, 1.0));
+      el.style.transform = `translate3d(0,${fmt(y)}px,0) rotate(${fmt(rot)}deg) scale(${sc.toFixed(4)})`;
+    }
+    animFade($('grid-note'), u, 0.44, 0.34, 20);
+  }
+
+  function renderEnd(u, pending) {
+    animTag($('end-kicker'), u, 0.03);
+    const logo = $('end-logo');
+    const lp = seg(u, 0.04, 0.52);
+    const le = eOutBack(lp, 1.6);
+    const l0 = Math.max(0, u - 0.52);
+    logo.style.opacity = u > 0.04 ? '1' : '0';
+    logo.style.transform = `translate3d(0,${fmt((1 - le) * -90)}px,0) rotate(${fmt((1 - le) * -6 + Math.sin(l0 * 1.1) * 0.5)}deg) scale(${lerp(0.55, 1, le).toFixed(4)})`;
+
+    animLine($('end-l1'), u, 0.16, 0.54);
+    animLine($('end-l2'), u, 0.27, 0.54);
+    animFade($('end-copy'), u, 0.55, 0.46, 28);
+    animPop($('end-b1'), u, 0.70, { fromS: 0.78, fromY: 36, fromRot: 2, dur: 0.38 });
+    animPop($('end-b2'), u, 0.80, { fromS: 0.78, fromY: 36, fromRot: -2, dur: 0.38 });
+    animPop($('end-ver'), u, 0.86, { fromS: 0.6, fromY: -22, fromRot: 14, finalRot: -6, dur: 0.34 });
+    animPop($('end-feel'), u, 0.92, { fromS: 0.6, fromY: -22, fromRot: -12, finalRot: 4, dur: 0.34 });
+    animSticker($('end-sticker'), u, 0.78, 10, { bob: 5, phase: 0.7 });
+  }
+
+  const renderers = [renderIntro, renderSys, renderGba, renderQuick, renderGt, renderScr, renderBat, renderFiles, renderGrid, renderEnd];
+
+  function wrapperTransform(mode, e) {
+    const k = 1 - e;
+    if (mode === 'up') return `translate3d(0,${fmt(k * 1080)}px,0)`;
+    if (mode === 'right') return `translate3d(${fmt(k * 1920)}px,0,0)`;
+    if (mode === 'left') return `translate3d(${fmt(k * -1920)}px,0,0)`;
+    return 'translate3d(0,0,0)';
+  }
+
+  async function renderFrame(t) {
+    t = Math.max(0, Math.min(t, DURATION - 1e-6));
+    let idx = 0;
+    for (let i = 0; i < scenes.length; i++) if (t >= scenes[i].start) idx = i;
+    const s = scenes[idx];
+    const u = t - s.start;
+    const pending = [];
+
+    for (let i = 0; i < scenes.length; i++) {
+      const sc = scenes[i];
+      const el = sc.el;
+      if (i === idx) {
+        el.style.visibility = 'visible';
+        el.style.zIndex = String(100 + i);
+        if (sc.start === 0) {
+          el.style.transform = 'translate3d(0,0,0)';
+        } else {
+          const p = eOutExpo(seg(t, sc.start, sc.start + 0.46));
+          el.style.transform = wrapperTransform(sc.mode, p);
+        }
+      } else if (i === idx - 1 && t < sc.end + 0.46) {
+        el.style.visibility = 'visible';
+        el.style.zIndex = String(100 + i);
+        const p = eOutCubic(seg(t, sc.end, sc.end + 0.46));
+        el.style.transform = `translate3d(0,${fmt(-26 * p)}px,0) rotate(${fmt(-0.6 * p)}deg) scale(${(1 - 0.055 * p).toFixed(4)})`;
+      } else {
+        el.style.visibility = 'hidden';
+      }
+    }
+
+    renderers[idx](u, pending);
+
+    const chrome = $('chrome');
+    if (idx === scenes.length - 1) {
+      chrome.style.opacity = (1 - eOutCubic(seg(u, 0.0, 0.28))).toFixed(3);
+    } else {
+      chrome.style.opacity = '1';
+    }
+    $('scene-label').textContent = s.label;
+    if (tickerWidth > 0) {
+      const shift = (t * 145) % tickerWidth;
+      $('ticker-track').style.transform = `translate3d(${fmt(-shift)}px,0,0)`;
+    }
+
+    if (pending.length) await Promise.all(pending);
+  }
+
+  window.renderFrame = renderFrame;
+
+  async function prepare() {
+    if (document.fonts && document.fonts.ready) await document.fonts.ready;
+    await Promise.all(Array.from(document.images).map(img => {
+      if (img.complete) return Promise.resolve();
+      return new Promise(res => {
+        img.addEventListener('load', res, { once: true });
+        img.addEventListener('error', res, { once: true });
+      });
+    }));
+    await Promise.all(videos.map(v => new Promise(res => {
+      let done = false;
+      const finish = () => { if (done) return; done = true; v.removeEventListener('loadeddata', finish); v.removeEventListener('error', finish); res(); };
+      v.muted = true;
+      v.playsInline = true;
+      if (v.readyState >= 2) return res();
+      v.addEventListener('loadeddata', finish);
+      v.addEventListener('error', finish);
+      try { v.load(); } catch (e) {}
+      setTimeout(finish, 5000);
+    })));
+    const span = document.querySelector('#ticker-track span');
+    tickerWidth = span.getBoundingClientRect().width;
+    await renderFrame(0);
+    return true;
+  }
+
+  window.__promoReady = prepare();
+  const capture = new URLSearchParams(location.search).has('capture');
+  if (!capture) {
+    window.__promoReady.then(() => {
+      const start = performance.now();
+      const loop = () => {
+        const t = ((performance.now() - start) / 1000) % DURATION;
+        renderFrame(t);
+        requestAnimationFrame(loop);
+      };
+      requestAnimationFrame(loop);
+    });
+  }
+})();
+</script>
+</body>
+</html>
