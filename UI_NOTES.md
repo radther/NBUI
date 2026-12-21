@@ -292,6 +292,11 @@ configured as a Brick simulator for screenshots and demo capture:
   launcher loop, re-launching NextUI after tools/emulators return so tool
   navigation can be recorded in the simulator. `scripts/ui-shot-vm.sh` exports
   `DEVICE=brick`; its `gba` state accounts for the populated root list.
+- `scripts/record-ui-clips-vm.sh [clip|all]` records the 5-10 second simulator
+  clips into `screenshots/neo/clips/` with ffmpeg x11grab and xdotool input.
+  The `scraper` clip expects working ScreenScraper credentials and an empty
+  Game Boy Color `.media` cache temporarily; restore the fixture credentials
+  and cache afterwards (device credentials must never be committed).
 
 ## Device build / deploy
 
