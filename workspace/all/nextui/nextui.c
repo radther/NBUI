@@ -4055,7 +4055,9 @@ int main (int argc, char *argv[]) {
 					quick_origin_depth = stack->count;
 					snprintf(quick_origin_path, sizeof(quick_origin_path), "%s", top->path);
 				}
-				if (top->entries->count > 0) readyResume(top->entries->items[top->selected]);
+				total = top->entries->count;
+				selected = top->selected;
+				if (total > 0) readyResume(top->entries->items[top->selected]);
 				dirty = 1;
 			}
 			else if (PAD_justPressed(BTN_RIGHT)) {
