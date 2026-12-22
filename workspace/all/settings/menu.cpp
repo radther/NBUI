@@ -462,9 +462,12 @@ InputReactionHint MenuList::handleInput(int &dirty, int &quit)
     ReadLock r(itemLock);
     NEO_List_sync(&nav);
     AbstractMenuItem *cur = items.at(nav.selected);
+    bool delegated = cur->isDeferred();
     InputReactionHint handled = cur->handleInput(dirty);
     int nav_changed = 0;
-    if (handled != ResetAllItems && handled != Exit)
+    // A deferred item routes input to its submenu, which drives its own list.
+    // Do not also move this parent list with the same key press.
+    if (!delegated && handled != ResetAllItems && handled != Exit)
         nav_changed = NEO_List_poll(&nav, nullptr);
     if (nav_changed)
         dirty = 1;
