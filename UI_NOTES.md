@@ -572,8 +572,10 @@ Voices are original TapLive patches synthesized at runtime:
 - `FEEDBACK_SOUND_VOLUME_BRIGHTNESS`: A3 "Space, high" with 20% variation.
   `PAD_applyUIFeedback` detects volume or brightness changes on every button
   poll, so it plays across the launcher, tools, paks and emulators.
-- `FEEDBACK_SOUND_FORWARD`: B1 followed immediately by B2, no variation.
-- `FEEDBACK_SOUND_BACK`: C2 followed immediately by C1, no variation.
+- `FEEDBACK_SOUND_FORWARD`: B1 followed by B2 with 120 ms between note starts,
+  no variation.
+- `FEEDBACK_SOUND_BACK`: C2 followed by C1 with 120 ms between note starts, no
+  variation.
   Forward/back are applied generically at the end of `PAD_poll` whenever UI
   feedback is enabled (default for UI apps). Minarch disables A/B UI feedback
   for core gameplay and re-enables it only while its pause/options menus are

@@ -12,8 +12,8 @@
 typedef enum {
 	FEEDBACK_SOUND_NAVIGATION = 0,         // TapLive A1
 	FEEDBACK_SOUND_VOLUME_BRIGHTNESS = 1,  // TapLive A3
-	FEEDBACK_SOUND_FORWARD = 2,            // TapLive B1 -> B2
-	FEEDBACK_SOUND_BACK = 3,               // TapLive C2 -> C1
+	FEEDBACK_SOUND_FORWARD = 2,            // TapLive B1 -> B2, 120 ms apart
+	FEEDBACK_SOUND_BACK = 3,               // TapLive C2 -> C1, 120 ms apart
 	FEEDBACK_SOUND_COUNT
 } FeedbackSoundId;
 

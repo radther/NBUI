@@ -18,6 +18,9 @@
 
 #define FEEDBACK_RATE 44100
 #define FEEDBACK_MAX_FRAMES 882
+#define FEEDBACK_SEQUENCE_SPACING_MS 120
+#define FEEDBACK_SEQUENCE_SPACING_FRAMES (FEEDBACK_RATE * FEEDBACK_SEQUENCE_SPACING_MS / 1000)
+#define FEEDBACK_SEQUENCE_MAX_FRAMES 8192
 // Larger than the look-ahead window so scheduled sounds can sit ahead of the
 // current callback write position without colliding.
 #define FEEDBACK_RING_FRAMES 16384
@@ -204,11 +207,13 @@ static int feedback_synth_play_key(FeedbackSynth* s, int key, int variation, dou
 	return feedback_render_key(s, key, cents, force, width, v);
 }
 
-static int feedback_append_key(FeedbackSynth* s, int key, int16_t* out, int used, int cap) {
+static int feedback_place_key(FeedbackSynth* s, int key, int16_t* out,
+		int offset, int cap) {
 	int n = feedback_synth_play_key(s, key, 0, 0);
-	if (used + n > cap) n = cap - used;
-	if (n > 0) memcpy(out + used, s->pcm, (size_t)n * sizeof(int16_t));
-	return used + n;
+	if (offset < 0) offset = 0;
+	if (offset + n > cap) n = cap - offset;
+	if (n > 0) memcpy(out + offset, s->pcm, (size_t)n * sizeof(int16_t));
+	return n;
 }
 
 static int feedback_synth_sound(FeedbackSynth* s, FeedbackSoundId sound,
@@ -226,12 +231,16 @@ static int feedback_synth_sound(FeedbackSynth* s, FeedbackSoundId sound,
 		return n;
 	}
 	if (sound == FEEDBACK_SOUND_FORWARD) {
-		int used = feedback_append_key(s, 3, out, 0, cap); // B1
-		return feedback_append_key(s, 4, out, used, cap);  // B2
+		memset(out, 0, (size_t)cap * sizeof(int16_t));
+		feedback_place_key(s, 3, out, 0, cap); // B1
+		int second = feedback_place_key(s, 4, out, FEEDBACK_SEQUENCE_SPACING_FRAMES, cap);
+		return FEEDBACK_SEQUENCE_SPACING_FRAMES + second; // B2
 	}
 	if (sound == FEEDBACK_SOUND_BACK) {
-		int used = feedback_append_key(s, 7, out, 0, cap); // C2
-		return feedback_append_key(s, 6, out, used, cap);  // C1
+		memset(out, 0, (size_t)cap * sizeof(int16_t));
+		feedback_place_key(s, 7, out, 0, cap); // C2
+		int second = feedback_place_key(s, 6, out, FEEDBACK_SEQUENCE_SPACING_FRAMES, cap);
+		return FEEDBACK_SEQUENCE_SPACING_FRAMES + second; // C1
 	}
 	return 0;
 }
@@ -552,10 +561,10 @@ void FeedbackAudioEngine_play(FeedbackSoundId sound, int variationPercent) {
 	// The event timestamp is taken before rendering so synthesis time does not
 	// become part of the spacing between successive feedback sounds.
 	uint64_t now_ns = feedback_now_ns();
-	int16_t source[FEEDBACK_MAX_FRAMES * 2];
+	int16_t source[FEEDBACK_SEQUENCE_MAX_FRAMES];
 	int frames = feedback_synth_sound(&feedback_engine.synth, sound,
 		variationPercent, source, (int)(sizeof(source) / sizeof(source[0])));
-	int16_t rendered[2048];
+	int16_t rendered[FEEDBACK_SEQUENCE_MAX_FRAMES];
 	int rendered_frames = 0;
 	int external = 0;
 	int out_rate = FEEDBACK_RATE;
