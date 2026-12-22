@@ -505,6 +505,7 @@ void PLAT_pollInput(void) {
 	int lid_open;
 	if (lid.has_lid && PLAT_lidChanged(&lid_open) && !lid_open)
 		PWR_requestSleep();
+	PAD_applyUIFeedback();
 }
 
 void PLAT_updateInput(const SDL_Event *event) {

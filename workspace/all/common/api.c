@@ -3490,6 +3490,35 @@ FALLBACK_IMPLEMENTATION int PLAT_lidChanged(int *state) { return 0; }
 
 PAD_Context pad;
 static int pad_quit_requested = 0;
+static int pad_ui_feedback = 1;
+
+void PAD_setUIFeedback(int enabled)
+{
+	pad_ui_feedback = enabled ? 1 : 0;
+}
+
+void PAD_applyUIFeedback(void)
+{
+	static int last_volume = -1;
+	static int last_brightness = -1;
+
+	if (InitializedSettings())
+	{
+		int volume = GetVolume();
+		int brightness = GetBrightness();
+		if (last_volume >= 0 && (volume != last_volume || brightness != last_brightness))
+			FeedbackAudioEngine_play(FEEDBACK_SOUND_VOLUME_BRIGHTNESS, FEEDBACK_VOLUME_VARIATION);
+		last_volume = volume;
+		last_brightness = brightness;
+	}
+
+	if (!pad_ui_feedback)
+		return;
+	if (pad.just_pressed & BTN_A)
+		FeedbackAudioEngine_play(FEEDBACK_SOUND_FORWARD, FEEDBACK_SEQUENCE_VARIATION);
+	else if (pad.just_pressed & BTN_B)
+		FeedbackAudioEngine_play(FEEDBACK_SOUND_BACK, FEEDBACK_SEQUENCE_VARIATION);
+}
 
 void PAD_requestQuit(void)
 {
@@ -4004,6 +4033,7 @@ FALLBACK_IMPLEMENTATION void PLAT_pollInput(void)
 
 	if (lid.has_lid && PLAT_lidChanged(NULL))
 		pad.just_released |= BTN_SLEEP;
+	PAD_applyUIFeedback();
 }
 FALLBACK_IMPLEMENTATION int PLAT_shouldWake(void)
 {
@@ -4346,7 +4376,6 @@ void PWR_update(int *_dirty, int *_show_setting, PWR_callback_t before_sleep, PW
 	static uint32_t was_muted = -1;
 	if (was_muted == -1 && InitializedSettings())
 		was_muted = GetMute();
-
 	static int was_charging = -1;
 	if (was_charging == -1) was_charging = SDL_AtomicGet(&pwr.is_charging);
 

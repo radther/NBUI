@@ -458,6 +458,7 @@ int main(int argc, char* argv[]) {
 	SDL_Surface* screen = GFX_init(MODE_MAIN);
 	GFX_setClearColor(NEO_color(NEO_BG));
 	PAD_init();
+	PAD_setUIFeedback(0); // button tester must stay silent while checking inputs
 	PWR_init();
 
 	hw.has_L2 = (BUTTON_L2!=BUTTON_NA || CODE_L2!=CODE_NA || JOY_L2!=JOY_NA || AXIS_L2!=AXIS_NA);

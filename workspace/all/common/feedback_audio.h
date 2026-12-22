@@ -10,12 +10,17 @@
 // and playback. Call play from the main UI thread.
 
 typedef enum {
-	FEEDBACK_SOUND_NAVIGATION = 0,
+	FEEDBACK_SOUND_NAVIGATION = 0,         // TapLive A1
+	FEEDBACK_SOUND_VOLUME_BRIGHTNESS = 1,  // TapLive A3
+	FEEDBACK_SOUND_FORWARD = 2,            // TapLive B1 -> B2
+	FEEDBACK_SOUND_BACK = 3,               // TapLive C2 -> C1
 	FEEDBACK_SOUND_COUNT
 } FeedbackSoundId;
 
-// TapLive A1 ("Space, low") with 20% variation for list navigation.
+// List navigation and volume/brightness use the same 20% variation.
 #define FEEDBACK_NAVIGATION_VARIATION 20
+#define FEEDBACK_VOLUME_VARIATION 20
+#define FEEDBACK_SEQUENCE_VARIATION 0
 
 // Open the audio device ahead of the first sound (optional; play lazily opens
 // it too). Safe to call repeatedly.
@@ -43,6 +48,7 @@ void FeedbackAudioEngine_mix(int16_t* interleaved_stereo, int frame_count);
 
 // Play a named feedback sound. variationPercent is 0..100 and controls how much
 // this trigger may drift in pitch, level, envelope and contact noise (clamped).
+// Forward/back are fixed two-tap sequences and ignore variation.
 void FeedbackAudioEngine_play(FeedbackSoundId sound, int variationPercent);
 
 #endif

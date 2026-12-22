@@ -173,6 +173,7 @@ int main(int argc , char* argv[]) {
 	PLAT_initNotificationTexture();
 
 	PAD_init();
+	PAD_setUIFeedback(0); // core gameplay A/B input stays silent
 	DEVICE_WIDTH = screen->w;
 	DEVICE_HEIGHT = screen->h;
 	DEVICE_PITCH = screen->pitch;

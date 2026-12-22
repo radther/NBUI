@@ -561,9 +561,20 @@ sleep. When an app already owns an SDL audio callback (minarch's game audio),
 feedback into that stream instead of opening a second device; minarch's pause
 and options lists therefore play the same navigation feedback as the launcher.
 
-The first (and currently only) voice is `FEEDBACK_SOUND_NAVIGATION`: the TapLive
-A1 "Space, low" patch with 20% variation for list scrolling. The shared
-`NEO_list_move_selection` helper asks the engine to play it whenever the cursor
-actually moves, so NextUI's game list, Quick Menu and Game Switcher, Settings
-menus, Files, Game Tracker, Pak Store, Scraper and Led Control all play it on
-every move, including held-button repeats.
+Voices are original TapLive patches synthesized at runtime:
+
+- `FEEDBACK_SOUND_NAVIGATION`: A1 "Space, low" with 20% variation. The shared
+  `NEO_list_move_selection` helper asks the engine to play it whenever the
+  cursor actually moves, so NextUI's game list, Quick Menu and Game Switcher,
+  Settings menus, Files, Game Tracker, Pak Store, Scraper, Led Control and the
+  in-game pause/options lists all play it on every move, including held-button
+  repeats.
+- `FEEDBACK_SOUND_VOLUME_BRIGHTNESS`: A3 "Space, high" with 20% variation.
+  `PAD_applyUIFeedback` detects volume or brightness changes on every button
+  poll, so it plays across the launcher, tools, paks and emulators.
+- `FEEDBACK_SOUND_FORWARD`: B1 followed immediately by B2, no variation.
+- `FEEDBACK_SOUND_BACK`: C2 followed immediately by C1, no variation.
+  Forward/back are applied generically at the end of `PAD_poll` whenever UI
+  feedback is enabled (default for UI apps). Minarch disables A/B UI feedback
+  for core gameplay and re-enables it only while its pause/options menus are
+  open; the Input tester also stays silent.

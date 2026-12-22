@@ -552,6 +552,13 @@ extern PAD_Context pad;
 
 void PAD_setAnalog(int neg, int pos, int value, int repeat_at); // internal
 
+// Shared UI feedback applied at the end of PAD_poll: volume/brightness changes
+// always play the setting sound; when UI forward/back feedback is enabled (the
+// default), A/B presses also play the shared forward/back sequences. Gameplay
+// (minarch core input) disables A/B feedback and re-enables it in menus.
+void PAD_setUIFeedback(int enabled);
+void PAD_applyUIFeedback(void);
+
 void PAD_reset(void);
 int PAD_anyJustPressed(void);
 int PAD_anyPressed(void);

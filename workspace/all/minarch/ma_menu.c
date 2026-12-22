@@ -1744,6 +1744,7 @@ static SDL_Rect Menu_findGameRect(SDL_Surface* surface) {
 }
 
 void Menu_loop(void) {
+	PAD_setUIFeedback(1);
 
 	int cw, ch;
 	unsigned char* pixels = GFX_GL_screenCapture(&cw, &ch);
@@ -2084,6 +2085,7 @@ void Menu_loop(void) {
 
 	SDL_FreeSurface(backing);
 	PWR_disableAutosleep();
+	PAD_setUIFeedback(0);
 }
 
 void Menu_setCoreVersionDesc(const char* version) {

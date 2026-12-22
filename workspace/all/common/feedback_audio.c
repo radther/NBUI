@@ -32,11 +32,24 @@
 
 static const double feedback_pi = 3.14159265358979323846;
 
-// Touch 0 seed for A1 from TapLive's seeds.h.
-static const uint32_t feedback_a1_seed[18] = {
-	0xb98fb66cu, 0xffaa02d8u, 0x9f11ca7du, 0x26f4a513u, 0x12d9aa53u, 0x262914b5u,
-	0x3a2ee0bau, 0xe3202d87u, 0x6eb8187eu, 0xfa24d294u, 0x594a3cc4u, 0xac5ca053u,
-	0xc7a581b8u, 0x89c077a2u, 0x15eb3ddeu, 0xec9603f0u, 0x31354130u, 0x00000033u
+// Touch 0 seeds for the Space (A), Letter (B) and Delete (C) rows from
+// TapLive's seeds.h.
+static const uint32_t feedback_row_seeds[3][18] = {
+	{
+		0xb98fb66cu, 0xffaa02d8u, 0x9f11ca7du, 0x26f4a513u, 0x12d9aa53u, 0x262914b5u,
+		0x3a2ee0bau, 0xe3202d87u, 0x6eb8187eu, 0xfa24d294u, 0x594a3cc4u, 0xac5ca053u,
+		0xc7a581b8u, 0x89c077a2u, 0x15eb3ddeu, 0xec9603f0u, 0x31354130u, 0x00000033u
+	},
+	{
+		0x0e547a79u, 0x355bffefu, 0x7c8f87f7u, 0xb1311d8eu, 0xc55cc4a8u, 0x54655d87u,
+		0x389d20fcu, 0x5a8af8f2u, 0xe2f7b204u, 0x532f78a2u, 0x9701e12au, 0x06b465ccu,
+		0x95d05ae5u, 0xfead60e2u, 0x278e5504u, 0x54680d74u, 0x31354230u, 0x00000033u
+	},
+	{
+		0xd89aea69u, 0xfb20bba5u, 0xc8d0c7f3u, 0x419f0980u, 0x5439e912u, 0xa49dfcdbu,
+		0x49607a19u, 0x4fe5b97au, 0xc607fc78u, 0x66b543a1u, 0x889b6a9fu, 0x2b8187a2u,
+		0x2f355444u, 0xb11b2f2fu, 0xd5ec25b0u, 0x6a89cc5au, 0x31354330u, 0x00000033u
+	}
 };
 
 // MT19937 for the faint contact noise of the original patch.
@@ -114,14 +127,17 @@ static double feedback_sq(double x) {
 	return x * x;
 }
 
-static int feedback_render_a1(FeedbackSynth* s, double cents, double force,
+static int feedback_render_key(FeedbackSynth* s, int key, double cents, double force,
 		double width, double variation) {
-	const int frames = FEEDBACK_MAX_FRAMES;
-	const double base = 1335.0;
-	const double gain = 1.0;
-	const double step = -4.0;
-	double ratio = pow(2, (step + cents / 100) / 12);
-	double phase = 2 * feedback_pi * base / 1000;
+	static const int base[] = {1335, 1790, 722};
+	static const int frames[] = {882, 309, 706};
+	static const double gain[] = {1, .84, 1.22};
+	static const double steps[] = {-4, 0, 3};
+	int row = key / 3;
+	if (row < 0 || row > 2) return 0;
+	int key_frames = frames[row];
+	double ratio = pow(2, (steps[key % 3] + cents / 100) / 12);
+	double phase = 2 * feedback_pi * base[row] / 1000;
 	double scale = pow(ratio, .55) / width;
 	double* out = s->scratch;
 	double low = 0;
@@ -129,49 +145,95 @@ static int feedback_render_a1(FeedbackSynth* s, double cents, double force,
 	s->cents = cents;
 
 	FeedbackNoise noise;
-	feedback_init_noise(&noise, feedback_a1_seed);
+	feedback_init_noise(&noise, feedback_row_seeds[row]);
 	double jitter = -.04 + .08 * feedback_unit(&noise);
 	if (variation > 0)
 		jitter += .09 * variation * feedback_random_signed(s);
 
-	for (int i = 0; i < frames; i++) {
+	for (int i = 0; i < key_frames; i++) {
 		double ms = 1000. * i / FEEDBACK_RATE;
 		double t = ms * scale;
 		double p = phase * ms * ratio;
-		double edge = (1 - exp(-t / .26)) * exp(-feedback_sq(t / 2.32));
-		double core = sin(p + .13 * sin(p) * exp(-t / .9)) + .27 * sin(.71 * p + .44);
-		double ring = .063 * sin(.74 * p) + .046 * sin(1.24 * p + .9);
-		double x = edge * (core + .074 * sin(2.32 * p)) + ring * exp(-t / 6.5);
+		double x;
+		if (row == 0) {
+			double edge = (1 - exp(-t / .26)) * exp(-feedback_sq(t / 2.32));
+			double core = sin(p + .13 * sin(p) * exp(-t / .9)) + .27 * sin(.71 * p + .44);
+			double ring = .063 * sin(.74 * p) + .046 * sin(1.24 * p + .9);
+			x = edge * (core + .074 * sin(2.32 * p)) + ring * exp(-t / 6.5);
+		}
+		else if (row == 1) {
+			double env = (1 - exp(-t / .14)) * exp(-t / 1.57);
+			x = (sin(p + .18 * (1 - exp(-t / .5))) + .145 * sin(1.27 * p) +
+				.06 * sin(.81 * p)) * env;
+			x *= fmax(0, fmin(1, (4.52 - t) / 1.6));
+		}
+		else {
+			double env = exp(-feedback_sq((t - 3.25) / 2.14));
+			x = sin(p + .02 * sin(2 * p)) * env + .025 * sin(p * 1.055) * exp(-t / 7);
+		}
 		low += .26 * (2 * feedback_unit(&noise) - 1 - low);
 		x = tanh((1 + jitter) * x + .008 * low * exp(-t / 2));
-		out[i] = x * feedback_sq(fmin(1, fmin(ms / .24, (frames - 1 - i) / (.21 * frames))));
+		out[i] = x * feedback_sq(fmin(1, fmin(ms / .24,
+			(key_frames - 1 - i) / (.21 * key_frames))));
 		sum += out[i];
 	}
 
-	double avg = sum * 2 / (frames - 1);
+	double avg = sum * 2 / (key_frames - 1);
 	double peak = 0;
 	double energy = 0;
-	for (int i = 0; i < frames; i++) {
-		out[i] -= avg * feedback_sq(sin(feedback_pi * i / (frames - 1)));
+	for (int i = 0; i < key_frames; i++) {
+		out[i] -= avg * feedback_sq(sin(feedback_pi * i / (key_frames - 1)));
 		peak = fmax(peak, fabs(out[i]));
 		energy += feedback_sq(out[i]);
 	}
-	double volume = force * fmin(.35 / peak, 1.72 * gain / sqrt(energy));
-	for (int i = 0; i < frames; i++)
+	double volume = force * fmin(.35 / peak, 1.72 * gain[row] / sqrt(energy));
+	for (int i = 0; i < key_frames; i++)
 		s->pcm[i] = (int16_t)round(out[i] * volume * 32767);
-	return frames;
+	return key_frames;
 }
 
-static int feedback_synth_play(FeedbackSynth* s, int variation, double base_cents) {
+static int feedback_synth_play_key(FeedbackSynth* s, int key, int variation, double base_cents) {
 	if (variation < 0) variation = 0;
 	if (variation > 100) variation = 100;
 	if (!variation)
-		return feedback_render_a1(s, base_cents, 1, 1, 0);
+		return feedback_render_key(s, key, base_cents, 1, 1, 0);
 	double v = variation * .01;
 	double cents = base_cents + 200 * v * feedback_random_signed(s);
 	double force = 1 + .115 * v * feedback_random_signed(s);
 	double width = 1 + .17 * v * feedback_random_signed(s);
-	return feedback_render_a1(s, cents, force, width, v);
+	return feedback_render_key(s, key, cents, force, width, v);
+}
+
+static int feedback_append_key(FeedbackSynth* s, int key, int16_t* out, int used, int cap) {
+	int n = feedback_synth_play_key(s, key, 0, 0);
+	if (used + n > cap) n = cap - used;
+	if (n > 0) memcpy(out + used, s->pcm, (size_t)n * sizeof(int16_t));
+	return used + n;
+}
+
+static int feedback_synth_sound(FeedbackSynth* s, FeedbackSoundId sound,
+		int variation, int16_t* out, int cap) {
+	if (sound == FEEDBACK_SOUND_NAVIGATION) {
+		int n = feedback_synth_play_key(s, 0, variation, 0); // A1
+		if (n > cap) n = cap;
+		memcpy(out, s->pcm, (size_t)n * sizeof(int16_t));
+		return n;
+	}
+	if (sound == FEEDBACK_SOUND_VOLUME_BRIGHTNESS) {
+		int n = feedback_synth_play_key(s, 2, variation, 0); // A3
+		if (n > cap) n = cap;
+		memcpy(out, s->pcm, (size_t)n * sizeof(int16_t));
+		return n;
+	}
+	if (sound == FEEDBACK_SOUND_FORWARD) {
+		int used = feedback_append_key(s, 3, out, 0, cap); // B1
+		return feedback_append_key(s, 4, out, used, cap);  // B2
+	}
+	if (sound == FEEDBACK_SOUND_BACK) {
+		int used = feedback_append_key(s, 7, out, 0, cap); // C2
+		return feedback_append_key(s, 6, out, used, cap);  // C1
+	}
+	return 0;
 }
 
 typedef struct {
@@ -483,14 +545,16 @@ static void feedback_schedule_locked(const int16_t* pcm, int frames, uint64_t no
 }
 
 void FeedbackAudioEngine_play(FeedbackSoundId sound, int variationPercent) {
-	if (sound != FEEDBACK_SOUND_NAVIGATION)
+	if ((int)sound < 0 || sound >= FEEDBACK_SOUND_COUNT)
 		return;
 
 	// Render outside the audio lock so the callback never stalls on synthesis.
 	// The event timestamp is taken before rendering so synthesis time does not
 	// become part of the spacing between successive feedback sounds.
 	uint64_t now_ns = feedback_now_ns();
-	int frames = feedback_synth_play(&feedback_engine.synth, variationPercent, 0);
+	int16_t source[FEEDBACK_MAX_FRAMES * 2];
+	int frames = feedback_synth_sound(&feedback_engine.synth, sound,
+		variationPercent, source, (int)(sizeof(source) / sizeof(source[0])));
 	int16_t rendered[2048];
 	int rendered_frames = 0;
 	int external = 0;
@@ -500,7 +564,7 @@ void FeedbackAudioEngine_play(FeedbackSoundId sound, int variationPercent) {
 	out_rate = feedback_engine.rate;
 	pthread_mutex_unlock(&feedback_lock);
 	if (external) {
-		rendered_frames = feedback_resample(feedback_engine.synth.pcm, frames, out_rate,
+		rendered_frames = feedback_resample(source, frames, out_rate,
 			rendered, (int)(sizeof(rendered) / sizeof(rendered[0])));
 	}
 	else {
@@ -511,7 +575,7 @@ void FeedbackAudioEngine_play(FeedbackSoundId sound, int variationPercent) {
 		if (!ready)
 			return;
 		rendered_frames = frames;
-		memcpy(rendered, feedback_engine.synth.pcm, (size_t)frames * sizeof(int16_t));
+		memcpy(rendered, source, (size_t)frames * sizeof(int16_t));
 	}
 
 	pthread_mutex_lock(&feedback_lock);
