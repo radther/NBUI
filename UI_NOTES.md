@@ -589,6 +589,14 @@ All chirps (menu, boot, power down, sleep, wake) are fixed sequences with 0%
 variation. Their times are start-to-start spacing, matching the sequencer's
 gap model.
 
+`Settings → System → UI feedback sounds` (default On, persisted as
+`uiFeedbackSounds` in `minuisettings.txt`) is the single master switch. The
+engine checks `CFG_getUIFeedbackSounds()` at its root: when off, `play` and
+`playAndWait` return before synthesis or device work, private audio init is
+skipped, and both the private callback and external mixer output silence while
+discarding pending samples. Boot, power, sleep, wake and button feedback all go
+through the same gate, so no caller can bypass the setting.
+
 `PAD_applyUIFeedback` runs at the end of `PAD_poll`. Volume/brightness changes
 always play the high click. The Menu button chirp also plays while gameplay UI
 button feedback is disabled. When UI feedback is enabled (default for UI apps

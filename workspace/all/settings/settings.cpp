@@ -753,6 +753,10 @@ int main(int argc, char *argv[])
             { return CFG_getHaptics(); }, [](const std::any &value)
             { CFG_setHaptics(std::any_cast<bool>(value)); },
             []() { CFG_setHaptics(CFG_DEFAULT_HAPTICS);}},
+            new MenuItem{ListItemType::Generic, "UI feedback sounds", "Enable or disable synthesized UI feedback sounds", {false, true}, on_off, []() -> std::any
+            { return CFG_getUIFeedbackSounds(); }, [](const std::any &value)
+            { CFG_setUIFeedbackSounds(std::any_cast<bool>(value)); },
+            []() { CFG_setUIFeedbackSounds(CFG_DEFAULT_UIFEEDBACKSOUNDS);}},
             new MenuItem{ListItemType::Generic, "Default view", "The initial view to show on boot",
             {(int)SCREEN_GAMELIST, (int)SCREEN_GAMESWITCHER, (int)SCREEN_QUICKMENU},
             {"Content List","Game Switcher","Quick Menu"},

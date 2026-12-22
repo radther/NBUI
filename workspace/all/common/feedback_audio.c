@@ -9,6 +9,7 @@
 #include <time.h>
 
 #include "sdl.h"
+#include "config.h"
 
 // Feedback voices are the original TapLive keyboard patches A1-D3, synthesized
 // at 44.1 kHz at runtime with no sample files. Variation follows TapLive's
@@ -359,6 +360,14 @@ typedef struct {
 static FeedbackAudioState feedback_engine = { .rate = FEEDBACK_RATE };
 static pthread_mutex_t feedback_lock = PTHREAD_MUTEX_INITIALIZER;
 
+// Master switch. Every entry point checks this so no caller can bypass the
+// Settings toggle. When disabled, sounds are never synthesized or scheduled,
+// and both the private callback and external mixer actively discard pending
+// samples instead of emitting them.
+static int feedback_output_enabled(void) {
+	return CFG_getUIFeedbackSounds() ? 1 : 0;
+}
+
 static uint64_t feedback_now_ns(void) {
 	struct timespec ts;
 	clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -412,13 +421,19 @@ static void feedback_callback(void* userdata, Uint8* stream, int bytes) {
 	(void)userdata;
 	int16_t* out = (int16_t*)stream;
 	int frames = bytes / 4;
+	int enabled = feedback_output_enabled();
 	pthread_mutex_lock(&feedback_lock);
 	uint64_t index = feedback_engine.produced;
 	for (int i = 0; i < frames; i++) {
 		int x = feedback_engine.mix[index & FEEDBACK_RING_MASK];
 		feedback_engine.mix[index & FEEDBACK_RING_MASK] = 0;
 		index++;
-		int16_t sample = (int16_t)(x > 32767 ? 32767 : x < -32768 ? -32768 : x);
+		int16_t sample = 0;
+		if (enabled) {
+			if (x > 32767) x = 32767;
+			else if (x < -32768) x = -32768;
+			sample = (int16_t)x;
+		}
 		*out++ = sample;
 		*out++ = sample;
 	}
@@ -452,6 +467,8 @@ void FeedbackAudioEngine_quit(void) {
 }
 
 void FeedbackAudioEngine_init(void) {
+	if (!feedback_output_enabled())
+		return;
 	pthread_mutex_lock(&feedback_lock);
 	int skip = feedback_engine.initialized || feedback_engine.failed || feedback_engine.external;
 	pthread_mutex_unlock(&feedback_lock);
@@ -578,6 +595,7 @@ void FeedbackAudioEngine_clearExternalOutput(void) {
 
 void FeedbackAudioEngine_mix(int16_t* interleaved_stereo, int frame_count) {
 	if (!interleaved_stereo || frame_count <= 0) return;
+	int enabled = feedback_output_enabled();
 	pthread_mutex_lock(&feedback_lock);
 	if (!feedback_engine.external) {
 		pthread_mutex_unlock(&feedback_lock);
@@ -588,7 +606,7 @@ void FeedbackAudioEngine_mix(int16_t* interleaved_stereo, int frame_count) {
 		int x = feedback_engine.mix[index & FEEDBACK_RING_MASK];
 		feedback_engine.mix[index & FEEDBACK_RING_MASK] = 0;
 		index++;
-		if (x) {
+		if (enabled && x) {
 			int left = interleaved_stereo[i * 2] + x;
 			int right = interleaved_stereo[i * 2 + 1] + x;
 			if (left > 32767) left = 32767;
@@ -647,6 +665,8 @@ static void feedback_schedule_locked(const int16_t* pcm, int frames, uint64_t no
 static int feedback_play_internal(FeedbackSoundId sound, int variationPercent,
 		int* duration_ms) {
 	if (duration_ms) *duration_ms = 0;
+	if (!feedback_output_enabled())
+		return 0;
 	if ((int)sound < 0 || sound >= FEEDBACK_SOUND_COUNT)
 		return 0;
 

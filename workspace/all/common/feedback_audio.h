@@ -56,7 +56,8 @@ void FeedbackAudioEngine_mix(int16_t* interleaved_stereo, int frame_count);
 // this trigger may drift in pitch, level, envelope and contact noise (clamped).
 // Multi-note sounds use start-to-start spacing in milliseconds; positive and
 // negative are two-note sequences 100 ms apart; menu, boot, power down, sleep
-// and wake are deterministic chirp sequences (no variation).
+// and wake are deterministic chirp sequences (no variation). All feedback is
+// gated by the Settings "UI feedback sounds" option at the engine root.
 void FeedbackAudioEngine_play(FeedbackSoundId sound, int variationPercent);
 
 // Play a named sound and wait for it to finish, including a short drain margin.

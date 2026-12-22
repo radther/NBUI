@@ -79,6 +79,7 @@ void CFG_defaults(NextUISettings *cfg)
         .keepAwakeWhenUSB = CFG_DEFAULT_KEEPAWAKEWHENUSB,
 
         .haptics = CFG_DEFAULT_HAPTICS,
+        .uiFeedbackSounds = CFG_DEFAULT_UIFEEDBACKSOUNDS,
         .romsUseFolderBackground = CFG_DEFAULT_ROMSUSEFOLDERBACKGROUND,
         .saveFormat = CFG_DEFAULT_SAVEFORMAT,
         .stateFormat = CFG_DEFAULT_STATEFORMAT,
@@ -331,6 +332,11 @@ void CFG_init(FontLoad_callback_t cb, ColorSet_callback_t ccb)
             if (sscanf(line, "haptics=%i", &temp_value) == 1)
             {
                 CFG_setHaptics((bool)temp_value);
+                continue;
+            }
+            if (sscanf(line, "uiFeedbackSounds=%i", &temp_value) == 1)
+            {
+                CFG_setUIFeedbackSounds((bool)temp_value);
                 continue;
             }
             if (sscanf(line, "romfolderbg=%i", &temp_value) == 1)
@@ -963,6 +969,17 @@ void CFG_setHaptics(bool enable)
     CFG_sync();
 }
 
+bool CFG_getUIFeedbackSounds(void)
+{
+    return settings.uiFeedbackSounds;
+}
+
+void CFG_setUIFeedbackSounds(bool enable)
+{
+    settings.uiFeedbackSounds = enable;
+    CFG_sync();
+}
+
 int CFG_getSaveFormat(void)
 {
     return settings.saveFormat;
@@ -1513,6 +1530,10 @@ void CFG_get(const char *key, char *value)
     {
         sprintf(value, "%i", CFG_getGameSwitcherScaling());
     }
+    else if (strcmp(key, "uiFeedbackSounds") == 0)
+    {
+        sprintf(value, "%i", (int)CFG_getUIFeedbackSounds());
+    }
     else if (strcmp(key, "romfolderbg") == 0)
     {
         sprintf(value, "%i", CFG_getRomsUseFolderBackground());
@@ -1728,6 +1749,7 @@ void CFG_sync(void)
     fprintf(file, "keepAwakeWhenUSB=%i\n", settings.keepAwakeWhenUSB);
     fprintf(file, "switcherscale=%i\n", settings.gameSwitcherScaling);
     fprintf(file, "haptics=%i\n", settings.haptics);
+    fprintf(file, "uiFeedbackSounds=%i\n", settings.uiFeedbackSounds);
     fprintf(file, "romfolderbg=%i\n", settings.romsUseFolderBackground);
     fprintf(file, "saveFormat=%i\n", settings.saveFormat);
     fprintf(file, "stateFormat=%i\n", settings.stateFormat);
@@ -1804,6 +1826,7 @@ void CFG_print(void)
     printf("\t\"keepAwakeWhenUSB\": %i,\n", settings.keepAwakeWhenUSB);
     printf("\t\"switcherscale\": %i,\n", settings.gameSwitcherScaling);
     printf("\t\"haptics\": %i,\n", settings.haptics);
+    printf("\t\"uiFeedbackSounds\": %i,\n", settings.uiFeedbackSounds);
     printf("\t\"romfolderbg\": %i,\n", settings.romsUseFolderBackground);
     printf("\t\"saveFormat\": %i,\n", settings.saveFormat);
     printf("\t\"stateFormat\": %i,\n", settings.stateFormat);
