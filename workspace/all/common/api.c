@@ -2873,22 +2873,26 @@ static void SND_audioCallback(void *userdata, uint8_t *stream, int len)
 		LOG_error("Calling callback without audio device\n");
 
 	int16_t *out = (int16_t *)stream;
-	len /= (sizeof(int16_t) * 2);
+	int16_t *out_base = out;
+	int total_frames = len / (sizeof(int16_t) * 2);
+	int remaining = total_frames;
 
 	pthread_mutex_lock(&audio_mutex);
-	while (snd.frame_out != snd.frame_in && len > 0)
+	while (snd.frame_out != snd.frame_in && remaining > 0)
 	{
 		*out++ = snd.buffer[snd.frame_out].left;
 		*out++ = snd.buffer[snd.frame_out].right;
 		snd.frame_out += 1;
-		len -= 1;
+		remaining -= 1;
 		if (snd.frame_out >= snd.frame_count)
 			snd.frame_out = 0;
 	}
 	pthread_mutex_unlock(&audio_mutex);
 
-	if (len > 0)
-		memset(out, 0, len * (sizeof(int16_t) * 2));
+	if (remaining > 0)
+		memset(out, 0, remaining * (sizeof(int16_t) * 2));
+
+	FeedbackAudioEngine_mix(out_base, total_frames);
 }
 static void SND_resizeBuffer(void)
 { // plat_sound_resize_buffer
@@ -3419,6 +3423,7 @@ void SND_init(double sample_rate, double frame_rate)
 	SND_pauseAudio(true);
 	LOG_info("sample rate: %i (req) %i (rec) [samples %i]\n", snd.sample_rate_in, snd.sample_rate_out, SAMPLES);
 	snd.initialized = 1;
+	FeedbackAudioEngine_useExternalOutput(snd.sample_rate_out, (unsigned int)snd.device_id);
 
 }
 
@@ -3430,6 +3435,7 @@ void SND_quit(void)
 		return;
 	}
 
+	FeedbackAudioEngine_clearExternalOutput();
 	SND_pauseAudio(true);
 
 #if defined(USE_SDL2)

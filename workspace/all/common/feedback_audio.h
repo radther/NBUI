@@ -1,10 +1,13 @@
 #ifndef __FEEDBACK_AUDIO_H__
 #define __FEEDBACK_AUDIO_H__
 
+#include <stdint.h>
+
 // FeedbackAudioEngine plays short, deterministic synth voices for UI feedback.
-// It owns its own SDL audio device and is safe to call from the main UI thread.
-// Callers name the feedback sound they want; the engine handles synthesis,
-// variation and playback.
+// It normally owns its own SDL audio device; apps that already have an audio
+// output callback (eg. minarch gaming audio) can attach that instead. Callers
+// name the feedback sound they want; the engine handles synthesis, variation
+// and playback. Call play from the main UI thread.
 
 typedef enum {
 	FEEDBACK_SOUND_NAVIGATION = 0,
@@ -25,6 +28,18 @@ void FeedbackAudioEngine_quit(void);
 // screen is off.
 void FeedbackAudioEngine_suspend(void);
 void FeedbackAudioEngine_resume(void);
+
+// Route feedback sounds into an existing SDL audio callback instead of opening
+// a private device. sample_rate is the callback's output rate; device_id is
+// unpaused on demand so menu sounds are audible even if game audio stopped.
+void FeedbackAudioEngine_useExternalOutput(int sample_rate, unsigned int device_id);
+
+// Detach from the external output callback (eg. before closing its device).
+void FeedbackAudioEngine_clearExternalOutput(void);
+
+// Mix pending feedback samples into an interleaved stereo S16 buffer. Call
+// once per external output callback with the same frame count as the device.
+void FeedbackAudioEngine_mix(int16_t* interleaved_stereo, int frame_count);
 
 // Play a named feedback sound. variationPercent is 0..100 and controls how much
 // this trigger may drift in pitch, level, envelope and contact noise (clamped).

@@ -402,40 +402,6 @@ static int Neo_status_header(SDL_Surface* dst, const char* kicker, const char* t
 	return ow;
 }
 
-static void Neo_menu_row(SDL_Surface* dst, SDL_Rect r, const char* label, const char* value, bool selected, int text_alpha) {
-	int border = NEO_border_width();
-	int shadow = NEO_shadow_offset();
-	int pad = SCALE1(12);
-	if (selected) NEO_card(dst, r, NEO_color(NEO_ROLE_SELECT), border, shadow);
-
-	TTF_Font* label_font = selected ? font.neoBold : font.neo;
-	int value_w = 0;
-	char value_fit[256];
-	value_fit[0] = '\0';
-	if (value && value[0]) {
-		int max_value_w = r.w - pad * 2 - SCALE1(80);
-		if (max_value_w < SCALE1(40)) max_value_w = SCALE1(40);
-		value_w = MIN(NEO_text_width(font.neoSmall, value) + SCALE1(6), max_value_w);
-		NEO_fit_text(font.neoSmall, value, value_fit, sizeof(value_fit), value_w);
-	}
-	int label_w = r.w - pad * 2 - value_w;
-	if (label_w < SCALE1(40)) label_w = SCALE1(40);
-
-	char fitted[256];
-	NEO_fit_text(label_font, label, fitted, sizeof(fitted), label_w);
-	uint32_t label_color = NEO_color(selected ? NEO_ACCENT_INK : NEO_INK);
-	uint32_t value_color = NEO_color(selected ? NEO_ACCENT_INK : NEO_INK_SOFT);
-	NEO_text_alpha(dst, label_font, fitted, r.x + pad,
-		r.y + (r.h - TTF_FontHeight(label_font)) / 2, label_w, label_color, -1, text_alpha);
-
-	if (value_w) {
-		NEO_text_alpha(dst, font.neoSmall, value_fit,
-			r.x + r.w - pad - value_w,
-			r.y + (r.h - TTF_FontHeight(font.neoSmall)) / 2,
-			value_w, value_color, 1, text_alpha);
-	}
-}
-
 static void Neo_center_text(SDL_Surface* dst, TTF_Font* f, const char* text, int y, uint32_t color) {
 	int w = NEO_text_width(f, text);
 	NEO_text(dst, f, text, (dst->w - w) / 2, y, w, color, 0);
@@ -1263,18 +1229,16 @@ int Menu_options(MenuList* list) {
 			break;
 		}
 		if (PAD_justRepeated(BTN_UP)) {
-			selected -= 1;
-			if (selected<0)
-				selected = count - 1;
-			Menu_motion_begin(0, -1);
-			dirty = 1;
+			if (NEO_list_move_selection(&selected, count, -1, 1)) {
+				Menu_motion_begin(0, -1);
+				dirty = 1;
+			}
 		}
 		else if (PAD_justRepeated(BTN_DOWN)) {
-			selected += 1;
-			if (selected>=count)
-				selected = 0;
-			Menu_motion_begin(0, 1);
-			dirty = 1;
+			if (NEO_list_move_selection(&selected, count, 1, 1)) {
+				Menu_motion_begin(0, 1);
+				dirty = 1;
+			}
 		}
 		else {
 			MenuItem* item = &items[selected];
@@ -1406,9 +1370,10 @@ int Menu_options(MenuList* list) {
 						if (item->desc) desc = item->desc;
 						continue;
 					}
-					Neo_menu_row(target,
+					NEO_list_row(target,
 						(SDL_Rect){list_x, NEO_LIST_TOP + j * row_h, list_w, row_h},
-						item->name, Menu_option_value(item, false, await_input), false, 255);
+						item->name, Menu_option_value(item, false, await_input),
+						NEO_ROW_NORMAL);
 				}
 
 				if (!desc && list->desc) desc = list->desc;
@@ -1424,11 +1389,11 @@ int Menu_options(MenuList* list) {
 
 			int dx = 0, dy = 0;
 			Menu_motion_offset(&dx, &dy);
-			int alpha = (int)(Menu_motion_text_mix() * 255.0f + 0.5f);
 			MenuItem* selected_item = &items[selected];
-			Neo_menu_row(screen,
+			NEO_list_row(screen,
 				(SDL_Rect){list_x + dx, NEO_LIST_TOP + selected_row * row_h + dy, list_w, row_h},
-				selected_item->name, Menu_option_value(selected_item, true, await_input), true, alpha);
+				selected_item->name, Menu_option_value(selected_item, true, await_input),
+				NEO_ROW_SELECTED);
 
 			Menu_present(screen);
 			redraw = Menu_motion_active();
@@ -1850,6 +1815,9 @@ void Menu_loop(void) {
 	int ignore_menu = 0;
 	int menu_start = 0;
 	SDL_Surface* chrome = NULL;
+	int max_visible = (screen->h - NEO_LIST_TOP - NEO_HINT_H - SCALE1(PADDING) - SCALE1(24)) / NEO_ROW_H;
+	if (max_visible < 3) max_visible = 3;
+	int start = 0;
 
 	//set vid.blit to null for menu drawing no need for blitrender drawing
 	GFX_clearShaders();
@@ -1866,16 +1834,16 @@ void Menu_loop(void) {
 		}
 		
 		if (PAD_justRepeated(BTN_UP)) {
-			selected -= 1;
-			if (selected<0) selected += MENU_ITEM_COUNT;
-			Menu_motion_begin(0, -1);
-			dirty = 1;
+			if (NEO_list_move_selection(&selected, MENU_ITEM_COUNT, -1, 1)) {
+				Menu_motion_begin(0, -1);
+				dirty = 1;
+			}
 		}
 		else if (PAD_justRepeated(BTN_DOWN)) {
-			selected += 1;
-			if (selected>=MENU_ITEM_COUNT) selected -= MENU_ITEM_COUNT;
-			Menu_motion_begin(0, 1);
-			dirty = 1;
+			if (NEO_list_move_selection(&selected, MENU_ITEM_COUNT, 1, 1)) {
+				Menu_motion_begin(0, 1);
+				dirty = 1;
+			}
 		}
 		else if (PAD_justRepeated(BTN_LEFT)) {
 			if (menu.total_discs>1 && selected==ITEM_CONT) {
@@ -1985,6 +1953,14 @@ void Menu_loop(void) {
 
 		PWR_update(&dirty, &show_setting, Menu_beforeSleep, Menu_afterSleep);
 
+		int previous_start = start;
+		max_visible = (screen->h - NEO_LIST_TOP - NEO_HINT_H - SCALE1(PADDING) - SCALE1(24)) / NEO_ROW_H;
+		if (max_visible < 3) max_visible = 3;
+		start = NEO_list_scroll_start(selected, start, MENU_ITEM_COUNT, max_visible);
+		if (start != previous_start) dirty = 1;
+		int end = MIN(start + max_visible, MENU_ITEM_COUNT);
+		int selected_row = selected - start;
+
 		int list_x = SCALE1(PADDING);
 		int list_w = screen->w - SCALE1(PADDING * 2);
 		int row_h = NEO_ROW_H;
@@ -2019,12 +1995,13 @@ void Menu_loop(void) {
 					Neo_slot_preview(target, (SDL_Rect){preview_x, preview_y, preview_w, preview_card_h});
 				}
 
-				for (int i = 0; i < MENU_ITEM_COUNT; i++) {
+				for (int i = start; i < end; i++) {
 					if (i == selected) continue;
 					const char* value = NULL;
-					Neo_menu_row(target,
-						(SDL_Rect){list_x, NEO_LIST_TOP + i * row_h, list_w, row_h},
-						menu.items[i], value, false, 255);
+					if (i == ITEM_CONT && menu.total_discs > 1) value = disc_name;
+					NEO_list_row(target,
+						(SDL_Rect){list_x, NEO_LIST_TOP + (i - start) * row_h, list_w, row_h},
+						menu.items[i], value, NEO_ROW_NORMAL);
 				}
 				dirty = 0;
 			}
@@ -2033,12 +2010,11 @@ void Menu_loop(void) {
 
 			int dx = 0, dy = 0;
 			Menu_motion_offset(&dx, &dy);
-			int alpha = (int)(Menu_motion_text_mix() * 255.0f + 0.5f);
 			const char* value = NULL;
 			if (selected == ITEM_CONT && menu.total_discs > 1) value = disc_name;
-			Neo_menu_row(screen,
-				(SDL_Rect){list_x + dx, NEO_LIST_TOP + selected * row_h + dy, list_w, row_h},
-				menu.items[selected], value, true, alpha);
+			NEO_list_row(screen,
+				(SDL_Rect){list_x + dx, NEO_LIST_TOP + selected_row * row_h + dy, list_w, row_h},
+				menu.items[selected], value, NEO_ROW_SELECTED);
 
 			Menu_present(screen);
 

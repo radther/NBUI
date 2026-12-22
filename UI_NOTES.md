@@ -171,9 +171,12 @@ and graphs stay readable.
 - Settings lists: the selected row also snaps instantly and plays the same
   direction-aware 160ms spring. The main loop redraws only while
   `MenuList::animating()`.
-- In-game pause lists use the same motion as the home list: instant selection,
-  a 160ms direction-aware card shake and a 70ms selected-label fade. Left/right
-  value changes shake horizontally; up/down row changes shake vertically.
+- In-game pause/options lists now use the shared `NEO_list_row` rows and
+  `NEO_list_move_selection` cursor step, so their fonts, row heights, cards and
+  scrolling match the rest of the Neo UI. The selected row uses the same 160ms
+  direction-aware card shake; left/right value changes shake horizontally;
+  up/down row changes shake vertically. The achievement list still uses its
+  custom icon/arrow row for now.
 - Pause options/subscreens use the same camera pan as system navigation:
   opening a submenu enters from the right, backing out enters from the left,
   with the same 170ms/240ms snappy/comfy timing.
@@ -550,8 +553,13 @@ installed for switching back to upstream NextUI.
 
 `workspace/all/common/feedback_audio.h` / `feedback_audio.c` provide the shared
 `FeedbackAudioEngine`. Callers name a feedback sound and an amount of variation;
-the engine synthesizes it at runtime, mixes it through its own SDL audio device
-and handles suspend/resume around system sleep.
+the engine synthesizes it at runtime, schedules it against a wall-clock audio
+timeline to keep repeat spacing steady despite SDL/ALSA callback bursts, mixes
+through its own SDL audio device, and handles suspend/resume around system
+sleep. When an app already owns an SDL audio callback (minarch's game audio),
+`FeedbackAudioEngine_useExternalOutput` / `FeedbackAudioEngine_mix` layer the
+feedback into that stream instead of opening a second device; minarch's pause
+and options lists therefore play the same navigation feedback as the launcher.
 
 The first (and currently only) voice is `FEEDBACK_SOUND_NAVIGATION`: the TapLive
 A1 "Space, low" patch with 20% variation for list scrolling. The shared

@@ -1,6 +1,7 @@
 #include "feedback_audio.h"
 
 #include <math.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -179,6 +180,9 @@ typedef struct {
 	int failed;
 	int paused;
 	int atexit_registered;
+	int external;
+	unsigned int external_device;
+	int rate;
 	FeedbackSynth synth;
 	int mix[FEEDBACK_RING_FRAMES];
 	// Absolute samples produced by the audio callback since the timeline was
@@ -190,7 +194,8 @@ typedef struct {
 	uint64_t residual_bucket_slot[FEEDBACK_RESIDUAL_BUCKETS];
 } FeedbackAudioState;
 
-static FeedbackAudioState feedback_engine;
+static FeedbackAudioState feedback_engine = { .rate = FEEDBACK_RATE };
+static pthread_mutex_t feedback_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static uint64_t feedback_now_ns(void) {
 	struct timespec ts;
@@ -198,8 +203,8 @@ static uint64_t feedback_now_ns(void) {
 	return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
 }
 
-static int64_t feedback_ns_to_samples(uint64_t ns) {
-	return (int64_t)(((__int128)ns * FEEDBACK_RATE) / 1000000000LL);
+static int64_t feedback_ns_to_samples(uint64_t ns, int rate) {
+	return (int64_t)(((__int128)ns * rate) / 1000000000LL);
 }
 
 static void feedback_record_residual(int64_t residual, uint64_t now_ns) {
@@ -226,7 +231,7 @@ static int64_t feedback_recent_max_residual(uint64_t now_ns) {
 			best = feedback_engine.residual_bucket_max[i];
 	}
 	if (best == INT64_MIN)
-		best = (int64_t)feedback_engine.produced - feedback_ns_to_samples(now_ns);
+		best = (int64_t)feedback_engine.produced - feedback_ns_to_samples(now_ns, feedback_engine.rate);
 	return best;
 }
 
@@ -237,7 +242,7 @@ static void feedback_reset_timeline_locked(void) {
 		feedback_engine.residual_bucket_max[i] = 0;
 	}
 	uint64_t now_ns = feedback_now_ns();
-	int64_t residual = -(int64_t)feedback_ns_to_samples(now_ns);
+	int64_t residual = -(int64_t)feedback_ns_to_samples(now_ns, feedback_engine.rate);
 	feedback_record_residual(residual, now_ns);
 }
 
@@ -245,6 +250,7 @@ static void feedback_callback(void* userdata, Uint8* stream, int bytes) {
 	(void)userdata;
 	int16_t* out = (int16_t*)stream;
 	int frames = bytes / 4;
+	pthread_mutex_lock(&feedback_lock);
 	uint64_t index = feedback_engine.produced;
 	for (int i = 0; i < frames; i++) {
 		int x = feedback_engine.mix[index & FEEDBACK_RING_MASK];
@@ -256,8 +262,9 @@ static void feedback_callback(void* userdata, Uint8* stream, int bytes) {
 	}
 	feedback_engine.produced = index;
 	uint64_t now_ns = feedback_now_ns();
-	int64_t residual = (int64_t)index - feedback_ns_to_samples(now_ns);
+	int64_t residual = (int64_t)index - feedback_ns_to_samples(now_ns, feedback_engine.rate);
 	feedback_record_residual(residual, now_ns);
+	pthread_mutex_unlock(&feedback_lock);
 }
 
 static void feedback_atexit(void) {
@@ -272,21 +279,22 @@ void FeedbackAudioEngine_quit(void) {
 	}
 	if (feedback_engine.initialized)
 		SDL_QuitSubSystem(SDL_INIT_AUDIO);
+	pthread_mutex_lock(&feedback_lock);
 	feedback_engine.initialized = 0;
 	feedback_engine.paused = 0;
 	feedback_engine.produced = 0;
 	memset(feedback_engine.mix, 0, sizeof(feedback_engine.mix));
 	for (int i = 0; i < FEEDBACK_RESIDUAL_BUCKETS; i++)
 		feedback_engine.residual_bucket_slot[i] = UINT64_MAX;
+	pthread_mutex_unlock(&feedback_lock);
 }
 
 void FeedbackAudioEngine_init(void) {
-	if (feedback_engine.initialized || feedback_engine.failed)
+	pthread_mutex_lock(&feedback_lock);
+	int skip = feedback_engine.initialized || feedback_engine.failed || feedback_engine.external;
+	pthread_mutex_unlock(&feedback_lock);
+	if (skip)
 		return;
-
-	for (int i = 0; i < FEEDBACK_RESIDUAL_BUCKETS; i++)
-		feedback_engine.residual_bucket_slot[i] = UINT64_MAX;
-	feedback_engine.produced = 0;
 
 	if (SDL_InitSubSystem(SDL_INIT_AUDIO) < 0) {
 		fprintf(stderr, "FeedbackAudioEngine: SDL audio init failed: %s\n", SDL_GetError());
@@ -315,9 +323,11 @@ void FeedbackAudioEngine_init(void) {
 		return;
 	}
 
+	pthread_mutex_lock(&feedback_lock);
 	feedback_engine.device = device;
 	feedback_engine.initialized = 1;
 	feedback_engine.paused = 0;
+	feedback_engine.rate = FEEDBACK_RATE;
 	memset(feedback_engine.mix, 0, sizeof(feedback_engine.mix));
 	feedback_reset_timeline_locked();
 	feedback_synth_init(&feedback_engine.synth, (uint32_t)SDL_GetPerformanceCounter());
@@ -325,36 +335,155 @@ void FeedbackAudioEngine_init(void) {
 		atexit(feedback_atexit);
 		feedback_engine.atexit_registered = 1;
 	}
+	pthread_mutex_unlock(&feedback_lock);
 	SDL_PauseAudioDevice(device, 0);
 }
 
 void FeedbackAudioEngine_suspend(void) {
+	if (feedback_engine.external) {
+		pthread_mutex_lock(&feedback_lock);
+		memset(feedback_engine.mix, 0, sizeof(feedback_engine.mix));
+		feedback_reset_timeline_locked();
+		feedback_engine.paused = 1;
+		pthread_mutex_unlock(&feedback_lock);
+		return;
+	}
 	if (!feedback_engine.initialized || !feedback_engine.device)
 		return;
 	SDL_PauseAudioDevice(feedback_engine.device, 1);
-	SDL_LockAudioDevice(feedback_engine.device);
+	pthread_mutex_lock(&feedback_lock);
 	memset(feedback_engine.mix, 0, sizeof(feedback_engine.mix));
 	feedback_reset_timeline_locked();
-	SDL_UnlockAudioDevice(feedback_engine.device);
 	feedback_engine.paused = 1;
+	pthread_mutex_unlock(&feedback_lock);
 }
 
 void FeedbackAudioEngine_resume(void) {
+	if (feedback_engine.external) {
+		pthread_mutex_lock(&feedback_lock);
+		memset(feedback_engine.mix, 0, sizeof(feedback_engine.mix));
+		feedback_reset_timeline_locked();
+		feedback_engine.paused = 0;
+		pthread_mutex_unlock(&feedback_lock);
+		return;
+	}
 	if (!feedback_engine.initialized || !feedback_engine.device)
 		return;
-	SDL_LockAudioDevice(feedback_engine.device);
+	pthread_mutex_lock(&feedback_lock);
 	memset(feedback_engine.mix, 0, sizeof(feedback_engine.mix));
 	feedback_reset_timeline_locked();
-	SDL_UnlockAudioDevice(feedback_engine.device);
-	SDL_PauseAudioDevice(feedback_engine.device, 0);
 	feedback_engine.paused = 0;
+	pthread_mutex_unlock(&feedback_lock);
+	SDL_PauseAudioDevice(feedback_engine.device, 0);
+}
+
+void FeedbackAudioEngine_useExternalOutput(int sample_rate, unsigned int device_id) {
+	if (sample_rate <= 0) sample_rate = FEEDBACK_RATE;
+	// If a private device was already opened, close it before switching.
+	int had_private = 0;
+	pthread_mutex_lock(&feedback_lock);
+	had_private = feedback_engine.initialized || feedback_engine.device;
+	pthread_mutex_unlock(&feedback_lock);
+	if (had_private)
+		FeedbackAudioEngine_quit();
+
+	pthread_mutex_lock(&feedback_lock);
+	feedback_engine.external = 1;
+	feedback_engine.external_device = device_id;
+	feedback_engine.rate = sample_rate;
+	feedback_engine.paused = 0;
+	feedback_engine.failed = 0;
+	memset(feedback_engine.mix, 0, sizeof(feedback_engine.mix));
+	feedback_reset_timeline_locked();
+	feedback_synth_init(&feedback_engine.synth, (uint32_t)SDL_GetPerformanceCounter());
+	pthread_mutex_unlock(&feedback_lock);
+}
+
+void FeedbackAudioEngine_clearExternalOutput(void) {
+	pthread_mutex_lock(&feedback_lock);
+	if (feedback_engine.external) {
+		feedback_engine.external = 0;
+		feedback_engine.external_device = 0;
+		feedback_engine.rate = FEEDBACK_RATE;
+		feedback_engine.paused = 0;
+		feedback_engine.produced = 0;
+		memset(feedback_engine.mix, 0, sizeof(feedback_engine.mix));
+		for (int i = 0; i < FEEDBACK_RESIDUAL_BUCKETS; i++)
+			feedback_engine.residual_bucket_slot[i] = UINT64_MAX;
+	}
+	pthread_mutex_unlock(&feedback_lock);
+}
+
+void FeedbackAudioEngine_mix(int16_t* interleaved_stereo, int frame_count) {
+	if (!interleaved_stereo || frame_count <= 0) return;
+	pthread_mutex_lock(&feedback_lock);
+	if (!feedback_engine.external) {
+		pthread_mutex_unlock(&feedback_lock);
+		return;
+	}
+	uint64_t index = feedback_engine.produced;
+	for (int i = 0; i < frame_count; i++) {
+		int x = feedback_engine.mix[index & FEEDBACK_RING_MASK];
+		feedback_engine.mix[index & FEEDBACK_RING_MASK] = 0;
+		index++;
+		if (x) {
+			int left = interleaved_stereo[i * 2] + x;
+			int right = interleaved_stereo[i * 2 + 1] + x;
+			if (left > 32767) left = 32767;
+			else if (left < -32768) left = -32768;
+			if (right > 32767) right = 32767;
+			else if (right < -32768) right = -32768;
+			interleaved_stereo[i * 2] = (int16_t)left;
+			interleaved_stereo[i * 2 + 1] = (int16_t)right;
+		}
+	}
+	feedback_engine.produced = index;
+	uint64_t now_ns = feedback_now_ns();
+	int64_t residual = (int64_t)index - feedback_ns_to_samples(now_ns, feedback_engine.rate);
+	feedback_record_residual(residual, now_ns);
+	pthread_mutex_unlock(&feedback_lock);
+}
+
+static int feedback_resample(const int16_t* in, int in_frames, int out_rate,
+		int16_t* out, int out_capacity) {
+	if (out_rate == FEEDBACK_RATE) {
+		int n = in_frames < out_capacity ? in_frames : out_capacity;
+		memcpy(out, in, (size_t)n * sizeof(int16_t));
+		return n;
+	}
+	double step = (double)FEEDBACK_RATE / (double)out_rate;
+	int out_frames = 0;
+	for (double pos = 0.0; pos < (double)(in_frames - 1) && out_frames < out_capacity; pos += step) {
+		int i0 = (int)pos;
+		int i1 = i0 + 1 < in_frames ? i0 + 1 : i0;
+		double frac = pos - (double)i0;
+		double value = (double)in[i0] * (1.0 - frac) + (double)in[i1] * frac;
+		out[out_frames++] = (int16_t)llround(value);
+	}
+	return out_frames;
+}
+
+static void feedback_schedule_locked(const int16_t* pcm, int frames, uint64_t now_ns) {
+	if (feedback_engine.paused || frames <= 0)
+		return;
+	int rate = feedback_engine.rate;
+	int64_t now_samples = feedback_ns_to_samples(now_ns, rate);
+	int64_t max_residual = feedback_recent_max_residual(now_ns);
+	int64_t scheduled = now_samples + max_residual + FEEDBACK_SCHEDULE_SAFETY;
+	int64_t produced = (int64_t)feedback_engine.produced;
+	int64_t delta = scheduled - produced;
+	if (delta < 0) delta = 0;
+	if (delta + frames >= FEEDBACK_RING_FRAMES)
+		delta = FEEDBACK_RING_FRAMES - frames - 1;
+	uint64_t start = feedback_engine.produced + (uint64_t)delta;
+	for (int i = 0; i < frames; i++) {
+		int index = (int)((start + (uint64_t)i) & FEEDBACK_RING_MASK);
+		feedback_engine.mix[index] += pcm[i] * 2;
+	}
 }
 
 void FeedbackAudioEngine_play(FeedbackSoundId sound, int variationPercent) {
 	if (sound != FEEDBACK_SOUND_NAVIGATION)
-		return;
-	FeedbackAudioEngine_init();
-	if (!feedback_engine.initialized || !feedback_engine.device)
 		return;
 
 	// Render outside the audio lock so the callback never stalls on synthesis.
@@ -362,21 +491,39 @@ void FeedbackAudioEngine_play(FeedbackSoundId sound, int variationPercent) {
 	// become part of the spacing between successive feedback sounds.
 	uint64_t now_ns = feedback_now_ns();
 	int frames = feedback_synth_play(&feedback_engine.synth, variationPercent, 0);
-	SDL_LockAudioDevice(feedback_engine.device);
-	if (!feedback_engine.paused) {
-		int64_t now_samples = feedback_ns_to_samples(now_ns);
-		int64_t max_residual = feedback_recent_max_residual(now_ns);
-		int64_t scheduled = now_samples + max_residual + FEEDBACK_SCHEDULE_SAFETY;
-		int64_t produced = (int64_t)feedback_engine.produced;
-		int64_t delta = scheduled - produced;
-		if (delta < 0) delta = 0;
-		if (delta + frames >= FEEDBACK_RING_FRAMES)
-			delta = FEEDBACK_RING_FRAMES - frames - 1;
-		uint64_t start = feedback_engine.produced + (uint64_t)delta;
-		for (int i = 0; i < frames; i++) {
-			int index = (int)((start + (uint64_t)i) & FEEDBACK_RING_MASK);
-			feedback_engine.mix[index] += feedback_engine.synth.pcm[i] * 2;
-		}
+	int16_t rendered[2048];
+	int rendered_frames = 0;
+	int external = 0;
+	int out_rate = FEEDBACK_RATE;
+	pthread_mutex_lock(&feedback_lock);
+	external = feedback_engine.external;
+	out_rate = feedback_engine.rate;
+	pthread_mutex_unlock(&feedback_lock);
+	if (external) {
+		rendered_frames = feedback_resample(feedback_engine.synth.pcm, frames, out_rate,
+			rendered, (int)(sizeof(rendered) / sizeof(rendered[0])));
 	}
-	SDL_UnlockAudioDevice(feedback_engine.device);
+	else {
+		FeedbackAudioEngine_init();
+		pthread_mutex_lock(&feedback_lock);
+		int ready = feedback_engine.initialized && feedback_engine.device;
+		pthread_mutex_unlock(&feedback_lock);
+		if (!ready)
+			return;
+		rendered_frames = frames;
+		memcpy(rendered, feedback_engine.synth.pcm, (size_t)frames * sizeof(int16_t));
+	}
+
+	pthread_mutex_lock(&feedback_lock);
+	if (external) {
+		if (feedback_engine.external)
+			feedback_schedule_locked(rendered, rendered_frames, now_ns);
+	}
+	else if (feedback_engine.initialized && feedback_engine.device) {
+		feedback_schedule_locked(rendered, rendered_frames, now_ns);
+	}
+	pthread_mutex_unlock(&feedback_lock);
+
+	if (external && feedback_engine.external_device)
+		SDL_PauseAudioDevice((SDL_AudioDeviceID)feedback_engine.external_device, 0);
 }
