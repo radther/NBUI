@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "sdl.h"
 
@@ -16,8 +17,17 @@
 
 #define FEEDBACK_RATE 44100
 #define FEEDBACK_MAX_FRAMES 882
-#define FEEDBACK_RING_FRAMES 8192
+// Larger than the look-ahead window so scheduled sounds can sit ahead of the
+// current callback write position without colliding.
+#define FEEDBACK_RING_FRAMES 16384
 #define FEEDBACK_RING_MASK (FEEDBACK_RING_FRAMES - 1)
+// Rolling window used to learn the SDL/ALSA write-cursor lead. The Brick ALSA
+// dmix device has a 2048-frame / ~43 ms period, so callbacks run in bursts and
+// the write cursor jumps ahead by around one period at a time.
+#define FEEDBACK_RESIDUAL_BUCKETS 16
+#define FEEDBACK_RESIDUAL_BUCKET_MS 100
+// Small guard above the learned maximum write-cursor lead.
+#define FEEDBACK_SCHEDULE_SAFETY 256
 
 static const double feedback_pi = 3.14159265358979323846;
 
@@ -171,23 +181,83 @@ typedef struct {
 	int atexit_registered;
 	FeedbackSynth synth;
 	int mix[FEEDBACK_RING_FRAMES];
-	int head;
+	// Absolute samples produced by the audio callback since the timeline was
+	// reset. Ring index is produced & mask.
+	uint64_t produced;
+	// Max (produced - wall_clock_samples) in recent 100 ms buckets. Shifting a
+	// trigger onto this wall-clock timeline removes the callback-burst jitter.
+	int64_t residual_bucket_max[FEEDBACK_RESIDUAL_BUCKETS];
+	uint64_t residual_bucket_slot[FEEDBACK_RESIDUAL_BUCKETS];
 } FeedbackAudioState;
 
 static FeedbackAudioState feedback_engine;
+
+static uint64_t feedback_now_ns(void) {
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+}
+
+static int64_t feedback_ns_to_samples(uint64_t ns) {
+	return (int64_t)(((__int128)ns * FEEDBACK_RATE) / 1000000000LL);
+}
+
+static void feedback_record_residual(int64_t residual, uint64_t now_ns) {
+	uint64_t now_ms = now_ns / 1000000ULL;
+	uint64_t slot = now_ms / FEEDBACK_RESIDUAL_BUCKET_MS;
+	unsigned idx = (unsigned)(slot % FEEDBACK_RESIDUAL_BUCKETS);
+	if (feedback_engine.residual_bucket_slot[idx] != slot) {
+		feedback_engine.residual_bucket_slot[idx] = slot;
+		feedback_engine.residual_bucket_max[idx] = residual;
+	}
+	else if (residual > feedback_engine.residual_bucket_max[idx]) {
+		feedback_engine.residual_bucket_max[idx] = residual;
+	}
+}
+
+static int64_t feedback_recent_max_residual(uint64_t now_ns) {
+	uint64_t now_slot = (now_ns / 1000000ULL) / FEEDBACK_RESIDUAL_BUCKET_MS;
+	int64_t best = INT64_MIN;
+	for (int i = 0; i < FEEDBACK_RESIDUAL_BUCKETS; i++) {
+		uint64_t slot = feedback_engine.residual_bucket_slot[i];
+		if (slot == UINT64_MAX) continue;
+		if (now_slot < slot || now_slot - slot >= FEEDBACK_RESIDUAL_BUCKETS) continue;
+		if (feedback_engine.residual_bucket_max[i] > best)
+			best = feedback_engine.residual_bucket_max[i];
+	}
+	if (best == INT64_MIN)
+		best = (int64_t)feedback_engine.produced - feedback_ns_to_samples(now_ns);
+	return best;
+}
+
+static void feedback_reset_timeline_locked(void) {
+	feedback_engine.produced = 0;
+	for (int i = 0; i < FEEDBACK_RESIDUAL_BUCKETS; i++) {
+		feedback_engine.residual_bucket_slot[i] = UINT64_MAX;
+		feedback_engine.residual_bucket_max[i] = 0;
+	}
+	uint64_t now_ns = feedback_now_ns();
+	int64_t residual = -(int64_t)feedback_ns_to_samples(now_ns);
+	feedback_record_residual(residual, now_ns);
+}
 
 static void feedback_callback(void* userdata, Uint8* stream, int bytes) {
 	(void)userdata;
 	int16_t* out = (int16_t*)stream;
 	int frames = bytes / 4;
+	uint64_t index = feedback_engine.produced;
 	for (int i = 0; i < frames; i++) {
-		int x = feedback_engine.mix[feedback_engine.head];
-		feedback_engine.mix[feedback_engine.head] = 0;
-		feedback_engine.head = (feedback_engine.head + 1) & FEEDBACK_RING_MASK;
+		int x = feedback_engine.mix[index & FEEDBACK_RING_MASK];
+		feedback_engine.mix[index & FEEDBACK_RING_MASK] = 0;
+		index++;
 		int16_t sample = (int16_t)(x > 32767 ? 32767 : x < -32768 ? -32768 : x);
 		*out++ = sample;
 		*out++ = sample;
 	}
+	feedback_engine.produced = index;
+	uint64_t now_ns = feedback_now_ns();
+	int64_t residual = (int64_t)index - feedback_ns_to_samples(now_ns);
+	feedback_record_residual(residual, now_ns);
 }
 
 static void feedback_atexit(void) {
@@ -204,13 +274,19 @@ void FeedbackAudioEngine_quit(void) {
 		SDL_QuitSubSystem(SDL_INIT_AUDIO);
 	feedback_engine.initialized = 0;
 	feedback_engine.paused = 0;
-	feedback_engine.head = 0;
+	feedback_engine.produced = 0;
 	memset(feedback_engine.mix, 0, sizeof(feedback_engine.mix));
+	for (int i = 0; i < FEEDBACK_RESIDUAL_BUCKETS; i++)
+		feedback_engine.residual_bucket_slot[i] = UINT64_MAX;
 }
 
 void FeedbackAudioEngine_init(void) {
 	if (feedback_engine.initialized || feedback_engine.failed)
 		return;
+
+	for (int i = 0; i < FEEDBACK_RESIDUAL_BUCKETS; i++)
+		feedback_engine.residual_bucket_slot[i] = UINT64_MAX;
+	feedback_engine.produced = 0;
 
 	if (SDL_InitSubSystem(SDL_INIT_AUDIO) < 0) {
 		fprintf(stderr, "FeedbackAudioEngine: SDL audio init failed: %s\n", SDL_GetError());
@@ -242,8 +318,8 @@ void FeedbackAudioEngine_init(void) {
 	feedback_engine.device = device;
 	feedback_engine.initialized = 1;
 	feedback_engine.paused = 0;
-	feedback_engine.head = 0;
 	memset(feedback_engine.mix, 0, sizeof(feedback_engine.mix));
+	feedback_reset_timeline_locked();
 	feedback_synth_init(&feedback_engine.synth, (uint32_t)SDL_GetPerformanceCounter());
 	if (!feedback_engine.atexit_registered) {
 		atexit(feedback_atexit);
@@ -255,17 +331,21 @@ void FeedbackAudioEngine_init(void) {
 void FeedbackAudioEngine_suspend(void) {
 	if (!feedback_engine.initialized || !feedback_engine.device)
 		return;
-	SDL_LockAudioDevice(feedback_engine.device);
-	feedback_engine.head = 0;
-	memset(feedback_engine.mix, 0, sizeof(feedback_engine.mix));
-	SDL_UnlockAudioDevice(feedback_engine.device);
 	SDL_PauseAudioDevice(feedback_engine.device, 1);
+	SDL_LockAudioDevice(feedback_engine.device);
+	memset(feedback_engine.mix, 0, sizeof(feedback_engine.mix));
+	feedback_reset_timeline_locked();
+	SDL_UnlockAudioDevice(feedback_engine.device);
 	feedback_engine.paused = 1;
 }
 
 void FeedbackAudioEngine_resume(void) {
 	if (!feedback_engine.initialized || !feedback_engine.device)
 		return;
+	SDL_LockAudioDevice(feedback_engine.device);
+	memset(feedback_engine.mix, 0, sizeof(feedback_engine.mix));
+	feedback_reset_timeline_locked();
+	SDL_UnlockAudioDevice(feedback_engine.device);
 	SDL_PauseAudioDevice(feedback_engine.device, 0);
 	feedback_engine.paused = 0;
 }
@@ -277,11 +357,24 @@ void FeedbackAudioEngine_play(FeedbackSoundId sound, int variationPercent) {
 	if (!feedback_engine.initialized || !feedback_engine.device)
 		return;
 
+	// Render outside the audio lock so the callback never stalls on synthesis.
+	// The event timestamp is taken before rendering so synthesis time does not
+	// become part of the spacing between successive feedback sounds.
+	uint64_t now_ns = feedback_now_ns();
+	int frames = feedback_synth_play(&feedback_engine.synth, variationPercent, 0);
 	SDL_LockAudioDevice(feedback_engine.device);
 	if (!feedback_engine.paused) {
-		int frames = feedback_synth_play(&feedback_engine.synth, variationPercent, 0);
+		int64_t now_samples = feedback_ns_to_samples(now_ns);
+		int64_t max_residual = feedback_recent_max_residual(now_ns);
+		int64_t scheduled = now_samples + max_residual + FEEDBACK_SCHEDULE_SAFETY;
+		int64_t produced = (int64_t)feedback_engine.produced;
+		int64_t delta = scheduled - produced;
+		if (delta < 0) delta = 0;
+		if (delta + frames >= FEEDBACK_RING_FRAMES)
+			delta = FEEDBACK_RING_FRAMES - frames - 1;
+		uint64_t start = feedback_engine.produced + (uint64_t)delta;
 		for (int i = 0; i < frames; i++) {
-			int index = (feedback_engine.head + i) & FEEDBACK_RING_MASK;
+			int index = (int)((start + (uint64_t)i) & FEEDBACK_RING_MASK);
 			feedback_engine.mix[index] += feedback_engine.synth.pcm[i] * 2;
 		}
 	}
