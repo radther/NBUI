@@ -135,6 +135,7 @@ typedef struct
 	bool darkMode;
 	bool showRecents;
 	bool showTools;
+	bool showDebugTools;
 	bool showCollections;
 	bool showGameArt;
 	bool showFolderNamesAtRoot;
@@ -251,6 +252,7 @@ typedef struct
 #define CFG_DEFAULT_SHOWQUICKWITCHERUI true
 #define CFG_DEFAULT_WIFI_DIAG false
 #define CFG_DEFAULT_SHOWTOOLS true
+#define CFG_DEFAULT_SHOWDEBUGTOOLS false
 #define CFG_DEFAULT_BLUETOOTH false
 #define CFG_DEFAULT_BLUETOOTH_DIAG false
 #define CFG_DEFAULT_BLUETOOTH_MAXRATE 48000
@@ -369,6 +371,9 @@ void CFG_setShowRecents(bool show);
 // Show/hide tools folder in the main menu.
 bool CFG_getShowTools(void);
 void CFG_setShowTools(bool show);
+// Show/hide contents of the Tools/<platform>/.debug folder in the Tools list.
+bool CFG_getShowDebugTools(void);
+void CFG_setShowDebugTools(bool show);
 // Show/hide collections in the main menu.
 bool CFG_getShowCollections(void);
 void CFG_setShowCollections(bool show);

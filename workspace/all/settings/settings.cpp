@@ -622,6 +622,10 @@ int main(int argc, char *argv[])
             []() -> std::any { return CFG_getShowTools(); },
             [](const std::any &value) { CFG_setShowTools(std::any_cast<bool>(value)); },
             []() { CFG_setShowTools(CFG_DEFAULT_SHOWTOOLS);}});
+        appearanceItems.push_back(new MenuItem{ListItemType::Generic, "Show debug tools", "Show hidden .debug paks in the Tools list.", {false, true}, on_off,
+            []() -> std::any { return CFG_getShowDebugTools(); },
+            [](const std::any &value) { CFG_setShowDebugTools(std::any_cast<bool>(value)); },
+            []() { CFG_setShowDebugTools(CFG_DEFAULT_SHOWDEBUGTOOLS);}});
         appearanceItems.push_back(new MenuItem{ListItemType::Generic, "Show game art", "Show game artwork in the main menu", {false, true}, on_off,
             []() -> std::any { return CFG_getShowGameArt(); },
             [](const std::any &value) { CFG_setShowGameArt(std::any_cast<bool>(value)); },

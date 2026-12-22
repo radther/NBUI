@@ -1,0 +1,8 @@
+{
+  "name": "Sound Sequencer",
+  "version": "0.1.0",
+  "type": "TOOL",
+  "description": "Experimental TapLive sound sequencer and creator.",
+  "author": "NBUI",
+  "launch": "launch.sh"
+}

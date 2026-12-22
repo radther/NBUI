@@ -1122,6 +1122,15 @@ static Array* getEntries(char* path){
 	}
 	else addEntries(entries, path); // just a subfolder
 
+	// Debug paks live in a dot-folder so the normal directory listing hides
+	// them. When explicitly enabled, surface their contents directly in Tools
+	// instead of showing the .debug folder itself.
+	if (CFG_getShowDebugTools() && exactMatch(path, TOOLS_PATH)) {
+		char debug_path[256];
+		snprintf(debug_path, sizeof(debug_path), "%s/.debug", TOOLS_PATH);
+		addEntries(entries, debug_path);
+	}
+
 	EntryArray_sort(entries);
 	return entries;
 }

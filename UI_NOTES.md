@@ -615,3 +615,14 @@ the initial press), so held list scrolling clicks on every repeat without any
 per-screen helper calls; `NEO_list_move_selection` is purely selection logic.
 Minarch disables button feedback during core gameplay and re-enables it in
 menus.
+
+## Debug tools
+
+Experimental PAKs live in `experiments/` in the repo: `taplive/` (TapLive),
+`hapticlab/` (Haptic Lab) and `sequencerlab/` (Sound Sequencer). On the SD card
+they belong under `Tools/<platform>/.debug/<Name>.pak/`. Because the directory
+starts with `.`, NextUI's normal Tools listing skips it. Enabling
+`Settings → Appearance → Show debug tools` (`showDebugTools`, default Off,
+persisted in `minuisettings.txt`) flattens the paks from `.debug` into the
+Tools list. The setting does not require a key combo; disabling it hides them
+again. Files still shows dot-folders directly.

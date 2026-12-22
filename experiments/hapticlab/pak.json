@@ -1,0 +1,8 @@
+{
+  "name": "Haptic Lab",
+  "version": "0.1.0",
+  "type": "TOOL",
+  "description": "Experimental vibration motor test tool for tuning haptic feedback.",
+  "author": "NBUI",
+  "launch": "launch.sh"
+}

@@ -62,6 +62,7 @@ void CFG_defaults(NextUISettings *cfg)
         .darkMode = CFG_DEFAULT_DARKMODE,
         .showRecents = CFG_DEFAULT_SHOWRECENTS,
         .showTools = CFG_DEFAULT_SHOWTOOLS,
+        .showDebugTools = CFG_DEFAULT_SHOWDEBUGTOOLS,
         .showCollections = CFG_DEFAULT_SHOWCOLLECTIONS,
         .showGameArt = CFG_DEFAULT_SHOWGAMEART,
         .gameSwitcherScaling = CFG_DEFAULT_GAMESWITCHERSCALING,
@@ -287,6 +288,11 @@ void CFG_init(FontLoad_callback_t cb, ColorSet_callback_t ccb)
             if (sscanf(line, "tools=%i", &temp_value) == 1)
             {
                 CFG_setShowTools((bool)temp_value);
+                continue;
+            }
+            if (sscanf(line, "showDebugTools=%i", &temp_value) == 1)
+            {
+                CFG_setShowDebugTools((bool)temp_value);
                 continue;
             }
             if (sscanf(line, "collections=%i", &temp_value) == 1)
@@ -914,6 +920,17 @@ void CFG_setShowTools(bool show)
     CFG_sync();
 }
 
+bool CFG_getShowDebugTools(void)
+{
+    return settings.showDebugTools;
+}
+
+void CFG_setShowDebugTools(bool show)
+{
+    settings.showDebugTools = show;
+    CFG_sync();
+}
+
 bool CFG_getShowCollections(void)
 {
     return settings.showCollections;
@@ -1498,6 +1515,10 @@ void CFG_get(const char *key, char *value)
     {
         sprintf(value, "%i", CFG_getShowTools());
     }
+    else if (strcmp(key, "showDebugTools") == 0)
+    {
+        sprintf(value, "%i", (int)CFG_getShowDebugTools());
+    }
 	else if (strcmp(key, "collections") == 0)
 	{
 		sprintf(value, "%i", CFG_getShowCollections());
@@ -1740,6 +1761,7 @@ void CFG_sync(void)
     fprintf(file, "darkmode=%i\n", settings.darkMode);
     fprintf(file, "recents=%i\n", settings.showRecents);
     fprintf(file, "tools=%i\n", settings.showTools);
+    fprintf(file, "showDebugTools=%i\n", settings.showDebugTools);
 	fprintf(file, "collections=%i\n", settings.showCollections);
     fprintf(file, "gameart=%i\n", settings.showGameArt);
     fprintf(file, "showfoldernamesatroot=%i\n", settings.showFolderNamesAtRoot);
@@ -1817,6 +1839,7 @@ void CFG_print(void)
     printf("\t\"darkmode\": %i,\n", settings.darkMode);
     printf("\t\"recents\": %i,\n", settings.showRecents);
     printf("\t\"tools\": %i,\n", settings.showTools);
+    printf("\t\"showDebugTools\": %i,\n", settings.showDebugTools);
 	printf("\t\"collections\": %i,\n", settings.showCollections);
     printf("\t\"gameart\": %i,\n", settings.showGameArt);
     printf("\t\"showfoldernamesatroot\": %i,\n", settings.showFolderNamesAtRoot);

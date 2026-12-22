@@ -1,0 +1,8 @@
+{
+  "name": "TapLive",
+  "version": "1.0.0",
+  "type": "TOOL",
+  "description": "Experimental TapLive keyboard sound tester and synth.",
+  "author": "NBUI",
+  "launch": "launch.sh"
+}
