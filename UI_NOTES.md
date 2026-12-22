@@ -563,9 +563,9 @@ feedback into that stream instead of opening a second device.
 Voices are original TapLive patches synthesized at runtime:
 
 - `FEEDBACK_SOUND_LOW_CLICK`: A1 "Space, low" with 20% variation. Used by
-  list navigation (`NEO_list_move_selection`) and by X, Y and the triggers.
+  Up/Down, X, Y and the triggers.
 - `FEEDBACK_SOUND_HIGH_CLICK`: A3 "Space, high" with 20% variation. Used by
-  volume/brightness changes and by Start/Select.
+  Left/Right, Start/Select, and volume/brightness changes.
 - `FEEDBACK_SOUND_POSITIVE`: B1 → 100 ms → B2 with 10% variation. Used for
   forward/select (A).
 - `FEEDBACK_SOUND_NEGATIVE`: C2 → 100 ms → C1 with 10% variation. Used for
@@ -600,6 +600,10 @@ through the same gate, so no caller can bypass the setting.
 `PAD_applyUIFeedback` runs at the end of `PAD_poll`. Volume/brightness changes
 always play the high click. The Menu button chirp also plays while gameplay UI
 button feedback is disabled. When UI feedback is enabled (default for UI apps
-and minarch's pause/options menus), A/B play positive/negative, X/Y/triggers
-play the low click, and Start/Select play the high click. Minarch disables A/B
-UI feedback during core gameplay and re-enables it in menus.
+and minarch's pause/options menus), Up/Down play the low click, Left/Right and
+Start/Select play the high click, A/B play positive/negative, and X/Y/triggers
+play the low click. Directional feedback uses `just_repeated` (which includes
+the initial press), so held list scrolling clicks on every repeat without any
+per-screen helper calls; `NEO_list_move_selection` is purely selection logic.
+Minarch disables button feedback during core gameplay and re-enables it in
+menus.

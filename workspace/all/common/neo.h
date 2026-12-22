@@ -183,8 +183,7 @@ int NEO_lerp(int a, int b, float t);
 // selection whenever the list continues past the viewport edge.
 int NEO_list_scroll_start(int selected, int start, int count, int rows);
 // Shared list selection step: clamp, then move by delta. Wraps at the ends
-// when wrap is true; returns non-zero if the selection changed. Every actual
-// move asks the FeedbackAudioEngine for the navigation feedback sound.
+// when wrap is true; returns non-zero if the selection changed.
 int NEO_list_move_selection(int* selected, int count, int delta, int wrap);
 
 // Spring easing shared with the main UI's pan transition (c1 = 1.2), plus

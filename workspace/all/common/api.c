@@ -3521,9 +3521,13 @@ void PAD_applyUIFeedback(void)
 		FeedbackAudioEngine_play(FEEDBACK_SOUND_POSITIVE, FEEDBACK_POSITIVE_VARIATION);
 	if (pad.just_pressed & BTN_B)
 		FeedbackAudioEngine_play(FEEDBACK_SOUND_NEGATIVE, FEEDBACK_NEGATIVE_VARIATION);
-	if (pad.just_pressed & (BTN_X | BTN_Y | BTN_L1 | BTN_R1 | BTN_L2 | BTN_R2))
+	// just_repeated includes the initial press and held repeats, so held list
+	// navigation keeps clicking without any screen-specific wiring.
+	if ((pad.just_pressed & (BTN_X | BTN_Y | BTN_L1 | BTN_R1 | BTN_L2 | BTN_R2)) ||
+			(pad.just_repeated & (BTN_UP | BTN_DOWN)))
 		FeedbackAudioEngine_play(FEEDBACK_SOUND_LOW_CLICK, FEEDBACK_LOW_CLICK_VARIATION);
-	if (pad.just_pressed & (BTN_START | BTN_SELECT))
+	if ((pad.just_pressed & (BTN_START | BTN_SELECT)) ||
+			(pad.just_repeated & (BTN_LEFT | BTN_RIGHT)))
 		FeedbackAudioEngine_play(FEEDBACK_SOUND_HIGH_CLICK, FEEDBACK_HIGH_CLICK_VARIATION);
 }
 
