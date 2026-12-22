@@ -179,8 +179,6 @@ static Uint32 menu_backdrop_format = 0;
 // Selection motion, matched to the home list: instant selection, a short
 // directional card shake, and a 70ms fade-in for the selected label.
 #define MENU_FADE_MS 70
-static NEO_Shake menu_shake;
-static int menu_shake_axis = 0;
 static uint32_t menu_fade_start = 0;
 static int menu_fade_active = 0;
 
@@ -323,31 +321,16 @@ void Menu_drawBackdrop(SDL_Surface* dst) {
 }
 
 static void Menu_motion_reset(void) {
-	NEO_shake_start(&menu_shake, 0, 0);
-	menu_shake_axis = 0;
 	menu_fade_active = 0;
 }
 
-static void Menu_motion_begin(int dx, int dy) {
-	if (!CFG_getMenuAnimations() || (dx == 0 && dy == 0)) {
-		Menu_motion_reset();
+static void Menu_fade_begin(void) {
+	if (!CFG_getMenuAnimations()) {
+		menu_fade_active = 0;
 		return;
 	}
-	menu_shake_axis = dx != 0 ? 0 : 1;
-	int dir = dx != 0 ? (dx > 0 ? 1 : -1) : (dy > 0 ? 1 : -1);
-	NEO_shake_start(&menu_shake, dir, 1);
 	menu_fade_start = SDL_GetTicks();
 	menu_fade_active = 1;
-}
-
-static void Menu_motion_offset(int* dx, int* dy) {
-	*dx = 0;
-	*dy = 0;
-	int offset = NEO_shake_offset(&menu_shake);
-	if (offset != 0) {
-		if (menu_shake_axis == 0) *dx = offset;
-		else *dy = offset;
-	}
 }
 
 static float Menu_motion_text_mix(void) {
@@ -363,7 +346,7 @@ static float Menu_motion_text_mix(void) {
 }
 
 static int Menu_motion_active(void) {
-	return NEO_shake_active(&menu_shake) || menu_fade_active;
+	return menu_fade_active;
 }
 
 static void Menu_present(SDL_Surface* dst) {
@@ -787,6 +770,11 @@ static int OptionAchievements_showDetail(MenuList* list, int i) {
 	return i;
 }
 
+static int Menu_achievements_horizontal(NEO_List* nav, int dir, void* userdata) {
+	int page = userdata ? *(int*)userdata : 1;
+	return NEO_List_move(nav, dir * page, 0, 0);
+}
+
 static int OptionAchievements_openMenu(MenuList* list, int i) {
 	if (!RA_isGameLoaded()) {
 		Menu_message("No achievements found for this game.\n\nThis ROM may need a compatibility patch\nor may not be a supported version.\n\nVisit retroachievements.org to check\nsupported game files.", (char*[]){"B","BACK", NULL});
@@ -874,8 +862,8 @@ static int OptionAchievements_openMenu(MenuList* list, int i) {
 	int redraw = 1;
 	int filter_dirty = 1;  // Rebuild filtered list when this is set
 	int show_menu = 1;
-	int selected = 0;
-	int start = 0;
+	NEO_List nav;
+	NEO_List_init(&nav, NEO_LIST_WRAP_ALWAYS);
 	SDL_Surface* chrome = NULL;
 	Menu_motion_reset();
 	int max_visible = (screen->h - NEO_LIST_TOP - NEO_HINT_H - SCALE1(PADDING) - SCALE1(24)) / NEO_ROW_H;
@@ -934,82 +922,47 @@ static int OptionAchievements_openMenu(MenuList* list, int i) {
 			ach_menu_count = filtered_count;
 
 			// Reset scroll position when filter changes
-			if (selected >= filtered_count) selected = filtered_count - 1;
-			if (selected < 0) selected = 0;
-			start = 0;
+			NEO_List_set_bounds(&nav, filtered_count, max_visible);
+			NEO_List_reset(&nav);
 
 			filter_dirty = 0;
 			dirty = 1;
 		}
 
-		int end = MIN(start + max_visible, filtered_count);
-
-		if (PAD_justRepeated(BTN_UP)) {
-			selected--;
-			if (selected < 0)
-				selected = filtered_count - 1;
-			Menu_motion_begin(0, -1);
+		NEO_List_set_bounds(&nav, filtered_count, max_visible);
+		NEO_ListHooks nav_hooks = { Menu_achievements_horizontal, NULL, &max_visible };
+		if (NEO_List_poll(&nav, &nav_hooks)) {
+			Menu_fade_begin();
 			dirty = 1;
-		} else if (PAD_justRepeated(BTN_DOWN)) {
-			selected++;
-			if (selected >= filtered_count)
-				selected = 0;
-			Menu_motion_begin(0, 1);
-			dirty = 1;
-		} else if (PAD_justRepeated(BTN_LEFT)) {
-			// Page up (move up by max_visible items)
-			selected -= max_visible;
-			if (selected < 0)
-				selected = 0;
-			Menu_motion_begin(0, -1);
-			dirty = 1;
-		} else if (PAD_justRepeated(BTN_RIGHT)) {
-			// Page down (move down by max_visible items)
-			selected += max_visible;
-			if (selected >= filtered_count)
-				selected = filtered_count - 1;
-			Menu_motion_begin(0, 1);
-			dirty = 1;
-		} else if (PAD_justPressed(BTN_B)) {
+		}
+		if (PAD_justPressed(BTN_B)) {
 			show_menu = 0;
 		} else if (PAD_justPressed(BTN_A)) {
 			// Show detail view (returns updated index after navigation)
-			selected = OptionAchievements_showDetail(NULL, selected);
+			NEO_List_set_selected(&nav, OptionAchievements_showDetail(NULL, nav.selected));
 			dirty = 1;
 		} else if (PAD_justPressed(BTN_X)) {
 			// Toggle mute for selected achievement
 			if (filtered_count > 0) {
-				const rc_client_achievement_t* ach = filtered[selected];
+				const rc_client_achievement_t* ach = filtered[nav.selected];
 				RA_toggleAchievementMute(ach->id);
 				dirty = 1;
 			}
 		} else if (PAD_justPressed(BTN_Y)) {
 			// Toggle filter: All <-> Locked Only
 			ach_filter_locked_only = !ach_filter_locked_only;
-			selected = 0;
-			start = 0;
+			NEO_List_reset(&nav);
 			filter_dirty = 1;
 		}
 
-		if (filtered_count > 0) {
-			if (selected < 0) selected = 0;
-			if (selected >= filtered_count) selected = filtered_count - 1;
-			start = NEO_list_scroll_start(selected, start, filtered_count, max_visible);
-			end = MIN(start + max_visible, filtered_count);
-		} else {
-			selected = 0;
-			start = 0;
-			end = 0;
-		}
-
+		NEO_List_sync(&nav);
 		int list_x = SCALE1(PADDING);
 		int list_w = screen->w - SCALE1(PADDING * 2);
 		int row_h = NEO_ROW_H;
-		int selected_row = selected - start;
+		int selected_row = nav.selected - nav.start;
 
 		if (dirty || redraw || !Menu_surface_matches(chrome, screen)) {
 			if (dirty || !Menu_surface_matches(chrome, screen)) {
-				end = MIN(start + max_visible, filtered_count);
 				if (chrome && !Menu_surface_matches(chrome, screen)) {
 					SDL_FreeSurface(chrome);
 					chrome = NULL;
@@ -1022,14 +975,14 @@ static int OptionAchievements_openMenu(MenuList* list, int i) {
 				snprintf(kicker, sizeof(kicker), "%u/%u UNLOCKED", unlocked, total);
 				Neo_status_header(target, kicker, "ACHIEVEMENTS", 0);
 
-				for (int j = start, row = 0; j < end && j < filtered_count; j++, row++) {
+				for (int j = nav.start, row = 0; j < nav.end && j < filtered_count; j++, row++) {
 					if (row == selected_row) continue;
 					Neo_achievement_row(target,
 						(SDL_Rect){list_x, NEO_LIST_TOP + row * row_h, list_w, row_h},
 						filtered[j], false, 255);
 				}
 
-				int selected_muted = (filtered_count > 0) ? RA_isAchievementMuted(filtered[selected]->id) : 0;
+				int selected_muted = (filtered_count > 0) ? RA_isAchievementMuted(filtered[nav.selected]->id) : 0;
 				NEO_blitButtonGroup((char*[]){"Y", ach_filter_locked_only ? "SHOW ALL" : "SHOW LOCKED", NULL}, 0, target, 0);
 				NEO_blitButtonGroup((char*[]){"X", selected_muted ? "UNMUTE" : "MUTE", "B", "BACK", NULL}, 1, target, 1);
 				dirty = 0;
@@ -1038,14 +991,14 @@ static int OptionAchievements_openMenu(MenuList* list, int i) {
 			if (chrome) SDL_BlitSurface(chrome, NULL, screen, NULL);
 
 			int dx = 0, dy = 0;
-			Menu_motion_offset(&dx, &dy);
+			NEO_List_offset(&nav, &dx, &dy);
 			int alpha = (int)(Menu_motion_text_mix() * 255.0f + 0.5f);
 			Neo_achievement_row(screen,
 				(SDL_Rect){list_x + dx, NEO_LIST_TOP + selected_row * row_h + dy, list_w, row_h},
-				filtered[selected], true, alpha);
+				filtered[nav.selected], true, alpha);
 
 			Menu_present(screen);
-			redraw = Menu_motion_active();
+			redraw = NEO_List_animating(&nav) || Menu_motion_active();
 		} else {
 			redraw = 0;
 			GFX_delay();
@@ -1183,6 +1136,36 @@ static const char* Menu_option_value(MenuItem* item, bool selected, int await_in
 	return NULL;
 }
 
+typedef struct {
+	MenuItem* items;
+	MenuList* list;
+} MenuOptionsNavCtx;
+
+static int Menu_options_horizontal(NEO_List* nav, int dir, void* userdata) {
+	MenuOptionsNavCtx* ctx = (MenuOptionsNavCtx*)userdata;
+	MenuItem* item = &ctx->items[nav->selected];
+	if (!item->values || item->values == button_labels)
+		return 0;
+	if (dir < 0) {
+		if (item->value > 0) item->value -= 1;
+		else {
+			int j;
+			for (j = 0; item->values[j]; j++);
+			item->value = j - 1;
+		}
+	}
+	else {
+		int i = 0;
+		while (item->values[i]) i++;
+		if (item->value >= i) item->value = 0;
+		if (item->values[item->value + 1]) item->value += 1;
+		else item->value = 0;
+	}
+	if (item->on_change) item->on_change(ctx->list, nav->selected);
+	else if (ctx->list->on_change) ctx->list->on_change(ctx->list, nav->selected);
+	return 1;
+}
+
 int Menu_options(MenuList* list) {
 	MenuItem* items = list->items;
 	int type = list->type;
@@ -1201,9 +1184,10 @@ int Menu_options(MenuList* list) {
 	
 	int count;
 	for (count=0; items[count].name; count++);
-	int selected = 0;
-	int start = 0;
-	int end = MIN(count,max_visible_options);
+	NEO_List nav;
+	NEO_List_init(&nav, NEO_LIST_WRAP_ALWAYS);
+	NEO_List_set_bounds(&nav, count, max_visible_options);
+	NEO_List_reset(&nav);
 	
 	OptionSaveChanges_updateDesc();
 	OptionAchievements_updateDesc();
@@ -1212,12 +1196,10 @@ int Menu_options(MenuList* list) {
 	while (show_options) {
 		if (await_input) {
 			defer_menu = true;
-			list->on_confirm(list, selected);
+			list->on_confirm(list, nav.selected);
 			
-			selected += 1;
-			if (selected>=count)
-				selected = 0;
-			Menu_motion_begin(0, 1);
+			NEO_List_move(&nav, 1, 1, 1);
+			Menu_fade_begin();
 			dirty = 1;
 			await_input = false;
 		}
@@ -1228,51 +1210,12 @@ int Menu_options(MenuList* list) {
 			quit = 1;
 			break;
 		}
-		if (PAD_justRepeated(BTN_UP)) {
-			if (NEO_list_move_selection(&selected, count, -1, 1)) {
-				Menu_motion_begin(0, -1);
-				dirty = 1;
-			}
-		}
-		else if (PAD_justRepeated(BTN_DOWN)) {
-			if (NEO_list_move_selection(&selected, count, 1, 1)) {
-				Menu_motion_begin(0, 1);
-				dirty = 1;
-			}
-		}
-		else {
-			MenuItem* item = &items[selected];
-			if (item->values && item->values!=button_labels) { // not an input binding
-				if (PAD_justRepeated(BTN_LEFT)) {
-					if (item->value>0) item->value -= 1;
-					else {
-						int j;
-						for (j=0; item->values[j]; j++);
-						item->value = j - 1;
-					}
-				
-					if (item->on_change) item->on_change(list, selected);
-					else if (list->on_change) list->on_change(list, selected);
-				
-					Menu_motion_begin(-1, 0);
-					dirty = 1;
-				}
-				else if (PAD_justRepeated(BTN_RIGHT)) {
-					// first check if its not out of bounds already
-					int i = 0;
-					while (item->values[i]) i++; 
-					if (item->value >= i) item->value = 0;
-				
-					if (item->values[item->value+1]) item->value += 1;
-					else item->value = 0;
-				
-					if (item->on_change) item->on_change(list, selected);
-					else if (list->on_change) list->on_change(list, selected);
-				
-					Menu_motion_begin(1, 0);
-					dirty = 1;
-				}
-			}
+		NEO_List_set_bounds(&nav, count, max_visible_options);
+		MenuOptionsNavCtx nav_ctx = { items, list };
+		NEO_ListHooks nav_hooks = { Menu_options_horizontal, NULL, &nav_ctx };
+		if (NEO_List_poll(&nav, &nav_hooks)) {
+			Menu_fade_begin();
+			dirty = 1;
 		}
 		
 		// uint32_t now = SDL_GetTicks();
@@ -1280,9 +1223,9 @@ int Menu_options(MenuList* list) {
 			show_options = 0;
 		}
 		else if (PAD_justPressed(BTN_A)) {
-			MenuItem* item = &items[selected];
+			MenuItem* item = &items[nav.selected];
 			int result = MENU_CALLBACK_NOP;
-			if (item->on_confirm) result = item->on_confirm(list, selected); // item-specific action, eg. Save for all games
+			if (item->on_confirm) result = item->on_confirm(list, nav.selected); // item-specific action, eg. Save for all games
 			else if (item->submenu) { // drill down, eg. main options menu
 				if (CFG_getMenuTransitions()) {
 					GFX_beginSpringTransition();
@@ -1298,43 +1241,32 @@ int Menu_options(MenuList* list) {
 			// eg. set a flag to call on_confirm at the beginning of the next frame?
 			else if (list->on_confirm) {
 				if (item->values==button_labels) await_input = 1; // button binding
-				else result = list->on_confirm(list, selected); // list-specific action, eg. show item detail view or input binding
+				else result = list->on_confirm(list, nav.selected); // list-specific action, eg. show item detail view or input binding
 			}
 			if (result==MENU_CALLBACK_EXIT) show_options = 0;
 			else {
 				if (result==MENU_CALLBACK_NEXT_ITEM) {
-					// copied from PAD_justRepeated(BTN_DOWN) above
-					selected += 1;
-					if (selected>=count)
-						selected = 0;
-					Menu_motion_begin(0, 1);
+					NEO_List_move(&nav, 1, 1, 1);
+					Menu_fade_begin();
 				}
 				dirty = 1;
 			}
 		}
 		else if (type==MENU_INPUT) {
 			if (PAD_justPressed(BTN_X)) {
-				MenuItem* item = &items[selected];
+				MenuItem* item = &items[nav.selected];
 				item->value = 0;
 				
-				if (item->on_change) item->on_change(list, selected);
-				else if (list->on_change) list->on_change(list, selected);
+				if (item->on_change) item->on_change(list, nav.selected);
+				else if (list->on_change) list->on_change(list, nav.selected);
 				
-				// copied from PAD_justRepeated(BTN_DOWN) above
-				selected += 1;
-				if (selected>=count)
-					selected = 0;
-				Menu_motion_begin(0, 1);
+				NEO_List_move(&nav, 1, 1, 1);
+				Menu_fade_begin();
 				dirty = 1;
 			}
 		}
 		
-		if (count > 0) {
-			if (selected < 0) selected = 0;
-			if (selected >= count) selected = count - 1;
-			start = NEO_list_scroll_start(selected, start, count, max_visible_options);
-			end = MIN(count, start + max_visible_options);
-		}
+		NEO_List_sync(&nav);
 		
 		if (!defer_menu) PWR_update(&dirty, &show_settings, Menu_beforeSleep, Menu_afterSleep);
 		
@@ -1343,7 +1275,7 @@ int Menu_options(MenuList* list) {
 		int list_x = SCALE1(PADDING);
 		int list_w = screen->w - SCALE1(PADDING * 2);
 		int row_h = NEO_ROW_H;
-		int selected_row = selected - start;
+		int selected_row = nav.selected - nav.start;
 
 		if (dirty || redraw || !Menu_surface_matches(chrome, screen)) {
 			if (dirty || !Menu_surface_matches(chrome, screen)) {
@@ -1363,7 +1295,7 @@ int Menu_options(MenuList* list) {
 				NEO_blitButtonGroup((char*[]){ "B","BACK", "A","SELECT", NULL }, 1, target, 1);
 
 				char* desc = NULL;
-				for (int i = start, j = 0; i < end; i++, j++) {
+				for (int i = nav.start, j = 0; i < nav.end; i++, j++) {
 					MenuItem* item = &items[i];
 					bool is_selected = (j == selected_row);
 					if (is_selected) {
@@ -1388,15 +1320,15 @@ int Menu_options(MenuList* list) {
 			if (chrome) SDL_BlitSurface(chrome, NULL, screen, NULL);
 
 			int dx = 0, dy = 0;
-			Menu_motion_offset(&dx, &dy);
-			MenuItem* selected_item = &items[selected];
+			NEO_List_offset(&nav, &dx, &dy);
+			MenuItem* selected_item = &items[nav.selected];
 			NEO_list_row(screen,
 				(SDL_Rect){list_x + dx, NEO_LIST_TOP + selected_row * row_h + dy, list_w, row_h},
 				selected_item->name, Menu_option_value(selected_item, true, await_input),
 				NEO_ROW_SELECTED);
 
 			Menu_present(screen);
-			redraw = Menu_motion_active();
+			redraw = NEO_List_animating(&nav) || Menu_motion_active();
 		} else {
 			redraw = 0;
 			GFX_delay();
@@ -1743,6 +1675,21 @@ static SDL_Rect Menu_findGameRect(SDL_Surface* surface) {
 	return rect;
 }
 
+static int Menu_main_horizontal(NEO_List* nav, int dir, void* userdata) {
+	char* disc_name = (char*)userdata;
+	int selected = nav->selected;
+	if (menu.total_discs > 1 && selected == ITEM_CONT) {
+		menu.disc = (menu.disc + dir + menu.total_discs) % menu.total_discs;
+		if (disc_name) sprintf(disc_name, "Disc %i", menu.disc + 1);
+		return 1;
+	}
+	if (selected == ITEM_SAVE || selected == ITEM_LOAD) {
+		menu.slot = (menu.slot + dir + MENU_SLOT_COUNT) % MENU_SLOT_COUNT;
+		return 1;
+	}
+	return 0;
+}
+
 void Menu_loop(void) {
 	PAD_setUIFeedback(1);
 
@@ -1806,7 +1753,8 @@ void Menu_loop(void) {
 		sprintf(disc_name, "Disc %i", menu.disc+1);
 	}
 		
-	int selected = 0; // resets every launch
+	NEO_List nav;
+	NEO_List_init(&nav, NEO_LIST_WRAP_ALWAYS);
 	Menu_initState();
 	
 	int status = STATUS_CONT; // TODO: no longer used?
@@ -1818,7 +1766,7 @@ void Menu_loop(void) {
 	SDL_Surface* chrome = NULL;
 	int max_visible = (screen->h - NEO_LIST_TOP - NEO_HINT_H - SCALE1(PADDING) - SCALE1(24)) / NEO_ROW_H;
 	if (max_visible < 3) max_visible = 3;
-	int start = 0;
+	NEO_List_set_bounds(&nav, MENU_ITEM_COUNT, max_visible);
 
 	//set vid.blit to null for menu drawing no need for blitrender drawing
 	GFX_clearShaders();
@@ -1834,50 +1782,14 @@ void Menu_loop(void) {
 			break;
 		}
 		
-		if (PAD_justRepeated(BTN_UP)) {
-			if (NEO_list_move_selection(&selected, MENU_ITEM_COUNT, -1, 1)) {
-				Menu_motion_begin(0, -1);
-				dirty = 1;
-			}
-		}
-		else if (PAD_justRepeated(BTN_DOWN)) {
-			if (NEO_list_move_selection(&selected, MENU_ITEM_COUNT, 1, 1)) {
-				Menu_motion_begin(0, 1);
-				dirty = 1;
-			}
-		}
-		else if (PAD_justRepeated(BTN_LEFT)) {
-			if (menu.total_discs>1 && selected==ITEM_CONT) {
-				menu.disc -= 1;
-				if (menu.disc<0) menu.disc += menu.total_discs;
-				Menu_motion_begin(-1, 0);
-				dirty = 1;
-				sprintf(disc_name, "Disc %i", menu.disc+1);
-			}
-			else if (selected==ITEM_SAVE || selected==ITEM_LOAD) {
-				menu.slot -= 1;
-				if (menu.slot<0) menu.slot += MENU_SLOT_COUNT;
-				Menu_motion_begin(-1, 0);
-				dirty = 1;
-			}
-		}
-		else if (PAD_justRepeated(BTN_RIGHT)) {
-			if (menu.total_discs>1 && selected==ITEM_CONT) {
-				menu.disc += 1;
-				if (menu.disc==menu.total_discs) menu.disc -= menu.total_discs;
-				Menu_motion_begin(1, 0);
-				dirty = 1;
-				sprintf(disc_name, "Disc %i", menu.disc+1);
-			}
-			else if (selected==ITEM_SAVE || selected==ITEM_LOAD) {
-				menu.slot += 1;
-				if (menu.slot>=MENU_SLOT_COUNT) menu.slot -= MENU_SLOT_COUNT;
-				Menu_motion_begin(1, 0);
-				dirty = 1;
-			}
+		NEO_List_set_bounds(&nav, MENU_ITEM_COUNT, max_visible);
+		NEO_ListHooks nav_hooks = { Menu_main_horizontal, NULL, disc_name };
+		if (NEO_List_poll(&nav, &nav_hooks)) {
+			Menu_fade_begin();
+			dirty = 1;
 		}
 		
-		if (dirty && (selected==ITEM_SAVE || selected==ITEM_LOAD)) {
+		if (dirty && (nav.selected==ITEM_SAVE || nav.selected==ITEM_LOAD)) {
 			Menu_updateState();
 		}
 		
@@ -1886,7 +1798,7 @@ void Menu_loop(void) {
 			show_menu = 0;
 		}
 		else if (PAD_justPressed(BTN_A)) {
-			switch(selected) {
+			switch(nav.selected) {
 				case ITEM_CONT:
 				if (menu.total_discs && rom_disc!=menu.disc) {
 						status = STATUS_DISC;
@@ -1954,18 +1866,16 @@ void Menu_loop(void) {
 
 		PWR_update(&dirty, &show_setting, Menu_beforeSleep, Menu_afterSleep);
 
-		int previous_start = start;
 		max_visible = (screen->h - NEO_LIST_TOP - NEO_HINT_H - SCALE1(PADDING) - SCALE1(24)) / NEO_ROW_H;
 		if (max_visible < 3) max_visible = 3;
-		start = NEO_list_scroll_start(selected, start, MENU_ITEM_COUNT, max_visible);
-		if (start != previous_start) dirty = 1;
-		int end = MIN(start + max_visible, MENU_ITEM_COUNT);
-		int selected_row = selected - start;
+		NEO_List_set_bounds(&nav, MENU_ITEM_COUNT, max_visible);
+		NEO_List_sync(&nav);
+		int selected_row = nav.selected - nav.start;
 
 		int list_x = SCALE1(PADDING);
 		int list_w = screen->w - SCALE1(PADDING * 2);
 		int row_h = NEO_ROW_H;
-		bool show_preview = (selected == ITEM_SAVE || selected == ITEM_LOAD);
+		bool show_preview = (nav.selected == ITEM_SAVE || nav.selected == ITEM_LOAD);
 
 		int preview_w = SCALE1(140);
 		int preview_h = preview_w * 3 / 4;
@@ -1996,12 +1906,12 @@ void Menu_loop(void) {
 					Neo_slot_preview(target, (SDL_Rect){preview_x, preview_y, preview_w, preview_card_h});
 				}
 
-				for (int i = start; i < end; i++) {
-					if (i == selected) continue;
+				for (int i = nav.start; i < nav.end; i++) {
+					if (i == nav.selected) continue;
 					const char* value = NULL;
 					if (i == ITEM_CONT && menu.total_discs > 1) value = disc_name;
 					NEO_list_row(target,
-						(SDL_Rect){list_x, NEO_LIST_TOP + (i - start) * row_h, list_w, row_h},
+						(SDL_Rect){list_x, NEO_LIST_TOP + (i - nav.start) * row_h, list_w, row_h},
 						menu.items[i], value, NEO_ROW_NORMAL);
 				}
 				dirty = 0;
@@ -2010,12 +1920,12 @@ void Menu_loop(void) {
 			if (chrome) SDL_BlitSurface(chrome, NULL, screen, NULL);
 
 			int dx = 0, dy = 0;
-			Menu_motion_offset(&dx, &dy);
+			NEO_List_offset(&nav, &dx, &dy);
 			const char* value = NULL;
-			if (selected == ITEM_CONT && menu.total_discs > 1) value = disc_name;
+			if (nav.selected == ITEM_CONT && menu.total_discs > 1) value = disc_name;
 			NEO_list_row(screen,
 				(SDL_Rect){list_x + dx, NEO_LIST_TOP + selected_row * row_h + dy, list_w, row_h},
-				menu.items[selected], value, NEO_ROW_SELECTED);
+				menu.items[nav.selected], value, NEO_ROW_SELECTED);
 
 			Menu_present(screen);
 
@@ -2027,7 +1937,7 @@ void Menu_loop(void) {
 			}
 			if (Menu_preview_service()) dirty = 1;
 
-			redraw = Menu_motion_active();
+			redraw = NEO_List_animating(&nav) || Menu_motion_active();
 		} else {
 			// please dont flip cause it will cause current_fps dip and audio is weird first seconds
 			redraw = 0;

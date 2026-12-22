@@ -431,7 +431,7 @@ static void runUpdaterMode(Context &ctx, SDL_Surface *neo_bg)
     GFX_clear(ctx.screen);
     NEO_fill(ctx.screen, (SDL_Rect){0, 0, ctx.screen->w, ctx.screen->h}, NEO_color(NEO_BG));
     NEO_blit_background(ctx.screen, neo_bg);
-    NEO_header(ctx.screen, "NBUI / UPDATER", "UPDATE", ctx.screen->w - SCALE1(PADDING) - SCALE1(12));
+    NEO_header(ctx.screen, "TOOL", "UPDATE", ctx.screen->w - SCALE1(PADDING) - SCALE1(12));
     menu->draw(ctx.screen, listRect, titleRect);
     GFX_flip(ctx.screen);
 
@@ -475,7 +475,7 @@ static void runUpdaterMode(Context &ctx, SDL_Surface *neo_bg)
             int ow = NEO_blitHardwareGroup(ctx.screen, ctx.show_setting);
             int max_width = ctx.screen->w - SCALE1(PADDING * 2) - ow;
 
-            NEO_header(ctx.screen, "NBUI / UPDATER", "UPDATE", ctx.screen->w - SCALE1(PADDING) - ow - SCALE1(12));
+            NEO_header(ctx.screen, "TOOL", "UPDATE", ctx.screen->w - SCALE1(PADDING) - ow - SCALE1(12));
             titleRect = {SCALE1(PADDING), SCALE1(PADDING), max_width, SCALE1(PILL_SIZE)};
 
             if (ctx.show_setting && !GetHDMI())
@@ -1319,7 +1319,7 @@ int main(int argc, char *argv[])
 
                 std::string active_title = ctx.menu->getActiveTitle();
                 if (active_title == "Main") active_title = "SETTINGS";
-                NEO_header(ctx.screen, "NBUI / SETTINGS", active_title.c_str(), ctx.screen->w - SCALE1(PADDING) - ow - SCALE1(12));
+                NEO_header(ctx.screen, "TOOL", active_title.c_str(), ctx.screen->w - SCALE1(PADDING) - ow - SCALE1(12));
                 titleRect = {SCALE1(PADDING), SCALE1(PADDING), max_width, SCALE1(PILL_SIZE)};
 
                 if (ctx.appManagesHints && !ctx.menu->usesCustomHints())

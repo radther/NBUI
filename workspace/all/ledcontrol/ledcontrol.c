@@ -64,10 +64,8 @@ static LedLayout layout;
 static int combined_brightness = 0;
 static int num_lights = 0;
 static int selected_light = 0;
-static int selected_setting = 0;
 static int show_setting = 0;
-static NEO_Shake row_shake = {0};
-static int row_shake_axis = 1;
+static NEO_List list;
 static NEO_Shake light_shake = {0};
 
 // Resolves an effect id to the index the platform's effect list holds it at,
@@ -369,45 +367,48 @@ static void draw_light_card(SDL_Surface* dst, const char* name, uint32_t color) 
 		name_w, NEO_color(NEO_INK), -1);
 }
 
-static void draw_settings(SDL_Surface* dst, LightSettings* light) {
-	int shake = NEO_shake_offset(&row_shake);
-	int shake_x = row_shake_axis == 0 ? shake : 0;
-	int shake_y = row_shake_axis == 1 ? shake : 0;
-
-	for (int i = 0; i < NUM_MAIN_OPTIONS; i++) {
-		SDL_Rect row = layout.rows[i];
-		if (i == selected_setting) {
-			row.x += shake_x;
-			row.y += shake_y;
-		}
-		int state = i == selected_setting ? NEO_ROW_SELECTED : NEO_ROW_NORMAL;
-		char value[128];
-		switch (i) {
-		case 0:
-			NEO_list_row(dst, row, setting_label(i),
-				effect_name_for(selected_light, light->effect), state);
-			break;
-		case 1: {
-			char hex[16];
-			format_color_hex(light->color1, hex, sizeof(hex));
-			NEO_list_row_color(dst, row, setting_label(i), hex,
-				color_rgba(light->color1), state);
-			break;
-		}
-		case 2:
-			snprintf(value, sizeof(value), "%d ms", light->speed);
-			NEO_list_row(dst, row, setting_label(i), value, state);
-			break;
-		case 3:
-			snprintf(value, sizeof(value), "%d%%", light->brightness);
-			NEO_list_row(dst, row, setting_label(i), value, state);
-			break;
-		case 4:
-			snprintf(value, sizeof(value), "%d%%", light->inbrightness);
-			NEO_list_row(dst, row, setting_label(i), value, state);
-			break;
-		}
+static void led_row_cb(SDL_Surface* dst, SDL_Rect row, int index,
+	int selected, void* userdata) {
+	LightSettings* light = (LightSettings*)userdata;
+	int state = selected ? NEO_ROW_SELECTED : NEO_ROW_NORMAL;
+	char value[128];
+	switch (index) {
+	case 0:
+		NEO_list_row(dst, row, setting_label(index),
+			effect_name_for(selected_light, light->effect), state);
+		break;
+	case 1: {
+		char hex[16];
+		format_color_hex(light->color1, hex, sizeof(hex));
+		NEO_list_row_color(dst, row, setting_label(index), hex,
+			color_rgba(light->color1), state);
+		break;
 	}
+	case 2:
+		snprintf(value, sizeof(value), "%d ms", light->speed);
+		NEO_list_row(dst, row, setting_label(index), value, state);
+		break;
+	case 3:
+		snprintf(value, sizeof(value), "%d%%", light->brightness);
+		NEO_list_row(dst, row, setting_label(index), value, state);
+		break;
+	case 4:
+		snprintf(value, sizeof(value), "%d%%", light->inbrightness);
+		NEO_list_row(dst, row, setting_label(index), value, state);
+		break;
+	}
+}
+
+static void draw_settings(SDL_Surface* dst, LightSettings* light) {
+	NEO_List_set_bounds(&list, NUM_MAIN_OPTIONS, NUM_MAIN_OPTIONS);
+	NEO_List_set_row_height(&list, layout.row_h);
+	NEO_List_draw(dst, &list, layout.rows[0], led_row_cb, light);
+}
+
+static int led_list_horizontal(NEO_List* list_ref, int dir, void* userdata) {
+	(void)dir;
+	(void)userdata;
+	return handle_light_input(&lightsDefault[selected_light], list_ref->selected);
 }
 
 static void draw_hint_card(SDL_Surface* dst) {
@@ -419,7 +420,7 @@ static void draw_hint_card(SDL_Surface* dst) {
 	int inner_w = box.w - pad_x * 2;
 	if (inner_w < 1) inner_w = 1;
 	char wrapped[512];
-	NEO_wrap_text_block(font.label, setting_hint(selected_setting),
+	NEO_wrap_text_block(font.label, setting_hint(list.selected),
 		wrapped, sizeof(wrapped), inner_w);
 	int inner_h = box.h - border * 2;
 	int text_h = NEO_wrapped_text_height(font.label, wrapped, 0);
@@ -573,6 +574,11 @@ int main(int argc, char* argv[]) {
 	}
 
 	compute_layout(screen);
+	NEO_List_init(&list, NEO_LIST_WRAP_INITIAL);
+	NEO_List_set_bounds(&list, NUM_MAIN_OPTIONS, NUM_MAIN_OPTIONS);
+	NEO_List_set_row_height(&list, layout.row_h);
+	NEO_List_reset(&list);
+	list.flags = NEO_LIST_FLAG_SUPPRESS_SHOULDER;
 
 	int quit = 0;
 	int dirty = 1;
@@ -597,26 +603,6 @@ int main(int argc, char* argv[]) {
 		if (PAD_justPressed(BTN_B)) {
 			quit = 1;
 		}
-		else if (PAD_justRepeated(BTN_DOWN)) {
-			int previous = selected_setting;
-			NEO_list_move_selection(&selected_setting, NUM_MAIN_OPTIONS, 1,
-				PAD_justPressed(BTN_DOWN));
-			if (selected_setting != previous) {
-				row_shake_axis = 1;
-				NEO_shake_start(&row_shake, 1, CFG_getMenuAnimations());
-				dirty = 1;
-			}
-		}
-		else if (PAD_justRepeated(BTN_UP)) {
-			int previous = selected_setting;
-			NEO_list_move_selection(&selected_setting, NUM_MAIN_OPTIONS, -1,
-				PAD_justPressed(BTN_UP));
-			if (selected_setting != previous) {
-				row_shake_axis = 1;
-				NEO_shake_start(&row_shake, -1, CFG_getMenuAnimations());
-				dirty = 1;
-			}
-		}
 		else if (PAD_justPressed(BTN_L1)) {
 			int previous = selected_light;
 			NEO_list_move_selection(&selected_light, num_lights, -1, 1);
@@ -633,16 +619,15 @@ int main(int argc, char* argv[]) {
 				dirty = 1;
 			}
 		}
-		else if (PAD_justPressed(BTN_LEFT) || PAD_justPressed(BTN_RIGHT)) {
-			int dir = PAD_justPressed(BTN_RIGHT) ? 1 : -1;
-			if (handle_light_input(&lightsDefault[selected_light], selected_setting)) {
-				row_shake_axis = 0;
-				NEO_shake_start(&row_shake, dir, CFG_getMenuAnimations());
+		else {
+			NEO_ListHooks hooks = { led_list_horizontal, NULL, NULL };
+			NEO_List_set_bounds(&list, NUM_MAIN_OPTIONS, NUM_MAIN_OPTIONS);
+			NEO_List_set_row_height(&list, layout.row_h);
+			if (NEO_List_poll(&list, &hooks))
 				dirty = 1;
-			}
 		}
 
-		if (dirty || NEO_shake_active(&row_shake) || NEO_shake_active(&light_shake)) {
+		if (dirty || NEO_List_animating(&list) || NEO_shake_active(&light_shake)) {
 			draw_main(screen);
 			GFX_flip(screen);
 			dirty = 0;

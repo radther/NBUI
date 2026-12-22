@@ -30,17 +30,20 @@ launcher.
   caption, used by Game Tracker), `NEO_toast_create` / `NEO_toast_rect` /
   `NEO_toast_draw` (shared `BOOTING...` / `EXITING...` bottom status toast),
   `NEO_text_alpha` (alpha-faded text used by the in-game pause menus),
-  `NEO_list_move_selection` (clamped/wrapping cursor step shared by Game
-  Tracker, Pak Store and Scraper), `NEO_spring_ease` / `NEO_shake` /
-  `NEO_pop_blit` / `NEO_pop_progress` / `NEO_pop_fade` / `NEO_scrim` /
-  `NEO_pop_scrim` (main-UI pan spring, 160ms selection bounce, overshooting
-  pop-in overlay and its timed scrim/fade; every list selection uses the
-  shared `NEO_Shake` helper across NextUI, Files, Settings, Game Tracker,
-  Pak Store, Scraper and the in-game pause lists),
-  `NEO_list_scroll_start` (shared lookahead scroll helper keeping one row
-  visible above/below the selection, used by the main list, Files, Settings,
-  Game Tracker, Pak Store, Scraper and in-game pause lists), and
-  `NEO_color_mix`
+  `NEO_list_move_selection` (clamped/wrapping cursor step), `NEO_List`
+  (the one shared stateful list view: owns count, cursor, lookahead scroll
+  window, direction-aware shake, directional input polling and two-pass row
+  rendering; screens supply row data/callbacks plus hooks for special
+  navigation/value actions), `NEO_ListRow` / `NEO_List_draw_data` (declarative
+  text/icons/colour/thumb rows), `NEO_spring_ease` / `NEO_shake` /
+  `NEO_Shake` (horizontal/vertical axis support) / `NEO_pop_blit` /
+  `NEO_pop_progress` / `NEO_pop_fade` / `NEO_scrim` / `NEO_pop_scrim`
+  (main-UI pan spring, 160ms selection bounce, overshooting pop-in overlay
+  and its timed scrim/fade),
+  `NEO_list_scroll_start` (lookahead window math used inside `NEO_List`), and
+  `NEO_color_mix`. The shared list view is used by the NextUI home screen,
+  Settings (via C++ `MenuList`), Files, Pak Store, Scraper, Game Tracker,
+  Led Control and the in-game pause/options menus.
 - Main menu composition: `workspace/all/nextui/nextui.c`
 - Settings composition: `workspace/all/settings/menu.cpp`,
   `settings.cpp`, `wifimenu.cpp`, `btmenu.cpp`, `keyboardprompt.cpp`,
@@ -158,11 +161,16 @@ and graphs stay readable.
 
 ## Animations
 
-- Main-menu selection snaps to the new row immediately, then plays a 160ms
-  direction-aware spring: Up/Down dip up/down, while Left/Right page jumps and
-  L1/R1 alphabet jumps dip left/right along the motion direction, even when
-  multiple rows are skipped. The list rows themselves stay still; only the
-  card + text and floating cart shake.
+- All list views are driven by the shared `NEO_List` component. It handles
+  Up/Down cursor movement (with configurable wrap), lookahead scrolling,
+  Left/Right and L1/R1 hooks, and the 160ms directional shake. Screens pass row
+  callbacks/data and optional hooks only for special cases (home page jumps,
+  Settings value/toggle changes, Files pane actions, etc.).
+- All lists: Up/Down shake vertically. Left/Right and L1/R1 shake the current
+  row horizontally even when the cursor does not move (for example Settings
+  value/toggle rows); when a hook moves the cursor instead, the shake follows
+  the actual move. The list rows themselves stay still; only the selected card
+  and floating cart follow the shake offset.
 - The list keeps one row of context above and below the cursor when possible.
   When the window shifts under a cursor already at the margin, the rows snap
   instantly and the cursor still does its spring, so the feedback stays on the
@@ -170,18 +178,13 @@ and graphs stay readable.
 - Selected title text fades in over 70ms from the new row. The card and text are
   separate ARGB surfaces; `PLAT_drawOnLayer` respects
   `SDL_SetSurfaceAlphaMod` so the text can fade without an opaque background.
-- Settings lists: the selected row also snaps instantly and plays the same
-  direction-aware 160ms spring. Left/Right and L1/R1 shake the current row
-  horizontally even when the cursor stays put (value changes, toggles and
-  no-op rows), while Up/Down shake vertically. This lives in the shared
-  `MenuList` base (and the custom color picker), so every Settings screen
-  inherits it; the main loop redraws only while `MenuList::animating()`.
-- In-game pause/options lists now use the shared `NEO_list_row` rows and
-  `NEO_list_move_selection` cursor step, so their fonts, row heights, cards and
-  scrolling match the rest of the Neo UI. The selected row uses the same 160ms
-  direction-aware card shake; left/right value changes shake horizontally;
-  up/down row changes shake vertically. The achievement list still uses its
-  custom icon/arrow row for now.
+- Settings lists inherit the shared `NEO_List` through the C++ `MenuList` base
+  (and the custom color picker uses the same engine directly), so every
+  Settings screen and submenu gets the same directional shake. Settings uses
+  the standard `TOOL` header kicker with the page title beside it.
+- In-game pause/options and achievement lists also use `NEO_List` for cursor,
+  scroll, input and direction-aware shake while keeping their custom row
+  drawing and paused-game chrome caching.
 - Pause options/subscreens use the same camera pan as system navigation:
   opening a submenu enters from the right, backing out enters from the left,
   with the same 170ms/240ms snappy/comfy timing.

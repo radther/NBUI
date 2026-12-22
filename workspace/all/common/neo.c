@@ -367,6 +367,201 @@ int NEO_list_move_selection(int* selected, int count, int delta, int wrap) {
 	return *selected != previous;
 }
 
+// ---------------------------------------------------------------------------
+// Shared stateful list view
+
+void NEO_List_init(NEO_List* list, int wrap) {
+	if (!list) return;
+	memset(list, 0, sizeof(*list));
+	list->rows = 1;
+	list->row_h = NEO_ROW_H;
+	list->wrap = wrap;
+}
+
+void NEO_List_sync(NEO_List* list) {
+	if (!list) return;
+	if (list->rows < 1) list->rows = 1;
+	if (list->row_h < 1) list->row_h = NEO_ROW_H;
+	if (list->count <= 0) {
+		list->count = 0;
+		list->selected = 0;
+		list->start = 0;
+		list->end = 0;
+		return;
+	}
+	if (list->selected < 0) list->selected = 0;
+	if (list->selected >= list->count) list->selected = list->count - 1;
+	list->start = NEO_list_scroll_start(list->selected, list->start,
+		list->count, list->rows);
+	list->end = MIN(list->count, list->start + list->rows);
+}
+
+void NEO_List_set_bounds(NEO_List* list, int count, int rows) {
+	if (!list) return;
+	list->count = count > 0 ? count : 0;
+	if (rows > 0) list->rows = rows;
+	NEO_List_sync(list);
+}
+
+void NEO_List_set_row_height(NEO_List* list, int row_h) {
+	if (!list) return;
+	list->row_h = row_h > 0 ? row_h : NEO_ROW_H;
+}
+
+void NEO_List_set_selected(NEO_List* list, int selected) {
+	if (!list) return;
+	list->selected = selected;
+	NEO_List_sync(list);
+}
+
+void NEO_List_reset(NEO_List* list) {
+	if (!list) return;
+	list->selected = 0;
+	list->start = 0;
+	NEO_shake_start(&list->shake, 0, 0);
+	NEO_List_sync(list);
+}
+
+void NEO_List_shake(NEO_List* list, int dir, int axis) {
+	if (!list) return;
+	NEO_shake_start_axis(&list->shake, dir, axis, CFG_getMenuAnimations());
+}
+
+int NEO_List_move(NEO_List* list, int delta, int wrap, int axis) {
+	if (!list) return 0;
+	NEO_List_sync(list);
+	int previous = list->selected;
+	if (!NEO_list_move_selection(&list->selected, list->count, delta, wrap))
+		return 0;
+	NEO_List_sync(list);
+	NEO_List_shake(list, delta < 0 ? -1 : 1, axis);
+	return 1;
+}
+
+int NEO_List_poll(NEO_List* list, const NEO_ListHooks* hooks) {
+	if (!list) return 0;
+	NEO_List_sync(list);
+	int changed = 0;
+	int wrap = list->wrap;
+	if (PAD_justRepeated(BTN_UP)) {
+		int this_wrap = wrap == NEO_LIST_WRAP_ALWAYS ||
+			(wrap == NEO_LIST_WRAP_INITIAL && PAD_justPressed(BTN_UP));
+		if (NEO_List_move(list, -1, this_wrap, 1)) changed = 1;
+	}
+	else if (PAD_justRepeated(BTN_DOWN)) {
+		int this_wrap = wrap == NEO_LIST_WRAP_ALWAYS ||
+			(wrap == NEO_LIST_WRAP_INITIAL && PAD_justPressed(BTN_DOWN));
+		if (NEO_List_move(list, 1, this_wrap, 1)) changed = 1;
+	}
+	if (!(list->flags & NEO_LIST_FLAG_SUPPRESS_HORIZONTAL) &&
+			(PAD_justRepeated(BTN_LEFT) || PAD_justRepeated(BTN_RIGHT))) {
+		int dir = PAD_justRepeated(BTN_LEFT) ? -1 : 1;
+		int before = list->selected;
+		if (hooks && hooks->on_horizontal)
+			hooks->on_horizontal(list, dir, hooks->userdata);
+		NEO_List_sync(list);
+		int moved = (list->selected > before) - (list->selected < before);
+		NEO_List_shake(list, moved ? moved : dir, 0);
+		changed = 1;
+	}
+	if (!(list->flags & NEO_LIST_FLAG_SUPPRESS_SHOULDER) &&
+			(PAD_justRepeated(BTN_L1) || PAD_justRepeated(BTN_R1))) {
+		int dir = PAD_justRepeated(BTN_L1) ? -1 : 1;
+		int before = list->selected;
+		if (hooks && hooks->on_shoulder)
+			hooks->on_shoulder(list, dir, hooks->userdata);
+		NEO_List_sync(list);
+		int moved = (list->selected > before) - (list->selected < before);
+		NEO_List_shake(list, moved ? moved : dir, 0);
+		changed = 1;
+	}
+	return changed;
+}
+
+int NEO_List_animating(const NEO_List* list) {
+	return list && NEO_shake_active(&list->shake);
+}
+
+void NEO_List_offset(NEO_List* list, int* dx, int* dy) {
+	if (!list) {
+		if (dx) *dx = 0;
+		if (dy) *dy = 0;
+		return;
+	}
+	NEO_shake_offset_xy(&list->shake, dx, dy);
+}
+
+static void neo_list_draw_row_pass(SDL_Surface* dst, NEO_List* list, SDL_Rect area,
+	int pass_selected, int dx, int dy, NEO_ListDrawRowFn draw_row, void* userdata) {
+	if (!dst || !draw_row) return;
+	int start = list->start;
+	int end = list->end;
+	for (int index = start; index < end; index++) {
+		int selected = index == list->selected;
+		if (selected != pass_selected) continue;
+		SDL_Rect row = {
+			area.x + (selected ? dx : 0),
+			area.y + (index - start) * list->row_h + (selected ? dy : 0),
+			area.w,
+			list->row_h,
+		};
+		draw_row(dst, row, index, selected, userdata);
+	}
+}
+
+void NEO_List_draw(SDL_Surface* dst, NEO_List* list, SDL_Rect area,
+	NEO_ListDrawRowFn draw_row, void* userdata) {
+	if (!dst || !list) return;
+	NEO_List_sync(list);
+	int dx = 0, dy = 0;
+	NEO_List_offset(list, &dx, &dy);
+	neo_list_draw_row_pass(dst, list, area, 0, dx, dy, draw_row, userdata);
+	neo_list_draw_row_pass(dst, list, area, 1, dx, dy, draw_row, userdata);
+}
+
+void NEO_List_draw_data(SDL_Surface* dst, NEO_List* list, SDL_Rect area,
+	NEO_ListRowAtFn row_at, void* userdata) {
+	if (!dst || !list || !row_at) return;
+	NEO_List_sync(list);
+	NEO_ListRow rows[64];
+	int n = list->end - list->start;
+	if (n > 64) n = 64;
+	for (int j = 0; j < n; j++) {
+		memset(&rows[j], 0, sizeof(rows[j]));
+		rows[j].icon_right = -1;
+		rows[j].icon_left = -1;
+		row_at(list, list->start + j, &rows[j], userdata);
+	}
+	int dx = 0, dy = 0;
+	NEO_List_offset(list, &dx, &dy);
+	for (int pass = 0; pass < 2; pass++) {
+		for (int j = 0; j < n; j++) {
+			int index = list->start + j;
+			int selected = index == list->selected;
+			if (selected != pass) continue;
+			SDL_Rect row = {
+				area.x + (selected ? dx : 0),
+				area.y + j * list->row_h + (selected ? dy : 0),
+				area.w,
+				list->row_h,
+			};
+			int state = selected ? NEO_ROW_SELECTED : NEO_ROW_NORMAL;
+			NEO_ListRow* info = &rows[j];
+			if (info->kind == NEO_LIST_ROW_ICONS)
+				NEO_list_row_icons(dst, row, info->title, state,
+					info->icon_right, info->icon_left);
+			else if (info->kind == NEO_LIST_ROW_COLOR)
+				NEO_list_row_color(dst, row, info->title, info->meta,
+					info->swatch, state);
+			else if (info->kind == NEO_LIST_ROW_THUMB)
+				NEO_thumb_row(dst, row, info->thumb, info->title,
+					info->meta, info->caption, state);
+			else
+				NEO_list_row(dst, row, info->title, info->meta, state);
+		}
+	}
+}
+
 SDL_Surface* NEO_make_background(int w, int h) {
 	(void)w;
 	(void)h;

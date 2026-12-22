@@ -311,6 +311,7 @@ InputReactionHint TextInputMenuItem::handleInput(int &dirty) {
 MenuList::MenuList(MenuItemType type, const std::string &descp, std::vector<AbstractMenuItem*> items, MenuListCallback on_change, MenuListCallback on_confirm)
     : type(type), desc(descp), items(items), on_change(on_change), on_confirm(on_confirm)
 {
+    NEO_List_init(&nav, NEO_LIST_WRAP_ALWAYS);
     // best effort layout based on the platform defines, user should really call performLayout manually
     performLayout((SDL_Rect){0, 0, FIXED_WIDTH, FIXED_HEIGHT});
     layout_called = false;
@@ -333,18 +334,8 @@ static int neo_menu_desc_reserve()
 void MenuList::clampScope()
 {
     int rows = std::max(1, scope.max_visible_options);
-    if (scope.count <= 0) {
-        scope.start = 0;
-        scope.end = 0;
-        scope.selected = 0;
-        scope.visible_rows = 0;
-        return;
-    }
-    if (scope.selected >= scope.count) scope.selected = scope.count - 1;
-    if (scope.selected < 0) scope.selected = 0;
-    scope.start = NEO_list_scroll_start(scope.selected, scope.start, scope.count, rows);
-    scope.end = std::min(scope.count, scope.start + rows);
-    scope.visible_rows = std::min(scope.count, rows);
+    NEO_List_set_bounds(&nav, scope.count, rows);
+    scope.visible_rows = nav.end - nav.start;
 }
 
 void MenuList::fitVisibleRows(int height)
@@ -359,16 +350,13 @@ void MenuList::fitVisibleRows(int height)
 void MenuList::performLayout(const SDL_Rect &dst)
 {
     ReadLock r(itemLock);
-    // TODO: consecutive calls to this should only update max_visible rows
-    // and try to persist the current selection state
-    // TODO: If we ever need to add menu entries dynamically, this potentially
-    // needs to be called again after.
-    scope.start = 0;
-    scope.selected = 0;
     scope.count = items.size();
     scope.max_visible_options = (dst.h - neo_menu_desc_reserve()) / NEO_ROW_H;
     if (scope.max_visible_options < 1)
         scope.max_visible_options = 1;
+    NEO_List_init(&nav, NEO_LIST_WRAP_ALWAYS);
+    clampScope();
+    NEO_List_reset(&nav);
     clampScope();
 
     for (auto itm : items)
@@ -382,8 +370,8 @@ bool MenuList::selectNext()
 {
     if (scope.count <= 0)
         return true;
-    NEO_list_move_selection(&scope.selected, scope.count, 1, 1);
-    clampScope();
+    if (NEO_List_move(&nav, 1, 1, 1))
+        clampScope();
     return true;
 }
 
@@ -391,8 +379,8 @@ bool MenuList::selectPrev()
 {
     if (scope.count <= 0)
         return true;
-    NEO_list_move_selection(&scope.selected, scope.count, -1, 1);
-    clampScope();
+    if (NEO_List_move(&nav, -1, 1, 1))
+        clampScope();
     return true;
 }
 
@@ -401,14 +389,14 @@ std::string MenuList::getSelectedItemName() const
     if(items.empty())
         return "";
 
-    int selected_row = scope.selected - scope.start;
+    int selected_row = nav.selected - nav.start;
     return items.at(selected_row)->getName();
 }
 
 std::string MenuList::getActiveTitle() const
 {
     if (items.empty()) return desc;
-    auto cur = items.at(scope.selected);
+    auto cur = items.at(nav.selected);
     if (cur && cur->isDeferred() && cur->getSubMenu())
         return cur->getSubMenu()->getActiveTitle();
     return desc;
@@ -420,7 +408,7 @@ bool MenuList::usesCustomHints() const
         return true;
     if (items.empty())
         return false;
-    auto cur = items.at(scope.selected);
+    auto cur = items.at(nav.selected);
     if (cur && cur->isDeferred() && cur->getSubMenu())
         return cur->getSubMenu()->usesCustomHints();
     return false;
@@ -435,11 +423,11 @@ bool MenuList::selectByName(const std::string &name)
     for (int i = 0; i < items.size() && toSelect < 0; i++)
         if(items.at(i)->getName() == name)
             toSelect = i;
-    //LOG_info("Found element %s (%d) at pos %d\n", name.c_str(), scope.selected - scope.start, toSelect);
+    //LOG_info("Found element %s (%d) at pos %d\n", name.c_str(), nav.selected - nav.start, toSelect);
     if (toSelect >= 0)
     {
         performLayout((SDL_Rect){0, 0, FIXED_WIDTH, FIXED_HEIGHT});
-        scope.selected = toSelect;
+        NEO_List_set_selected(&nav, toSelect);
         clampScope();
         return true;
     }
@@ -472,20 +460,15 @@ InputReactionHint MenuList::handleInput(int &dirty, int &quit)
     }
 
     ReadLock r(itemLock);
-    AbstractMenuItem *cur = items.at(scope.selected);
+    NEO_List_sync(&nav);
+    AbstractMenuItem *cur = items.at(nav.selected);
     InputReactionHint handled = cur->handleInput(dirty);
-    // Left/right (and L1/R1) adjust the current row without moving the
-    // cursor. Shake that row horizontally on every press/repeat. Deferred
-    // submenus handle their own shake when they recurse above.
-    if (!cur->isDeferred())
-    {
-        int dir = 0;
-        if (PAD_justRepeated(BTN_LEFT) || PAD_justRepeated(BTN_L1)) dir = -1;
-        else if (PAD_justRepeated(BTN_RIGHT) || PAD_justRepeated(BTN_R1)) dir = 1;
-        if (dir != 0 && startBump(dir, 0))
-            dirty = 1;
-    }
-    if(handled == ResetAllItems) {
+    int nav_changed = 0;
+    if (handled != ResetAllItems && handled != Exit)
+        nav_changed = NEO_List_poll(&nav, nullptr);
+    if (nav_changed)
+        dirty = 1;
+    if (handled == ResetAllItems) {
         resetAllItems();
         dirty = 1;
         return NoOp;
@@ -496,24 +479,10 @@ InputReactionHint MenuList::handleInput(int &dirty, int &quit)
     }
     else if (handled != Unhandled)
         return handled;
+    if (nav_changed)
+        return NoOp;
 
-    if (PAD_justRepeated(BTN_UP))
-    {
-        if (scope.selected == 0 && !PAD_justPressed(BTN_UP))
-            return NoOp; // stop at top
-        if (selectPrev())
-            dirty = 1;
-        return NoOp;
-    }
-    else if (PAD_justRepeated(BTN_DOWN))
-    {
-        if (scope.selected == scope.count - 1 && !PAD_justPressed(BTN_DOWN))
-            return NoOp; // stop at bottom
-        if (selectNext())
-            dirty = 1;
-        return NoOp;
-    }
-    else if (on_change)
+    if (on_change)
     {
         // do we even need this?
     }
@@ -536,7 +505,7 @@ void MenuList::draw(SDL_Surface *surface, const SDL_Rect &dst, const SDL_Rect &d
     fitVisibleRows(dst.h);
     ReadLock r(itemLock);
 
-    auto cur = !items.empty() ? items.at(scope.selected) : nullptr;
+    auto cur = !items.empty() ? items.at(nav.selected) : nullptr;
     if (cur && cur->isDeferred())
     {
         assert(cur->getSubMenu());
@@ -598,50 +567,16 @@ void MenuList::draw(SDL_Surface *surface, const SDL_Rect &dst, const SDL_Rect &d
     drawOverlayLocal(surface);
 }
 
-bool MenuList::startBump(int dir, int axis)
+static void menu_list_draw_row_cb(SDL_Surface *surface, SDL_Rect row, int index,
+    int selected, void *userdata)
 {
-    if (!CFG_getMenuAnimations() || dir == 0)
-    {
-        NEO_shake_start(&bump, 0, 0);
-        return false;
-    }
-    NEO_shake_start_axis(&bump, dir, axis, 1);
-    return true;
+    MenuList *self = static_cast<MenuList *>(userdata);
+    self->drawRowAt(surface, row, index, selected != 0);
 }
 
-void MenuList::prepareSelectionAnim(int selected_row, int visible)
+void MenuList::drawRowAt(SDL_Surface *surface, SDL_Rect row, int index, bool selected)
 {
-    if (anim_last_selected < 0)
-    {
-        anim_last_selected = scope.selected;
-        anim_last_start = scope.start;
-        return;
-    }
-    if (scope.selected != anim_last_selected || scope.start != anim_last_start)
-    {
-        int prev_row = anim_last_selected - anim_last_start;
-        if (prev_row < 0 || prev_row >= visible)
-            prev_row = selected_row;
-        int dir = 0;
-        if (selected_row > prev_row) dir = 1;
-        else if (selected_row < prev_row) dir = -1;
-        else if (scope.start > anim_last_start) dir = 1;
-        else if (scope.start < anim_last_start) dir = -1;
-        if (dir != 0)
-            startBump(dir, 1);
-        anim_last_selected = scope.selected;
-        anim_last_start = scope.start;
-    }
-}
-
-float MenuList::selectionAnimRow(int selected_row)
-{
-    return (float)selected_row;
-}
-
-void MenuList::selectionBumpOffset(int &dx, int &dy)
-{
-    NEO_shake_offset_xy(&bump, &dx, &dy);
+    drawRowItem(surface, row, *items.at(index), selected);
 }
 
 void MenuList::drawRows(SDL_Surface *surface, const SDL_Rect &dst)
@@ -654,30 +589,8 @@ void MenuList::drawRows(SDL_Surface *surface, const SDL_Rect &dst)
 
     int row_w = dst.w;
     if (row_w < 1) row_w = 1;
-    int selected_row = scope.selected - scope.start;
-    int visible = scope.end - scope.start;
-    prepareSelectionAnim(selected_row, visible);
-
-    for (int i = scope.start, j = 0; i < scope.end; i++, j++)
-    {
-        if (j == selected_row)
-            continue;
-        SDL_Rect row = {dst.x, dst.y + j * NEO_ROW_H, row_w, NEO_ROW_H};
-        drawRowItem(surface, row, *items[i], false);
-    }
-
-    if (selected_row >= 0 && selected_row < visible)
-    {
-        int bump_x = 0, bump_y = 0;
-        selectionBumpOffset(bump_x, bump_y);
-        SDL_Rect row = {
-            dst.x + bump_x,
-            dst.y + selected_row * NEO_ROW_H + bump_y,
-            row_w,
-            NEO_ROW_H
-        };
-        drawRowItem(surface, row, *items[scope.selected], true);
-    }
+    NEO_List_draw(surface, &nav, (SDL_Rect){dst.x, dst.y, row_w, dst.h},
+        menu_list_draw_row_cb, this);
 }
 
 void MenuList::drawRowItem(SDL_Surface *surface, const SDL_Rect &dst, const AbstractMenuItem &item, bool selected)
@@ -727,11 +640,11 @@ void MenuList::resetAllItems()
 
 bool MenuList::animating() const
 {
-    if (NEO_shake_active(&bump))
+    if (NEO_List_animating(&nav))
         return true;
     if (!items.empty())
     {
-        auto cur = items.at(scope.selected);
+        auto cur = items.at(nav.selected);
         if (cur && cur->isDeferred() && cur->getSubMenu())
             return cur->getSubMenu()->animating();
     }

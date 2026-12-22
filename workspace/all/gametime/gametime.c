@@ -37,9 +37,7 @@ static bool quit = false;
 static SDL_Surface* screen = NULL;
 static SDL_Surface** rom_images = NULL;
 static PlayActivities* play_activities = NULL;
-static NEO_Shake list_shake = {0};
-static int selected = 0;
-static int scroll = 0;
+static NEO_List list;
 static int total_sessions = 0;
 static int average_session = 0;
 
@@ -157,10 +155,6 @@ static void computeSummary(void) {
 		play_activities->play_time_total / total_sessions : 0;
 }
 
-static void start_list_shake(int dir) {
-	NEO_shake_start(&list_shake, dir, CFG_getMenuAnimations());
-}
-
 static void draw_header(int show_setting) {
 	int pad = layout.pad;
 	int hardware_w = NEO_blitHardwareGroup(screen, show_setting);
@@ -216,7 +210,9 @@ static void draw_stats(void) {
 	NEO_stat_card(screen, cards[3], &average_card);
 }
 
-static void draw_game_row(int index, int state, int shake) {
+static void draw_game_row_cb(SDL_Surface* dst, SDL_Rect row, int index,
+	int selected, void* userdata) {
+	(void)userdata;
 	PlayActivity* entry = play_activities->play_activity[index];
 	ROM* rom = entry ? entry->rom : NULL;
 	char raw_name[256];
@@ -233,14 +229,9 @@ static void draw_game_row(int index, int state, int shake) {
 	snprintf(caption, sizeof(caption), "AVG %s  ·  %d PLAY%s",
 		average, plays, plays == 1 ? "" : "S");
 
-	SDL_Rect row = {
-		layout.pad,
-		layout.list_top + (index - scroll) * layout.row_h + shake,
-		layout.row_w,
-		layout.row_h
-	};
 	SDL_Surface* thumb = rom_images ? rom_images[index] : NULL;
-	NEO_thumb_row(screen, row, thumb, title, total, caption, state);
+	NEO_thumb_row(dst, row, thumb, title, total, caption,
+		selected ? NEO_ROW_SELECTED : NEO_ROW_NORMAL);
 }
 
 static void draw_list(void) {
@@ -256,20 +247,12 @@ static void draw_list(void) {
 		return;
 	}
 
-	if (selected >= count) selected = count - 1;
-	if (selected < 0) selected = 0;
-	scroll = NEO_list_scroll_start(selected, scroll, count, layout.visible_rows);
-
-	int end = MIN(count, scroll + layout.visible_rows);
-	int shake = NEO_shake_offset(&list_shake);
-
-	for (int index = scroll; index < end; index++) {
-		if (index == selected) continue;
-		draw_game_row(index, NEO_ROW_NORMAL, 0);
-	}
-	if (selected >= scroll && selected < end) {
-		draw_game_row(selected, NEO_ROW_SELECTED, shake);
-	}
+	NEO_List_set_bounds(&list, count, layout.visible_rows);
+	NEO_List_set_row_height(&list, layout.row_h);
+	NEO_List_draw(screen, &list,
+		(SDL_Rect){layout.pad, layout.list_top, layout.row_w,
+			layout.content_bottom - layout.list_top},
+		draw_game_row_cb, NULL);
 }
 
 static void draw_screen(int show_setting) {
@@ -305,6 +288,12 @@ int main(int argc, char* argv[]) {
 	computeSummary();
 	preloadRomImages();
 
+	NEO_List_init(&list, NEO_LIST_WRAP_INITIAL);
+	NEO_List_set_bounds(&list, play_activities ? play_activities->count : 0,
+		layout.visible_rows);
+	NEO_List_set_row_height(&list, layout.row_h);
+	NEO_List_reset(&list);
+
 	int dirty = 1;
 	int show_setting = 0;
 	while (!quit) {
@@ -315,27 +304,19 @@ int main(int argc, char* argv[]) {
 		if (PAD_justPressed(BTN_MENU)) {
 			// Reserve MENU combos for the system/launcher.
 		}
-		else if (play_activities && play_activities->count > 0 &&
-				PAD_justRepeated(BTN_UP)) {
-			if (NEO_list_move_selection(&selected, play_activities->count, -1, PAD_justPressed(BTN_UP))) {
-				start_list_shake(-1);
-				dirty = 1;
-			}
-		}
-		else if (play_activities && play_activities->count > 0 &&
-				PAD_justRepeated(BTN_DOWN)) {
-			if (NEO_list_move_selection(&selected, play_activities->count, 1, PAD_justPressed(BTN_DOWN))) {
-				start_list_shake(1);
-				dirty = 1;
-			}
-		}
 		else if (PAD_justPressed(BTN_B)) {
 			quit = true;
+		}
+		else if (play_activities && play_activities->count > 0) {
+			NEO_List_set_bounds(&list, play_activities->count, layout.visible_rows);
+			NEO_List_set_row_height(&list, layout.row_h);
+			if (NEO_List_poll(&list, NULL))
+				dirty = 1;
 		}
 
 		PWR_update(&dirty, &show_setting, NULL, NULL);
 
-		if (dirty || NEO_shake_active(&list_shake)) {
+		if (dirty || NEO_List_animating(&list)) {
 			draw_screen(show_setting);
 			GFX_flip(screen);
 			dirty = 0;

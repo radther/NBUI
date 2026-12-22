@@ -10,7 +10,6 @@ struct ColorPreset {
 class ColorPickerMenu : public MenuList
 {
     int r, g, b, a;
-    int selected;
     ValueSetCallback on_set;
     std::vector<ColorPreset> presets;
     std::string label_;
@@ -18,6 +17,9 @@ class ColorPickerMenu : public MenuList
 
     uint32_t currentColor() const;
     void applyColor();
+    int adjustChannel(int delta);
+    static int horizontal_cb(NEO_List* list, int dir, void* userdata);
+    static int shoulder_cb(NEO_List* list, int dir, void* userdata);
     void drawSlider(SDL_Surface *surface, const SDL_Rect &row,
                     const char *label, int value, bool is_selected, int channel);
     void drawPreset(SDL_Surface *surface, const SDL_Rect &row,

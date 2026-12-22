@@ -19,21 +19,25 @@ static void decodeColor(uint32_t c, int &r, int &g, int &b, int &a)
 ColorPickerMenu::ColorPickerMenu(uint32_t initialColor, ValueSetCallback on_set,
                                  std::vector<ColorPreset> presets, std::string label)
     : MenuList(MenuItemType::Custom, label, {}), on_set(std::move(on_set)),
-      presets(std::move(presets)), label_(std::move(label)), originalColor_(initialColor),
-      selected(0)
+      presets(std::move(presets)), label_(std::move(label)), originalColor_(initialColor)
 {
     decodeColor(initialColor, r, g, b, a);
+    NEO_List_init(&nav, NEO_LIST_WRAP_NONE);
+    int total = NUM_SLIDERS + (int)presets.size();
+    NEO_List_set_bounds(&nav, total, total);
+    NEO_List_reset(&nav);
 }
 
 void ColorPickerMenu::reset(uint32_t color, std::vector<ColorPreset> newPresets, std::string label)
 {
     decodeColor(color, r, g, b, a);
     originalColor_ = color;
-    selected = 0;
-    NEO_shake_start(&bump, 0, 0);
     presets = std::move(newPresets);
     label_ = std::move(label);
     desc = label_;
+    int total = NUM_SLIDERS + (int)presets.size();
+    NEO_List_set_bounds(&nav, total, total);
+    NEO_List_reset(&nav);
 }
 
 uint32_t ColorPickerMenu::currentColor() const
@@ -48,29 +52,40 @@ void ColorPickerMenu::applyColor()
         on_set(currentColor());
 }
 
+int ColorPickerMenu::adjustChannel(int delta)
+{
+    if (nav.selected < 0 || nav.selected >= NUM_SLIDERS)
+        return 0;
+    int *channels[] = {&r, &g, &b, &a};
+    int *channel = channels[nav.selected];
+    int next = std::max(0, std::min(255, *channel + delta));
+    if (next == *channel)
+        return 0;
+    *channel = next;
+    applyColor();
+    return 1;
+}
+
+int ColorPickerMenu::horizontal_cb(NEO_List* list, int dir, void* userdata)
+{
+    (void)list;
+    ColorPickerMenu* self = static_cast<ColorPickerMenu*>(userdata);
+    return self->adjustChannel(dir);
+}
+
+int ColorPickerMenu::shoulder_cb(NEO_List* list, int dir, void* userdata)
+{
+    (void)list;
+    ColorPickerMenu* self = static_cast<ColorPickerMenu*>(userdata);
+    return self->adjustChannel(dir * 16);
+}
+
 InputReactionHint ColorPickerMenu::handleInput(int &dirty, int &quit)
 {
     int total = NUM_SLIDERS + (int)presets.size();
+    NEO_List_set_bounds(&nav, total, total);
 
-    if (PAD_justRepeated(BTN_UP))
-    {
-        if (NEO_list_move_selection(&selected, total, -1, 0))
-        {
-            startBump(-1, 1);
-            dirty = 1;
-        }
-        return NoOp;
-    }
-    else if (PAD_justRepeated(BTN_DOWN))
-    {
-        if (NEO_list_move_selection(&selected, total, 1, 0))
-        {
-            startBump(1, 1);
-            dirty = 1;
-        }
-        return NoOp;
-    }
-    else if (PAD_justPressed(BTN_B))
+    if (PAD_justPressed(BTN_B))
     {
         decodeColor(originalColor_, r, g, b, a);
         applyColor();
@@ -86,57 +101,29 @@ InputReactionHint ColorPickerMenu::handleInput(int &dirty, int &quit)
         return NoOp;
     }
 
-    if (selected < NUM_SLIDERS)
+    NEO_ListHooks hooks = {horizontal_cb, shoulder_cb, this};
+    int nav_changed = NEO_List_poll(&nav, &hooks);
+    if (nav_changed)
+        dirty = 1;
+
+    if (nav.selected >= NUM_SLIDERS)
     {
-        int *channels[] = {&r, &g, &b, &a};
-        int *channel = channels[selected];
-        if (PAD_justRepeated(BTN_LEFT))
-        {
-            *channel = std::max(0, *channel - 1);
-            applyColor();
-            startBump(-1, 0);
-            dirty = 1;
-            return NoOp;
-        }
-        else if (PAD_justRepeated(BTN_RIGHT))
-        {
-            *channel = std::min(255, *channel + 1);
-            applyColor();
-            startBump(1, 0);
-            dirty = 1;
-            return NoOp;
-        }
-        else if (PAD_justRepeated(BTN_L1))
-        {
-            *channel = std::max(0, *channel - 16);
-            applyColor();
-            startBump(-1, 0);
-            dirty = 1;
-            return NoOp;
-        }
-        else if (PAD_justRepeated(BTN_R1))
-        {
-            *channel = std::min(255, *channel + 16);
-            applyColor();
-            startBump(1, 0);
-            dirty = 1;
-            return NoOp;
-        }
-    }
-    else
-    {
-        int presetIdx = selected - NUM_SLIDERS;
+        int presetIdx = nav.selected - NUM_SLIDERS;
         if (PAD_justPressed(BTN_X) && presetIdx < (int)presets.size())
         {
             const auto &preset = presets[presetIdx];
             decodeColor(preset.color, r, g, b, a);
             applyColor();
-            selected = 0;
+            NEO_List_set_selected(&nav, 0);
             dirty = 1;
             return NoOp;
         }
     }
 
+    if (nav_changed || PAD_justRepeated(BTN_UP) || PAD_justRepeated(BTN_DOWN) ||
+        PAD_justRepeated(BTN_LEFT) || PAD_justRepeated(BTN_RIGHT) ||
+        PAD_justRepeated(BTN_L1) || PAD_justRepeated(BTN_R1))
+        return NoOp;
     return Unhandled;
 }
 
@@ -308,7 +295,7 @@ void ColorPickerMenu::drawCustom(SDL_Surface *surface, const SDL_Rect &dst, cons
 {
     char *primary_hints[] = {(char *)"B", (char *)"BACK", (char *)"A", (char *)"APPLY", nullptr};
     NEO_blitButtonGroup(primary_hints, 0, surface, 1);
-    if (selected < NUM_SLIDERS)
+    if (nav.selected < NUM_SLIDERS)
     {
         char *secondary_hints[] = {(char *)"L/R", (char *)"FINE", (char *)"L1/R1", (char *)"COARSE", nullptr};
         NEO_blitButtonGroup(secondary_hints, 0, surface, 0);
@@ -329,16 +316,16 @@ void ColorPickerMenu::drawCustom(SDL_Surface *surface, const SDL_Rect &dst, cons
     const char *channel_labels[] = {"R", "G", "B", "A"};
     int channel_values[] = {r, g, b, a};
     int bump_x = 0, bump_y = 0;
-    selectionBumpOffset(bump_x, bump_y);
+    NEO_List_offset(&nav, &bump_x, &bump_y);
     for (int i = 0; i < NUM_SLIDERS; i++)
     {
         SDL_Rect row = {dst.x, dst.y + TOP_OFFSET + i * row_h, SLIDER_AREA_W, row_h};
-        if (selected == i)
+        if (nav.selected == i)
         {
             row.x += bump_x;
             row.y += bump_y;
         }
-        drawSlider(surface, row, channel_labels[i], channel_values[i], selected == i, i);
+        drawSlider(surface, row, channel_labels[i], channel_values[i], nav.selected == i, i);
     }
 
     SDL_Rect preview = {
@@ -355,7 +342,7 @@ void ColorPickerMenu::drawCustom(SDL_Surface *surface, const SDL_Rect &dst, cons
     {
         SDL_Rect row = {dst.x, preset_top + i * row_h, dst.w, row_h};
         if (row.y + row.h > dst.y + dst.h) break;
-        bool is_selected = selected == NUM_SLIDERS + i;
+        bool is_selected = nav.selected == NUM_SLIDERS + i;
         if (is_selected)
         {
             row.x += bump_x;

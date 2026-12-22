@@ -50,9 +50,7 @@ typedef struct {
 	FileEntry* entries;
 	int count;
 	int capacity;
-	int selected;
-	int scroll;
-	NEO_Shake shake;
+	NEO_List list;
 } Pane;
 
 typedef enum {
@@ -77,12 +75,11 @@ typedef struct {
 	char heading[512];
 	char options[MAX_MENU_OPTIONS][64];
 	int option_count;
-	int selected;
+	NEO_List list;
 	uint32_t accent;
 	Uint32 start;
 	int pop_active;
 	int card_dirty;
-	NEO_Shake shake;
 	int last_shake;
 	SDL_Surface* surface;
 	int surf_w;
@@ -332,19 +329,20 @@ static int pane_load(Pane* pane, const char* path, int fallback_index, const cha
 	}
 	if (selected < 0) selected = 0;
 	if (selected >= pane->count) selected = pane->count > 0 ? pane->count - 1 : 0;
-	pane->selected = selected;
+	NEO_List_set_bounds(&pane->list, pane->count, layout_rows > 0 ? layout_rows : 1);
+	NEO_List_set_selected(&pane->list, selected);
 	return 1;
 }
 
 static void pane_adjust_scroll(Pane* pane) {
 	int rows = layout_rows > 0 ? layout_rows : 1;
-	pane->scroll = NEO_list_scroll_start(pane->selected, pane->scroll, pane->count, rows);
+	NEO_List_set_bounds(&pane->list, pane->count, rows);
 }
 
 static int pane_open(Pane* pane, const char* path, const char* select_name) {
 	if (!pane_load(pane, path, 0, select_name)) return 0;
-	pane->scroll = 0;
-	pane->shake.active = 0;
+	pane->list.start = 0;
+	NEO_shake_start(&pane->list.shake, 0, 0);
 	pane_adjust_scroll(pane);
 	return 1;
 }
@@ -357,7 +355,7 @@ static int pane_reload(Pane* pane, int fallback_index, const char* select_name) 
 	int index = fallback_index;
 	for (int guard = 0; guard < 64; guard++) {
 		if (pane_load(pane, path, index, wanted[0] ? wanted : NULL)) {
-			pane->shake.active = 0;
+			NEO_shake_start(&pane->list.shake, 0, 0);
 			pane_adjust_scroll(pane);
 			return 1;
 		}
@@ -378,7 +376,7 @@ static int pane_go_parent(Pane* pane) {
 	char child[FILE_NAME_MAX];
 	snprintf(child, sizeof(child), "%s", path_basename(pane->path));
 	if (!pane_open(pane, parent, child[0] ? child : NULL)) return 0;
-	pane->shake.active = 0;
+	NEO_shake_start(&pane->list.shake, 0, 0);
 	return 1;
 }
 
@@ -611,10 +609,10 @@ static int image_load_entry(int pane_index, int entry_index) {
 }
 
 static int open_image_selected(Pane* pane, int pane_index) {
-	if (!pane || pane->selected < 0 || pane->selected >= pane->count) return 0;
-	FileEntry* entry = &pane->entries[pane->selected];
+	if (!pane || pane->list.selected < 0 || pane->list.selected >= pane->count) return 0;
+	FileEntry* entry = &pane->entries[pane->list.selected];
 	if (entry->is_dir || !is_image_filename(entry->name)) return 0;
-	if (!image_load_entry(pane_index, pane->selected)) return 0;
+	if (!image_load_entry(pane_index, pane->list.selected)) return 0;
 	ui_mode = UI_IMAGE;
 	return 1;
 }
@@ -637,7 +635,7 @@ static void image_step(int direction) {
 	Pane* pane = &panes[viewer.pane];
 	if (pane->count < 2) return;
 	int start = viewer.index;
-	if (start < 0 || start >= pane->count) start = pane->selected;
+	if (start < 0 || start >= pane->count) start = pane->list.selected;
 	for (int step = 1; step <= pane->count; step++) {
 		int index = (start + direction * step) % pane->count;
 		if (index < 0) index += pane->count;
@@ -645,7 +643,7 @@ static void image_step(int direction) {
 		FileEntry* entry = &pane->entries[index];
 		if (entry->is_dir || !is_image_filename(entry->name)) continue;
 		if (image_load_entry(viewer.pane, index)) {
-			pane->selected = index;
+			NEO_List_set_selected(&pane->list, index);
 			pane_adjust_scroll(pane);
 			pane_dirty[viewer.pane] = 1;
 			return;
@@ -658,8 +656,8 @@ static void image_step(int direction) {
 
 static void get_selected_name(const Pane* pane, char* out, size_t out_size) {
 	out[0] = '\0';
-	if (!pane || pane->selected < 0 || pane->selected >= pane->count) return;
-	snprintf(out, out_size, "%s", pane->entries[pane->selected].name);
+	if (!pane || pane->list.selected < 0 || pane->list.selected >= pane->count) return;
+	snprintf(out, out_size, "%s", pane->entries[pane->list.selected].name);
 }
 
 static int utf8_step_local(const char* s, int remaining) {
@@ -734,7 +732,7 @@ static void free_surface(SDL_Surface** surface) {
 	}
 }
 
-static void render_overlay_surface(int shake_offset) {
+static void render_overlay_surface(int shake_x, int shake_y) {
 	int pad = SCALE1(PADDING);
 	int border = NEO_border_width();
 	int shadow = NEO_shadow_offset();
@@ -797,14 +795,15 @@ static void render_overlay_surface(int shake_offset) {
 	y += gap;
 
 	for (int i = 0; i < overlay.option_count; i++) {
-		if (i == overlay.selected) continue;
+		if (i == overlay.list.selected) continue;
 		SDL_Rect row = { x, y + i * NEO_ROW_H, inner_w, NEO_ROW_H };
 		NEO_list_row(surface, row, overlay.options[i], NULL, NEO_ROW_NORMAL);
 	}
-	if (overlay.selected >= 0 && overlay.selected < overlay.option_count) {
-		SDL_Rect row = { x, y + overlay.selected * NEO_ROW_H + shake_offset,
+	if (overlay.list.selected >= 0 && overlay.list.selected < overlay.option_count) {
+		SDL_Rect row = { x + shake_x,
+			y + overlay.list.selected * NEO_ROW_H + shake_y,
 			inner_w, NEO_ROW_H };
-		NEO_list_row(surface, row, overlay.options[overlay.selected], NULL,
+		NEO_list_row(surface, row, overlay.options[overlay.list.selected], NULL,
 			NEO_ROW_SELECTED);
 	}
 
@@ -822,7 +821,7 @@ static void overlay_close(void) {
 	free_surface(&overlay.surface);
 	overlay.kind = OVERLAY_NONE;
 	overlay.pop_active = 0;
-	overlay.shake.active = 0;
+	NEO_shake_start(&overlay.list.shake, 0, 0);
 	overlay.card_dirty = 1;
 	ui_mode = UI_BROWSE;
 }
@@ -842,7 +841,10 @@ static void overlay_open(OverlayKind kind, const char* tag, uint32_t accent,
 		snprintf(overlay.options[i], sizeof(overlay.options[i]), "%s",
 			options && options[i] ? options[i] : "OK");
 	}
-	overlay.selected = 0;
+	NEO_List_init(&overlay.list, NEO_LIST_WRAP_INITIAL);
+	overlay.list.flags = NEO_LIST_FLAG_SUPPRESS_HORIZONTAL | NEO_LIST_FLAG_SUPPRESS_SHOULDER;
+	NEO_List_set_bounds(&overlay.list, overlay.option_count, overlay.option_count);
+	NEO_List_reset(&overlay.list);
 	overlay.start = SDL_GetTicks();
 	overlay.pop_active = CFG_getMenuAnimations() ? 1 : 0;
 	overlay.card_dirty = 1;
@@ -863,9 +865,11 @@ static void show_error_overlay(const char* fmt, ...) {
 static void draw_overlay(Uint32 now) {
 	if (ui_mode != UI_OVERLAY || overlay.kind == OVERLAY_NONE) return;
 	float progress = NEO_pop_progress(overlay.start, &overlay.pop_active, now);
-	int shake_offset = NEO_shake_offset(&overlay.shake);
+	int shake_x = 0, shake_y = 0;
+	NEO_List_offset(&overlay.list, &shake_x, &shake_y);
+	int shake_offset = shake_x + shake_y;
 	if (!overlay.surface || overlay.card_dirty || shake_offset != overlay.last_shake) {
-		render_overlay_surface(shake_offset);
+		render_overlay_surface(shake_x, shake_y);
 		overlay.last_shake = shake_offset;
 	}
 	NEO_pop_scrim(screen, progress);
@@ -877,15 +881,6 @@ static void draw_overlay(Uint32 now) {
 	}
 	else {
 		NEO_blitButtonGroup((char*[]){ "B", "CLOSE", "A", "SELECT", NULL }, 1, screen, 1);
-	}
-}
-
-static void overlay_move_selection(int delta, int just_pressed) {
-	if (overlay.option_count < 2) return;
-	int dir = delta < 0 ? -1 : 1;
-	if (NEO_list_move_selection(&overlay.selected, overlay.option_count, dir, just_pressed)) {
-		NEO_shake_start(&overlay.shake, dir, CFG_getMenuAnimations());
-		overlay.card_dirty = 1;
 	}
 }
 
@@ -1188,9 +1183,9 @@ static void keyboard_commit(void) {
 			show_error_overlay("New folder failed. %s", err);
 			return;
 		}
-		int selected = pane->selected;
+		int selected = pane->list.selected;
 		keyboard_close();
-		refresh_after_change(pane, selected, name, other, other->selected, NULL);
+		refresh_after_change(pane, selected, name, other, other->list.selected, NULL);
 		return;
 	}
 
@@ -1210,8 +1205,8 @@ static void keyboard_commit(void) {
 		return;
 	}
 
-	int selected = pane->selected;
-	int other_selected = other->selected;
+	int selected = pane->list.selected;
+	int other_selected = other->list.selected;
 	char other_name[FILE_NAME_MAX];
 	get_selected_name(other, other_name, sizeof(other_name));
 	int same_dir = !strcmp(pane->path, other->path);
@@ -1279,10 +1274,10 @@ static void kb_activate_key(void) {
 static void execute_delete(void) {
 	Pane* source = &panes[active_pane];
 	Pane* other = &panes[1 - active_pane];
-	if (source->selected < 0 || source->selected >= source->count) return;
-	FileEntry entry = source->entries[source->selected];
-	int source_index = source->selected;
-	int other_index = other->selected;
+	if (source->list.selected < 0 || source->list.selected >= source->count) return;
+	FileEntry entry = source->entries[source->list.selected];
+	int source_index = source->list.selected;
+	int other_index = other->list.selected;
 	char other_name[FILE_NAME_MAX];
 	get_selected_name(other, other_name, sizeof(other_name));
 	char path[FILE_PATH_MAX];
@@ -1302,8 +1297,8 @@ static void execute_delete(void) {
 static void execute_copy_move(int move) {
 	Pane* source = &panes[active_pane];
 	Pane* other = &panes[1 - active_pane];
-	if (source->selected < 0 || source->selected >= source->count) return;
-	FileEntry entry = source->entries[source->selected];
+	if (source->list.selected < 0 || source->list.selected >= source->count) return;
+	FileEntry entry = source->entries[source->list.selected];
 	if (!strcmp(source->path, other->path)) {
 		show_error_overlay("The other pane is already in this folder.");
 		return;
@@ -1332,16 +1327,16 @@ static void execute_copy_move(int move) {
 			err[0] ? err : "Unknown error");
 		return;
 	}
-	int source_index = source->selected;
-	int other_index = other->selected;
+	int source_index = source->list.selected;
+	int other_index = other->list.selected;
 	refresh_after_change(source, source_index, move ? NULL : entry.name,
 		other, other_index, entry.name);
 }
 
 static void open_context_overlay(void) {
 	Pane* pane = &panes[active_pane];
-	if (pane->selected < 0 || pane->selected >= pane->count) return;
-	FileEntry* entry = &pane->entries[pane->selected];
+	if (pane->list.selected < 0 || pane->list.selected >= pane->count) return;
+	FileEntry* entry = &pane->entries[pane->list.selected];
 	const char* options[] = {
 		"COPY TO OTHER PANE",
 		"MOVE TO OTHER PANE",
@@ -1355,8 +1350,8 @@ static void open_context_overlay(void) {
 
 static void open_delete_confirm(void) {
 	Pane* pane = &panes[active_pane];
-	if (pane->selected < 0 || pane->selected >= pane->count) return;
-	FileEntry* entry = &pane->entries[pane->selected];
+	if (pane->list.selected < 0 || pane->list.selected >= pane->count) return;
+	FileEntry* entry = &pane->entries[pane->list.selected];
 	const char* options[] = { "CANCEL", "DELETE" };
 	overlay_open(OVERLAY_CONFIRM_DELETE, "DELETE", NEO_color(NEO_RED),
 		entry->name, options, 2);
@@ -1371,11 +1366,11 @@ static void open_system_overlay(void) {
 static void overlay_activate(void) {
 	switch (overlay.kind) {
 	case OVERLAY_SYSTEM:
-		if (overlay.selected == 0) {
+		if (overlay.list.selected == 0) {
 			overlay_close();
 			open_keyboard(KB_MKDIR);
 		}
-		else if (overlay.selected == 1) {
+		else if (overlay.list.selected == 1) {
 			overlay_close();
 			ui_mode = UI_CONTROLS;
 		}
@@ -1385,25 +1380,25 @@ static void overlay_activate(void) {
 		}
 		break;
 	case OVERLAY_CONTEXT:
-		if (overlay.selected == 0) {
+		if (overlay.list.selected == 0) {
 			overlay_close();
 			execute_copy_move(0);
 		}
-		else if (overlay.selected == 1) {
+		else if (overlay.list.selected == 1) {
 			overlay_close();
 			execute_copy_move(1);
 		}
-		else if (overlay.selected == 2) {
+		else if (overlay.list.selected == 2) {
 			overlay_close();
 			open_keyboard(KB_RENAME);
 		}
-		else if (overlay.selected == 3) {
+		else if (overlay.list.selected == 3) {
 			overlay_close();
 			open_delete_confirm();
 		}
 		break;
 	case OVERLAY_CONFIRM_DELETE:
-		if (overlay.selected == 1) {
+		if (overlay.list.selected == 1) {
 			overlay_close();
 			execute_delete();
 		}
@@ -1427,6 +1422,22 @@ static uint32_t pane_accent(int index) {
 	return NEO_color(index == 0 ? NEO_LILAC : NEO_CYAN);
 }
 
+typedef struct {
+	Pane* pane;
+	int pane_index;
+} PaneRowCtx;
+
+static void files_pane_row_cb(SDL_Surface* dst, SDL_Rect row, int index,
+	int selected, void* userdata) {
+	PaneRowCtx* ctx = (PaneRowCtx*)userdata;
+	char row_meta[32];
+	entry_meta(&ctx->pane->entries[index], row_meta, sizeof(row_meta));
+	int state = NEO_ROW_NORMAL;
+	if (selected)
+		state = ctx->pane_index == active_pane ? NEO_ROW_SELECTED : NEO_ROW_INACTIVE;
+	NEO_list_row(dst, row, ctx->pane->entries[index].name, row_meta, state);
+}
+
 static void render_pane(SDL_Surface* dst, int index) {
 	Pane* pane = &panes[index];
 	NEO_fill(dst, (SDL_Rect){ 0, 0, dst->w, dst->h }, NEO_color(NEO_BG));
@@ -1440,8 +1451,8 @@ static void render_pane(SDL_Surface* dst, int index) {
 		bar.y + (bar.h - tag_h) / 2, tag_h, pane_accent(index));
 
 	char meta[32] = "";
-	if (pane->selected >= 0 && pane->selected < pane->count)
-		entry_meta(&pane->entries[pane->selected], meta, sizeof(meta));
+	if (pane->list.selected >= 0 && pane->list.selected < pane->count)
+		entry_meta(&pane->entries[pane->list.selected], meta, sizeof(meta));
 	int meta_w = meta[0] ? NEO_text_width(font.label, meta) : 0;
 	int path_x = bar.x + inner + tag_w + SCALE1(4);
 	int right = bar.x + bar.w - inner;
@@ -1465,31 +1476,11 @@ static void render_pane(SDL_Surface* dst, int index) {
 		NEO_message(dst, "Empty folder", area);
 		return;
 	}
-	pane_adjust_scroll(pane);
-	int shake_y = index == active_pane ? NEO_shake_offset(&pane->shake) : 0;
-	int selected_row = pane->selected - pane->scroll;
-	for (int j = 0; j < layout_rows; j++) {
-		int entry_index = pane->scroll + j;
-		if (entry_index >= pane->count) break;
-		if (j == selected_row) continue;
-		SDL_Rect row = { pad, layout_list_top + j * NEO_ROW_H,
-			dst->w - pad * 2, NEO_ROW_H };
-		char row_meta[32];
-		entry_meta(&pane->entries[entry_index], row_meta, sizeof(row_meta));
-		NEO_list_row(dst, row, pane->entries[entry_index].name, row_meta,
-			NEO_ROW_NORMAL);
-	}
-	if (selected_row >= 0 && selected_row < layout_rows) {
-		SDL_Rect row = { pad,
-			layout_list_top + selected_row * NEO_ROW_H +
-				(index == active_pane ? shake_y : 0),
-			dst->w - pad * 2, NEO_ROW_H };
-		char row_meta[32];
-		entry_meta(&pane->entries[pane->selected], row_meta, sizeof(row_meta));
-		int state = index == active_pane ? NEO_ROW_SELECTED : NEO_ROW_INACTIVE;
-		NEO_list_row(dst, row, pane->entries[pane->selected].name, row_meta,
-			state);
-	}
+	NEO_List_set_bounds(&pane->list, pane->count, layout_rows);
+	PaneRowCtx ctx = { pane, index };
+	NEO_List_draw(dst, &pane->list,
+		(SDL_Rect){pad, layout_list_top, dst->w - pad * 2, layout_rows * NEO_ROW_H},
+		files_pane_row_cb, &ctx);
 }
 
 static void compute_layout(void) {
@@ -1525,11 +1516,11 @@ static void switch_pane(int target, int sync_directory) {
 			show_error_overlay("Cannot open %s", source->path);
 			return;
 		}
-		destination->scroll = source->scroll;
+		destination->list.start = source->list.start;
 		pane_adjust_scroll(destination);
 		pane_dirty[target] = 1;
 	}
-	panes[active_pane].shake.active = 0;
+	NEO_shake_start(&panes[active_pane].list.shake, 0, 0);
 	active_pane = target;
 	pane_dirty[0] = 1;
 	pane_dirty[1] = 1;
@@ -1575,7 +1566,7 @@ static void draw_base(Uint32 now) {
 	}
 
 	for (int i = 0; i < 2; i++) {
-		int shake_active = i == active_pane && NEO_shake_active(&panes[i].shake);
+		int shake_active = i == active_pane && NEO_List_animating(&panes[i].list);
 		if (pane_dirty[i] || shake_active) {
 			if (pane_surf[i]) render_pane(pane_surf[i], i);
 			pane_dirty[i] = 0;
@@ -1752,10 +1743,10 @@ static void draw_app(Uint32 now) {
 
 static int any_animation_active(void) {
 	if (camera_active) return 1;
-	if (NEO_shake_active(&panes[0].shake) ||
-			NEO_shake_active(&panes[1].shake)) return 1;
+	if (NEO_List_animating(&panes[0].list) ||
+			NEO_List_animating(&panes[1].list)) return 1;
 	if (ui_mode == UI_OVERLAY) {
-		if (overlay.pop_active || NEO_shake_active(&overlay.shake)) return 1;
+		if (overlay.pop_active || NEO_List_animating(&overlay.list)) return 1;
 	}
 	if (ui_mode == UI_KEYBOARD) {
 		if (kb.pop_active) return 1;
@@ -1791,30 +1782,13 @@ static void handle_browse(Uint32 now, int* dirty) {
 		return;
 	}
 	if (pane->count > 0) {
-		if (PAD_justRepeated(BTN_UP)) {
-			int previous = pane->selected;
-			if (NEO_list_move_selection(&pane->selected, pane->count, -1,
-					PAD_justPressed(BTN_UP))) {
-				pane_adjust_scroll(pane);
-				NEO_shake_start(&pane->shake, pane->selected > previous ? 1 : -1,
-					CFG_getMenuAnimations());
-				pane_dirty[active_pane] = 1;
-				*dirty = 1;
-			}
+		NEO_List_set_bounds(&pane->list, pane->count, layout_rows);
+		if (NEO_List_poll(&pane->list, NULL)) {
+			pane_dirty[active_pane] = 1;
+			*dirty = 1;
 		}
-		else if (PAD_justRepeated(BTN_DOWN)) {
-			int previous = pane->selected;
-			if (NEO_list_move_selection(&pane->selected, pane->count, 1,
-					PAD_justPressed(BTN_DOWN))) {
-				pane_adjust_scroll(pane);
-				NEO_shake_start(&pane->shake, pane->selected > previous ? 1 : -1,
-					CFG_getMenuAnimations());
-				pane_dirty[active_pane] = 1;
-				*dirty = 1;
-			}
-		}
-		else if (PAD_justPressed(BTN_A)) {
-			FileEntry entry = pane->entries[pane->selected];
+		if (PAD_justPressed(BTN_A)) {
+			FileEntry entry = pane->entries[pane->list.selected];
 			if (entry.is_dir) {
 				char child[FILE_PATH_MAX];
 				if (!path_join(pane->path, entry.name, child, sizeof(child))) {
@@ -1855,12 +1829,8 @@ static void handle_overlay(Uint32 now, int* dirty) {
 		return;
 	}
 	if (overlay.option_count > 1) {
-		if (PAD_justRepeated(BTN_UP)) {
-			overlay_move_selection(-1, PAD_justPressed(BTN_UP) ? 1 : 0);
-			*dirty = 1;
-		}
-		else if (PAD_justRepeated(BTN_DOWN)) {
-			overlay_move_selection(1, PAD_justPressed(BTN_DOWN) ? 1 : 0);
+		if (NEO_List_poll(&overlay.list, NULL)) {
+			overlay.card_dirty = 1;
 			*dirty = 1;
 		}
 	}
@@ -1963,6 +1933,10 @@ int main(int argc, char** argv) {
 	signal(SIGTERM, sig_handler);
 
 	compute_layout();
+	for (int i = 0; i < 2; i++) {
+		NEO_List_init(&panes[i].list, NEO_LIST_WRAP_INITIAL);
+		panes[i].list.flags = NEO_LIST_FLAG_SUPPRESS_HORIZONTAL | NEO_LIST_FLAG_SUPPRESS_SHOULDER;
+	}
 
 	char start_path[FILE_PATH_MAX];
 	snprintf(start_path, sizeof(start_path), "%s", SDCARD_PATH);

@@ -215,19 +215,16 @@ typedef struct Directory {
 	char* name;
 	Array* entries;
 	IntArray* alphas;
-	// rendering
-	int selected;
-	int start;
-	int end;
+	// rendering/navigation state (shared Neo list view)
+	NEO_List list;
 } Directory;
 
 // Keep one row of context above and below the cursor whenever the list is
 // longer than the window. At the very start/end the margin collapses so the
 // cursor can reach the first/last item.
 static void Neo_adjust_list_window(Directory* top, int total, int selected) {
-	int rows = MAIN_ROW_COUNT;
-	top->start = NEO_list_scroll_start(selected, top->start, total, rows);
-	top->end = MIN(total, top->start + rows);
+	top->list.selected = selected;
+	NEO_List_set_bounds(&top->list, total, MAIN_ROW_COUNT);
 }
 
 static int getIndexChar(char* str) {
@@ -396,8 +393,10 @@ static Directory* Directory_new(char* path, int selected) {
 		self->entries = getEntries(path);
 	}
 	self->alphas = IntArray_new();
-	self->selected = selected;
 	Directory_index(self);
+	NEO_List_init(&self->list, NEO_LIST_WRAP_INITIAL);
+	NEO_List_set_bounds(&self->list, self->entries->count, MAIN_ROW_COUNT);
+	NEO_List_set_selected(&self->list, selected);
 	return self;
 }
 static void Directory_free(Directory* self) {
@@ -1142,7 +1141,7 @@ static void saveToolReturnView(void) {
 		store_qm ? neo_ui_qm_col : 0,
 		store_qm ? neo_ui_qm_slot : 0,
 		store_qm ? neo_ui_qm_shift : 0,
-		top->selected, top->path);
+		top->list.selected, top->path);
 	if (mode == 'D') {
 		fprintf(file, "%d %d %d %d\n", quick_origin_depth,
 			quick_underlay_selected, quick_underlay_start,
@@ -1352,7 +1351,7 @@ static void openPak(char* path) {
 	// }
 	saveToolReturnView();
 	if (top && top->entries->count > 0) {
-		Entry* entry = top->entries->items[top->selected];
+		Entry* entry = top->entries->items[top->list.selected];
 		saveLast(entry->path);
 	}
 
@@ -1386,7 +1385,7 @@ static int runFnAction(int index) {
 	// the pak comes back to the same spot in the list
 	saveToolReturnView();
 	if (top && top->entries->count>0) {
-		Entry* entry = top->entries->items[top->selected];
+		Entry* entry = top->entries->items[top->list.selected];
 		saveLast(entry->path);
 	}
 
@@ -1512,8 +1511,6 @@ Array* pathToStack(const char* path) {
 
 	// Always include root directory
 	Directory* root_dir = Directory_new(SDCARD_PATH, 0);
-	root_dir->start = 0;
-	root_dir->end = (root_dir->entries->count < MAIN_ROW_COUNT) ? root_dir->entries->count : MAIN_ROW_COUNT;
 	Array_push(array, root_dir);
 
 	if (exactMatch(path, SDCARD_PATH)) return array;
@@ -1556,14 +1553,10 @@ Array* pathToStack(const char* path) {
 
 				// Replace with updated one using combined path
 				Directory* merged = Directory_new(temp_path, 0);
-				merged->start = 0;
-				merged->end = (merged->entries->count < MAIN_ROW_COUNT) ? merged->entries->count : MAIN_ROW_COUNT;
 				Array_push(array, merged);
 			}
 		} else {
 			Directory* dir = Directory_new(temp_path, 0);
-			dir->start = 0;
-			dir->end = (dir->entries->count < MAIN_ROW_COUNT) ? dir->entries->count : MAIN_ROW_COUNT;
 			Array_push(array, dir);
 		}
 
@@ -1587,11 +1580,11 @@ static void restoreQuickUnderlay(void) {
 		int selected = quick_underlay_selected;
 		if (selected < 0) selected = 0;
 		if (selected >= count) selected = count > 0 ? count - 1 : 0;
-		top->selected = selected;
+		top->list.selected = selected;
 		if (quick_underlay_end > quick_underlay_start &&
 				quick_underlay_start >= 0 && quick_underlay_end <= count) {
-			top->start = quick_underlay_start;
-			top->end = quick_underlay_end;
+			top->list.start = quick_underlay_start;
+			top->list.end = quick_underlay_end;
 		}
 		else {
 			Neo_adjust_list_window(top, count, selected);
@@ -1637,7 +1630,7 @@ static void openDirectory(char* path, int auto_launch) {
 		int start = 0;
 		int end = 0;
 		if (top && top->entries->count>0) {
-			if (restore_depth==stack->count && top->selected==restore_relative) {
+			if (restore_depth==stack->count && top->list.selected==restore_relative) {
 				selected = restore_selected;
 				start = restore_start;
 				end = restore_end;
@@ -1645,8 +1638,8 @@ static void openDirectory(char* path, int auto_launch) {
 		}
 
 		top = Directory_new(path, selected);
-		top->start = start;
-		top->end = end ? end : ((top->entries->count<MAIN_ROW_COUNT) ? top->entries->count : MAIN_ROW_COUNT);
+		top->list.start = start;
+		top->list.end = end ? end : ((top->entries->count<MAIN_ROW_COUNT) ? top->entries->count : MAIN_ROW_COUNT);
 
 		Array_push(stack, top);
 	}
@@ -1664,13 +1657,13 @@ static void openDirectory(char* path, int auto_launch) {
 }
 
 static void closeDirectory(void) {
-	restore_selected = top->selected;
-	restore_start = top->start;
-	restore_end = top->end;
+	restore_selected = top->list.selected;
+	restore_start = top->list.start;
+	restore_end = top->list.end;
 	DirectoryArray_pop(stack);
 	restore_depth = stack->count;
 	top = stack->items[stack->count-1];
-	restore_relative = top->selected;
+	restore_relative = top->list.selected;
 }
 
 static void cleanupImageLoaderPool(void); // Forward declaration
@@ -1779,13 +1772,13 @@ static void loadLast(void) { // call after loading root directory
 
 				// NOTE: strlen() is required for collated_path, '\0' wasn't reading as NULL for some reason
 				if (exactMatch(entry->path, path) || (strlen(collated_path) && prefixMatch(collated_path, entry->path)) || (prefixMatch(COLLECTIONS_PATH, full_path) && suffixMatch(filename, entry->path))) {
-					top->selected = i;
-					if (i>=top->end) {
-						top->start = i;
-						top->end = top->start + MAIN_ROW_COUNT;
-						if (top->end>top->entries->count) {
-							top->end = top->entries->count;
-							top->start = top->end - MAIN_ROW_COUNT;
+					top->list.selected = i;
+					if (i>=top->list.end) {
+						top->list.start = i;
+						top->list.end = top->list.start + MAIN_ROW_COUNT;
+						if (top->list.end>top->entries->count) {
+							top->list.end = top->entries->count;
+							top->list.start = top->list.end - MAIN_ROW_COUNT;
 						}
 					}
 					if (last->count==0 && !exactMatch(entry->path, FAUX_RECENT_PATH) && !(!exactMatch(entry->path, COLLECTIONS_PATH) && prefixMatch(COLLECTIONS_PATH, entry->path))) break; // don't show contents of auto-launch dirs
@@ -1802,8 +1795,8 @@ static void loadLast(void) { // call after loading root directory
 
 	StringArray_free(last);
 
-	if (top->selected >= 0 && top->selected < top->entries->count) {
-		Entry *selected_entry = top->entries->items[top->selected];
+	if (top->list.selected >= 0 && top->list.selected < top->entries->count) {
+		Entry *selected_entry = top->entries->items[top->list.selected];
 		readyResume(selected_entry);
 	}
 }
@@ -2743,22 +2736,11 @@ static int neo_transition_page_y = 0;
 static char neo_cart_current_path[MAX_PATH];
 static Uint32 neo_cart_float_epoch = 0;
 static Uint32 neo_cart_yaw_epoch = 0;
-static NEO_Shake neo_cart_shake;
-static int neo_cart_shake_axis = 1; // 0=horizontal, 1=vertical
-static int neo_cart_last_row = -1;
-static int neo_cart_last_start = -1;
-// Axis of the most recent game-list navigation: Up/Down vertical,
-// Left/Right and L1/R1 horizontal.
-static int neo_list_nav_axis = 1;
 
 static void Neo_cart_overlay_hide(void) {
 	neo_cart_overlay_visible = 0;
 	neo_cart_overlay_cart = NULL;
 	neo_cart_current_path[0] = '\0';
-	NEO_shake_start(&neo_cart_shake, 0, 0);
-	neo_cart_shake_axis = 1;
-	neo_cart_last_row = -1;
-	neo_cart_last_start = -1;
 	neo_cart_float_epoch = SDL_GetTicks();
 	neo_cart_yaw_epoch = neo_cart_float_epoch;
 }
@@ -2794,7 +2776,6 @@ static void Neo_cart_tick(Entry* entry) {
 	int target_w = (int)(pane_w * 0.92);
 	int target_h = (int)(screen->h * 0.62);
 	Uint32 now = SDL_GetTicks();
-	int changed = neo_cart_current_path[0] && strcmp(neo_cart_current_path, identity) != 0;
 
 	// Resolve the selected cart immediately: cached art swaps on this frame,
 	// while uncached art is decoded on the worker and the previous cart stays
@@ -2808,15 +2789,11 @@ static void Neo_cart_tick(Entry* entry) {
 		Neo_cart_overlay_hide();
 		return;
 	}
-	int cart_row = (top && top->start >= 0) ? top->selected - top->start : -1;
-	int list_start = top ? top->start : -1;
 	if (!neo_cart_current_path[0]) {
 		// Start the first appearance centred, at the base left-facing pose,
 		// rather than at the bottom of the float cycle.
 		neo_cart_float_epoch = now - NEO_CART_FLOAT_CENTER_MS;
 		neo_cart_yaw_epoch = now;
-		neo_cart_last_row = cart_row;
-		neo_cart_last_start = list_start;
 	}
 	float lowest = SCALE1(4.5f);
 	float phase = (float)(now - neo_cart_float_epoch) / 1000.0f * NEO_CART_FLOAT_RATE + (float)M_PI / 2.0f;
@@ -2827,22 +2804,6 @@ static void Neo_cart_tick(Entry* entry) {
 	float yaw_phase = (float)(now - neo_cart_yaw_epoch) / 1000.0f * 1.13f;
 	float yaw_base = 0.40f + (5.0f * (float)M_PI / 180.0f) * sinf(yaw_phase);
 
-	if (changed) {
-		int dir = 0;
-		if (neo_cart_last_row >= 0 && cart_row >= 0) {
-			// Same direction rules as the yellow selection pill.
-			if (cart_row > neo_cart_last_row) dir = 1;
-			else if (cart_row < neo_cart_last_row) dir = -1;
-			else if (list_start > neo_cart_last_start) dir = 1;
-			else if (list_start < neo_cart_last_start) dir = -1;
-		}
-		if (dir != 0) {
-			neo_cart_shake_axis = neo_list_nav_axis;
-			NEO_shake_start(&neo_cart_shake, dir, CFG_getMenuAnimations());
-		}
-	}
-	neo_cart_last_row = cart_row;
-	neo_cart_last_start = list_start;
 	snprintf(neo_cart_current_path, sizeof(neo_cart_current_path), "%s", identity);
 
 	float bob = normal_bob;
@@ -2851,14 +2812,12 @@ static void Neo_cart_tick(Entry* entry) {
 	float pitch = -3.0f * (float)M_PI / 180.0f;
 	float yaw = yaw_base;
 
-	if (NEO_shake_active(&neo_cart_shake)) {
-		int bump = NEO_shake_offset(&neo_cart_shake);
-		if (!NEO_shake_active(&neo_cart_shake))
-			neo_cart_float_epoch = now - NEO_CART_FLOAT_CENTER_MS;
-		if (neo_cart_shake_axis == 0) bump_x = bump;
-		else bump_y = bump;
+	if (top && NEO_List_animating(&top->list)) {
+		NEO_List_offset(&top->list, &bump_x, &bump_y);
 		// The pop is anchored at the centre of the float, not at the bottom.
 		bob = 0;
+		if (!NEO_List_animating(&top->list))
+			neo_cart_float_epoch = now - NEO_CART_FLOAT_CENTER_MS;
 	}
 	int list_top = NEO_LIST_TOP;
 	int bottom = screen->h - SCALE1(PADDING + PILL_SIZE) - SCALE1(8);
@@ -2908,8 +2867,6 @@ static SDL_Texture* neo_transition_pill_text_tex = NULL;
 // Pill layer helpers are defined below; the live transition draws that layer
 // every frame so the bump and text fade keep animating on the incoming page.
 static int neo_pill_to_y;
-static int neo_pill_shake_axis = 1; // 0=horizontal, 1=vertical
-static NEO_Shake neo_pill_shake;
 static SDL_Surface* globalpill_text;
 static void Neo_pill_render_pos(int* x, int* y);
 static int Neo_pill_text_fading(void);
@@ -2977,8 +2934,8 @@ static void Neo_transition_draw(Uint32 now, int screen_id) {
 	if (t > 1.0f) t = 1.0f;
 
 	if (screen_id == SCREEN_GAMELIST && top && top->entries->count > 0 &&
-			top->selected >= 0 && top->selected < top->entries->count) {
-		Neo_cart_tick(top->entries->items[top->selected]);
+			top->list.selected >= 0 && top->list.selected < top->entries->count) {
+		Neo_cart_tick(top->entries->items[top->list.selected]);
 	}
 
 	// A dirty frame recomposes the incoming page from the freshly rendered
@@ -2995,7 +2952,7 @@ static void Neo_transition_draw(Uint32 now, int screen_id) {
 	}
 
 	if (screen_id == SCREEN_GAMELIST && neo_transition_show_pill && globalpill) {
-		int draw_pill = neo_transition_pill_dirty || NEO_shake_active(&neo_pill_shake) || Neo_pill_text_fading();
+		int draw_pill = neo_transition_pill_dirty || (top && NEO_List_animating(&top->list)) || Neo_pill_text_fading();
 		if (neo_transition_pill_dirty) {
 			Neo_transition_refresh_pill_textures();
 			neo_transition_pill_dirty = 0;
@@ -3050,9 +3007,9 @@ static void Neo_transition_draw(Uint32 now, int screen_id) {
 	neo_transition_page_y = 0;
 	neo_transition_settle = 1;
 	if (screen_id == SCREEN_GAMELIST && top && top->entries->count > 0 &&
-			top->selected >= 0 && top->selected < top->entries->count) {
+			top->list.selected >= 0 && top->list.selected < top->entries->count) {
 		neo_cart_float_epoch = SDL_GetTicks() - NEO_CART_FLOAT_CENTER_MS;
-		Neo_cart_tick(top->entries->items[top->selected]);
+		Neo_cart_tick(top->entries->items[top->list.selected]);
 	}
 }
 
@@ -3247,9 +3204,9 @@ static Uint32 neo_pill_text_start = 0;
 static int neo_pill_text_fade = 0;
 
 static void Neo_pill_render_pos(int* x, int* y) {
-	int offset = NEO_shake_offset(&neo_pill_shake);
-	int shake_x = neo_pill_shake_axis == 0 ? offset : 0;
-	int shake_y = neo_pill_shake_axis == 1 ? offset : 0;
+	int shake_x = 0;
+	int shake_y = 0;
+	if (top) NEO_List_offset(&top->list, &shake_x, &shake_y);
 	if (x) *x = SCALE1(PADDING) + shake_x;
 	if (y) *y = neo_pill_to_y + shake_y;
 }
@@ -3314,20 +3271,7 @@ static void Neo_update_selection_pill(const char* name, int selected_row, int li
 	bool content_changed = (card_w != neo_pill_last_w) || strcmp(name, neo_pill_last_name);
 	if (!(selection_changed || content_changed)) return;
 
-	int target_y = NEO_LIST_TOP + selected_row * NEO_ROW_H;
-	int dir = 0;
-	if (selection_changed && same_depth && neo_pill_last_row >= 0) {
-		if (selected_row > neo_pill_last_row) dir = 1;
-		else if (selected_row < neo_pill_last_row) dir = -1;
-		else if (list_start > neo_pill_last_start) dir = 1;
-		else if (list_start < neo_pill_last_start) dir = -1;
-	}
-	neo_pill_to_y = target_y;
-	NEO_shake_start(&neo_pill_shake, 0, 0);
-	if (selection_changed && dir != 0) {
-		neo_pill_shake_axis = neo_list_nav_axis;
-		NEO_shake_start(&neo_pill_shake, dir, CFG_getMenuAnimations());
-	}
+	neo_pill_to_y = NEO_LIST_TOP + selected_row * NEO_ROW_H;
 	Neo_render_pill(name, card_w, card_h, selection_changed && same_depth);
 	neo_pill_last_row = selected_row;
 	neo_pill_last_start = list_start;
@@ -3798,6 +3742,31 @@ void cleanupImageLoaderPool() {
 }
 ///////////////////////////////////////
 
+static int Neo_game_list_horizontal(NEO_List* list, int dir, void* userdata) {
+	(void)userdata;
+	return NEO_List_move(list, dir * MAIN_ROW_COUNT, 0, 0);
+}
+
+static int Neo_game_list_shoulder(NEO_List* list, int dir, void* userdata) {
+	int show_setting = userdata ? *(int*)userdata : 0;
+	int btn = dir < 0 ? BTN_L1 : BTN_R1;
+	if ((dir < 0 && PAD_isPressed(BTN_R1)) || (dir > 0 && PAD_isPressed(BTN_L1)))
+		return 0;
+	if (PWR_ignoreSettingInput(btn, show_setting))
+		return 0;
+	if (!top || !top->entries || top->entries->count <= 0 || !top->alphas)
+		return 0;
+	int index = list->selected;
+	if (index < 0 || index >= top->entries->count)
+		return 0;
+	Entry* entry = top->entries->items[index];
+	int i = entry->alpha + dir;
+	if (i < 0 || i >= top->alphas->count)
+		return 0;
+	int target = top->alphas->items[i];
+	return NEO_List_move(list, target - list->selected, 0, 0);
+}
+
 int main (int argc, char *argv[]) {
 	// LOG_info("time from launch to:\n");
 	// unsigned long main_begin = SDL_GetTicks();
@@ -3874,9 +3843,9 @@ int main (int argc, char *argv[]) {
 				if (view_selected < 0) view_selected = 0;
 				if (view_selected >= top->entries->count)
 					view_selected = top->entries->count - 1;
-				top->selected = view_selected;
-				Neo_adjust_list_window(top, top->entries->count, top->selected);
-				readyResume(top->entries->items[top->selected]);
+				top->list.selected = view_selected;
+				Neo_adjust_list_window(top, top->entries->count, top->list.selected);
+				readyResume(top->entries->items[top->list.selected]);
 			}
 		}
 		if (view_mode == 'Q') {
@@ -3938,7 +3907,7 @@ int main (int argc, char *argv[]) {
     int had_bt = PLAT_btIsConnected();
 	int had_sink = GetAudioSink();
 
-	int selected_row = top->selected - top->start;
+	int selected_row = top->list.selected - top->list.start;
 	bool list_show_entry_names = true;
 
 	char folderBgPath[1024];
@@ -4009,7 +3978,6 @@ int main (int argc, char *argv[]) {
 		}
 		if (currentScreen != SCREEN_GAMELIST) Neo_cart_overlay_hide();
 
-		int selected = top->selected;
 		int total = top->entries->count;
 
 		PWR_update(&dirty, &show_setting, NULL, NULL);
@@ -4060,16 +4028,16 @@ int main (int argc, char *argv[]) {
 						if (quick_dir && top) {
 							quick_underlay_path[0] = '\0';
 							snprintf(quick_underlay_path, sizeof(quick_underlay_path), "%s", top->path);
-							quick_underlay_selected = top->selected;
-							quick_underlay_start = top->start;
-							quick_underlay_end = top->end;
+							quick_underlay_selected = top->list.selected;
+							quick_underlay_start = top->list.start;
+							quick_underlay_end = top->list.end;
 						}
 						currentScreen = SCREEN_GAMELIST;
 						total = top->entries->count;
 						// prevent restoring list state, game list screen currently isnt our nav origin
-						top->selected = 0;
-						top->start = 0;
-						top->end = top->start + MAIN_ROW_COUNT;
+						top->list.selected = 0;
+						top->list.start = 0;
+						top->list.end = top->list.start + MAIN_ROW_COUNT;
 						restore_depth = -1;
 						restore_relative = -1;
 						restore_start = 0;
@@ -4086,8 +4054,7 @@ int main (int argc, char *argv[]) {
 					snprintf(quick_origin_path, sizeof(quick_origin_path), "%s", top->path);
 				}
 				total = top->entries->count;
-				selected = top->selected;
-				if (total > 0) readyResume(top->entries->items[top->selected]);
+				if (total > 0) readyResume(top->entries->items[top->list.selected]);
 				dirty = 1;
 			}
 			else if (PAD_justPressed(BTN_RIGHT)) {
@@ -4215,65 +4182,24 @@ int main (int argc, char *argv[]) {
 				switcher_selected = 0;
 				dirty = 1;
 			}
-			else if (total>0) {
-				if (PAD_justRepeated(BTN_UP)) {
-					// First press wraps; repeats stop at the top.
-					if (NEO_list_move_selection(&selected, total, -1, PAD_justPressed(BTN_UP)))
-						neo_list_nav_axis = 1;
-				}
-				else if (PAD_justRepeated(BTN_DOWN)) {
-					// First press wraps; repeats stop at the bottom.
-					if (NEO_list_move_selection(&selected, total, 1, PAD_justPressed(BTN_DOWN)))
-						neo_list_nav_axis = 1;
-				}
-				if (PAD_justRepeated(BTN_LEFT)) {
-					if (NEO_list_move_selection(&selected, total, -MAIN_ROW_COUNT, 0))
-						neo_list_nav_axis = 0;
-				}
-				else if (PAD_justRepeated(BTN_RIGHT)) {
-					if (NEO_list_move_selection(&selected, total, MAIN_ROW_COUNT, 0))
-						neo_list_nav_axis = 0;
-				}
-			}
-
-			if (PAD_justRepeated(BTN_L1) && !PAD_isPressed(BTN_R1) && !PWR_ignoreSettingInput(BTN_L1, show_setting)) { // previous alpha
-				Entry* entry = top->entries->items[selected];
-				int i = entry->alpha-1;
-				if (i>=0) {
-					int target = top->alphas->items[i];
-					if (NEO_list_move_selection(&selected, total, target - selected, 0))
-						neo_list_nav_axis = 0;
-				}
-			}
-			else if (PAD_justRepeated(BTN_R1) && !PAD_isPressed(BTN_L1) && !PWR_ignoreSettingInput(BTN_R1, show_setting)) { // next alpha
-				Entry* entry = top->entries->items[selected];
-				int i = entry->alpha+1;
-				if (i<top->alphas->count) {
-					int target = top->alphas->items[i];
-					if (NEO_list_move_selection(&selected, total, target - selected, 0))
-						neo_list_nav_axis = 0;
-				}
-			}
-
-			int prev_start = top->start;
-			int prev_end = top->end;
-			Neo_adjust_list_window(top, total, selected);
-			if (selected!=top->selected || top->start!=prev_start || top->end!=prev_end) {
-				top->selected = selected;
+			NEO_ListHooks nav_hooks = { Neo_game_list_horizontal, Neo_game_list_shoulder, &show_setting };
+			int prev_start = top->list.start;
+			int prev_end = top->list.end;
+			if (NEO_List_poll(&top->list, &nav_hooks)) {
 				// Moving inside the visible window during a live transition
 				// only changes the pill/cart overlays. The base list already
 				// contains every row label, so skip the expensive full repaint.
 				if (neo_transition_active && currentScreen == SCREEN_GAMELIST &&
-						top->start == prev_start && top->end == prev_end) {
-					Entry* live_entry = top->entries->items[top->selected];
+						top->list.start == prev_start && top->list.end == prev_end) {
+					Entry* live_entry = top->entries->items[top->list.selected];
 					char* live_name = live_entry->name;
 					char* live_unique = live_entry->unique;
 					trimSortingMeta(&live_name);
 					if (live_unique) trimSortingMeta(&live_unique);
 					const char* name = live_unique ? live_unique : live_name;
 					int card_w = screen->w - SCALE1(PADDING) * 2;
-					Neo_update_selection_pill(name, top->selected - top->start,
-						top->start, stack->count, card_w, NEO_ROW_H);
+					Neo_update_selection_pill(name, top->list.selected - top->list.start,
+						top->list.start, stack->count, card_w, NEO_ROW_H);
 					Neo_cart_tick(live_entry);
 				}
 				else {
@@ -4281,7 +4207,7 @@ int main (int argc, char *argv[]) {
 				}
 			}
 
-			Entry* entry = top->entries->items[top->selected];
+			Entry* entry = top->entries->items[top->list.selected];
 
 			if (dirty && total>0)
 				readyResume(entry);
@@ -4300,7 +4226,7 @@ int main (int argc, char *argv[]) {
 				}
 				dirty = 1;
 
-				if (total>0) readyResume(top->entries->items[top->selected]);
+				if (total>0) readyResume(top->entries->items[top->list.selected]);
 			}
 			else if (PAD_justPressed(BTN_B) &&
 					quick_origin_active && stack->count <= quick_origin_depth &&
@@ -4310,13 +4236,12 @@ int main (int argc, char *argv[]) {
 				animationdirection = SLIDE_UP;
 				folderbgchanged = 1;
 				total = top->entries->count;
-				selected = top->selected;
 				neo_qm_anim_row = qm_row;
 				neo_qm_anim_col = qm_col;
 				NEO_shake_start(&neo_qm_shake, 0, 0);
 				if (!HAS_POWER_BUTTON && !simple_mode) PWR_enableSleep();
 				dirty = 1;
-				if (total>0) readyResume(top->entries->items[top->selected]);
+				if (total>0) readyResume(top->entries->items[top->list.selected]);
 			}
 			else if (PAD_justPressed(BTN_B) && stack->count>1) {
 				closeDirectory();
@@ -4324,7 +4249,7 @@ int main (int argc, char *argv[]) {
 				total = top->entries->count;
 				dirty = 1;
 
-				if (total>0) readyResume(top->entries->items[top->selected]);
+				if (total>0) readyResume(top->entries->items[top->list.selected]);
 			}
 		}
 
@@ -4644,7 +4569,7 @@ int main (int argc, char *argv[]) {
 			else { // if currentscreen == SCREEN_GAMELIST
 				Neo_header(screen, stack->count > 1 ? "COLLECTION" : "POCKET LIBRARY", stack->count > 1 ? top->name : "SYSTEMS", screen->w - SCALE1(PADDING) - ow - SCALE1(12));
 				// background and game art file path stuff
-				Entry* entry = top->entries->items[top->selected];
+				Entry* entry = top->entries->items[top->list.selected];
 				assert(entry);
 				char path_copy[1024];
 				strncpy(path_copy, entry->path, sizeof(path_copy) - 1);
@@ -4714,9 +4639,9 @@ int main (int argc, char *argv[]) {
 
 				// list
 				if (total > 0) {
-					Neo_adjust_list_window(top, total, top->selected);
-					selected_row = top->selected - top->start;
-					for (int i = top->start, j = 0; i < top->end; i++, j++) {
+					Neo_adjust_list_window(top, total, top->list.selected);
+					selected_row = top->list.selected - top->list.start;
+					for (int i = top->list.start, j = 0; i < top->list.end; i++, j++) {
 						Entry* row_entry = top->entries->items[i];
 						char* entry_name = row_entry->name;
 						char* entry_unique = row_entry->unique;
@@ -4742,7 +4667,7 @@ int main (int argc, char *argv[]) {
 							}
 						}
 						if (row_is_selected) {
-							Neo_update_selection_pill(name, selected_row, top->start,
+							Neo_update_selection_pill(name, selected_row, top->list.start,
 								stack->count, neo_list_w, NEO_ROW_H);
 						}
 					}
@@ -4861,7 +4786,7 @@ int main (int argc, char *argv[]) {
 			else dirty = 0;
 		} else if (neo_transition_active) {
 			Neo_transition_draw((Uint32)now, currentScreen);
-		} else if(NEO_shake_active(&neo_pill_shake) || Neo_pill_text_fading() || folderbgchanged || thumbchanged) {
+		} else if((top && NEO_List_animating(&top->list)) || Neo_pill_text_fading() || folderbgchanged || thumbchanged) {
 			// Selection card and background updates.
 			Neo_refresh_background_layer(0);
 			SDL_LockMutex(thumbMutex);
@@ -4906,8 +4831,8 @@ int main (int argc, char *argv[]) {
 				}
 				SDL_UnlockMutex(animMutex);
 				if (currentScreen == SCREEN_GAMELIST && top && top->entries->count > 0 &&
-						Neo_cart_available(top->entries->items[top->selected])) {
-					Neo_cart_tick(top->entries->items[top->selected]);
+						Neo_cart_available(top->entries->items[top->list.selected])) {
+					Neo_cart_tick(top->entries->items[top->list.selected]);
 				}
 				PLAT_GPU_Flip();
 			}
@@ -4917,8 +4842,8 @@ int main (int argc, char *argv[]) {
 			dirty = 0;
 		}
 		else if (currentScreen == SCREEN_GAMELIST && top && top->entries->count > 0 &&
-				Neo_cart_available(top->entries->items[top->selected])) {
-			Neo_cart_tick(top->entries->items[top->selected]);
+				Neo_cart_available(top->entries->items[top->list.selected])) {
+			Neo_cart_tick(top->entries->items[top->list.selected]);
 			PLAT_GPU_Flip();
 		}
 		else {
@@ -4958,7 +4883,7 @@ int main (int argc, char *argv[]) {
 		if (has_hdmi!=had_hdmi) {
 			had_hdmi = has_hdmi;
 
-			Entry* entry = top->entries->items[top->selected];
+			Entry* entry = top->entries->items[top->list.selected];
 			LOG_info("restarting after HDMI change... (%s)\n", entry->path);
 			saveLast(entry->path); // NOTE: doesn't work in Recents (by design)
 			sleep(1); // cable-seating debounce; the output switch itself happens at next app start

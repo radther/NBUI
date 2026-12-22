@@ -60,9 +60,7 @@ typedef enum {
 static SDL_Surface* screen;
 static ScrapeTarget targets[MAX_TARGETS];
 static int target_count;
-static int selected;
-static int scroll;
-static NEO_Shake list_shake;
+static NEO_List list;
 static UiState state = UI_MAIN;
 
 static char notice[256];
@@ -447,9 +445,10 @@ static void clear_scraper_cache(void) {
 		set_notice_ok("Scraper cache was already empty.");
 	}
 	load_targets();
-	if (selected >= target_count) selected = target_count > 0 ? target_count - 1 : 0;
-	if (selected < 0) selected = 0;
-	scroll = 0;
+	NEO_List_set_bounds(&list, target_count, list.rows);
+	if (list.selected >= target_count) NEO_List_set_selected(&list, target_count > 0 ? target_count - 1 : 0);
+	list.start = 0;
+	NEO_List_sync(&list);
 }
 
 static void reset_scrape_state(void) {
@@ -748,13 +747,15 @@ static void draw_status_tags(int x, int y) {
 	NEO_tag(screen, font.label, cred, x, y, h, fill);
 }
 
-static void draw_target_row(int index, int y, int is_selected) {
-	int pad = SCALE1(PADDING);
-	SDL_Rect row = {pad, y, screen->w - pad * 2, NEO_ROW_H};
+static void scraper_list_row_at(NEO_List* list, int index, NEO_ListRow* row, void* userdata) {
+	(void)list;
+	(void)userdata;
+	if (index < 0 || index >= target_count) return;
 	char count[32];
 	snprintf(count, sizeof(count), "%d", targets[index].roms);
-	NEO_list_row(screen, row, targets[index].label, count,
-		is_selected ? NEO_ROW_SELECTED : NEO_ROW_NORMAL);
+	row->kind = NEO_LIST_ROW_TEXT;
+	row->title = targets[index].label;
+	row->meta = count;
 }
 
 static void draw_main(int show_hints) {
@@ -778,19 +779,10 @@ static void draw_main(int show_hints) {
 	int rows = (list_bottom - list_top) / NEO_ROW_H;
 	if (rows < 1) rows = 1;
 	if (rows > 10) rows = 10;
-	if (selected >= target_count) selected = target_count > 0 ? target_count - 1 : 0;
-	if (selected < 0) selected = 0;
-	scroll = NEO_list_scroll_start(selected, scroll, target_count, rows);
-
-	int shake = NEO_shake_offset(&list_shake);
-	for (int i = 0; i < rows; i++) {
-		int index = scroll + i;
-		if (index >= target_count) break;
-		if (index == selected) continue;
-		draw_target_row(index, list_top + i * NEO_ROW_H, 0);
-	}
-	if (selected >= scroll && selected < scroll + rows && selected < target_count)
-		draw_target_row(selected, list_top + (selected - scroll) * NEO_ROW_H + shake, 1);
+	NEO_List_set_bounds(&list, target_count, rows);
+	NEO_List_draw_data(screen, &list,
+		(SDL_Rect){pad, list_top, screen->w - pad * 2, rows * NEO_ROW_H},
+		scraper_list_row_at, NULL);
 
 	if (warning) {
 		char fitted[256];
@@ -1175,8 +1167,9 @@ int main(int argc, char** argv) {
 	FeedbackAudioEngine_init();
 
 	load_targets();
-	selected = 0;
-	scroll = 0;
+	NEO_List_init(&list, NEO_LIST_WRAP_ALWAYS);
+	NEO_List_set_bounds(&list, target_count, 10);
+	NEO_List_reset(&list);
 
 	int quit = 0;
 	while (!quit) {
@@ -1201,15 +1194,9 @@ int main(int argc, char** argv) {
 		}
 
 		if (state == UI_MAIN) {
-			if (PAD_justRepeated(BTN_UP) && target_count > 0) {
-				if (NEO_list_move_selection(&selected, target_count, -1, 1))
-					NEO_shake_start(&list_shake, -1, CFG_getMenuAnimations());
-			}
-			else if (PAD_justRepeated(BTN_DOWN) && target_count > 0) {
-				if (NEO_list_move_selection(&selected, target_count, 1, 1))
-					NEO_shake_start(&list_shake, 1, CFG_getMenuAnimations());
-			}
-			else if (PAD_justPressed(BTN_A)) {
+			NEO_List_set_bounds(&list, target_count, list.rows);
+			NEO_List_poll(&list, NULL);
+			if (PAD_justPressed(BTN_A)) {
 				if (!exists(SCRAPER_PATH)) {
 					set_notice("scraper.elf is missing from .system");
 				}
@@ -1224,7 +1211,7 @@ int main(int argc, char** argv) {
 						state = UI_SETUP;
 					}
 					else {
-						start_scrape(&targets[selected]);
+						start_scrape(&targets[list.selected]);
 					}
 				}
 			}

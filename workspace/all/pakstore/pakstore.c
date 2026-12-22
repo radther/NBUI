@@ -192,18 +192,15 @@ static ResultState result_state;
 static DetailState detail;
 static TextPanel info_panel;
 static int info_scroll = 0;
-static NEO_Shake list_shake;
 
-static int main_selected = 0;
-static int browse_selected = 0;
-static int browse_scroll = 0;
-static int list_selected = 0;
-static int list_scroll = 0;
-static int updates_selected = 0;
-static int updates_scroll = 0;
-static int manage_selected = 0;
-static int manage_scroll = 0;
-static int settings_selected = 0;
+static NEO_List main_list;
+static NEO_List browse_list;
+static NEO_List paklist;
+static NEO_List updates_list;
+static NEO_List manage_list;
+static NEO_List settings_list;
+static void reset_screen_anim(void);
+static const char* pak_version_meta(const Pak* pak, int* has_update, int* is_installed);
 
 static BrowseCat browse_cats[MAX_BROWSE_CATS];
 static int browse_cat_count = 0;
@@ -311,10 +308,6 @@ static void scroll_layout(SDL_Rect* card, SDL_Rect* view) {
 	if (v.h < 1) v.h = 1;
 	*card = c;
 	*view = v;
-}
-
-static void start_list_shake(int dir) {
-	NEO_shake_start(&list_shake, dir, CFG_getMenuAnimations());
 }
 
 ///////////////////////////////////////
@@ -653,8 +646,8 @@ static int apply_storefront_json(const char* data, size_t size, int* dirty) {
 		pakdb_discover_existing(&storefront, &config);
 	pakdb_reload(&installed);
 	refresh_all_views();
-	main_selected = 0;
-	list_shake.active = 0;
+	main_list.selected = 0;
+	reset_screen_anim();
 	screen_id = SCREEN_MAIN;
 	if (dirty) *dirty = 1;
 	return 1;
@@ -1117,6 +1110,7 @@ static void enter_manage(int reset);
 static void enter_settings(void);
 static void enter_info(void);
 static void detail_resume(void);
+static void reset_screen_anim(void);
 
 static void dismiss_result(void) {
 	ResultRoute route = result_state.route;
@@ -1173,6 +1167,92 @@ static void draw_list_message(const char* message) {
 	NEO_message(screen, message, area);
 }
 
+static int list_rows_for_screen(void) {
+	int top, bottom;
+	content_area(&top, &bottom);
+	return rows_for_area(top, bottom);
+}
+
+static void pakstore_main_row_cb(SDL_Surface* dst, SDL_Rect row, int index,
+	int selected, void* userdata) {
+	(void)userdata;
+	char meta[32] = "";
+	const char* label = "";
+	int slot = 0;
+	if (main_has_updates()) {
+		if (index == slot) {
+			label = "Available Updates";
+			snprintf(meta, sizeof(meta), "%d", summary_updates);
+		}
+		slot++;
+	}
+	if (main_has_browse()) {
+		if (index == slot) {
+			label = "Browse";
+			snprintf(meta, sizeof(meta), "%d PAKS", summary_available);
+		}
+		slot++;
+	}
+	if (main_has_manage()) {
+		if (index == slot) {
+			label = "Manage Installed";
+			snprintf(meta, sizeof(meta), "%d", summary_installed);
+		}
+		slot++;
+	}
+	NEO_list_row(dst, row, label, meta,
+		selected ? NEO_ROW_SELECTED : NEO_ROW_NORMAL);
+}
+
+static void pakstore_browse_row_cb(SDL_Surface* dst, SDL_Rect row, int index,
+	int selected, void* userdata) {
+	(void)userdata;
+	char meta[32];
+	snprintf(meta, sizeof(meta), "%d", browse_cats[index].count);
+	NEO_list_row(dst, row, browse_cats[index].name, meta,
+		selected ? NEO_ROW_SELECTED : NEO_ROW_NORMAL);
+}
+
+static void pakstore_paklist_row_cb(SDL_Surface* dst, SDL_Rect row, int index,
+	int selected, void* userdata) {
+	(void)userdata;
+	const Pak* pak = &storefront.paks[list_indices[index]];
+	const char* meta = pak_version_meta(pak, NULL, NULL);
+	NEO_list_row(dst, row, pak_display_name(pak), meta,
+		selected ? NEO_ROW_SELECTED : NEO_ROW_NORMAL);
+}
+
+static void pakstore_updates_row_cb(SDL_Surface* dst, SDL_Rect row, int index,
+	int selected, void* userdata) {
+	int include_all = updates_count > 1;
+	const char* label;
+	char meta[32] = "";
+	if (include_all && index == 0) {
+		label = "Update All";
+		snprintf(meta, sizeof(meta), "%d PAKS", updates_count);
+	}
+	else {
+		const Pak* pak = &storefront.paks[updates_indices[index - (include_all ? 1 : 0)]];
+		label = pak_display_name(pak);
+		InstalledPak* inst = pakdb_find_installed(&installed, pak);
+		if (inst) snprintf(meta, sizeof(meta), "%s", pak->version);
+		else copy_text(meta, sizeof(meta), pak->version);
+	}
+	(void)userdata;
+	NEO_list_row(dst, row, label, meta,
+		selected ? NEO_ROW_SELECTED : NEO_ROW_NORMAL);
+}
+
+static void pakstore_manage_row_cb(SDL_Surface* dst, SDL_Rect row, int index,
+	int selected, void* userdata) {
+	(void)userdata;
+	const Pak* pak = &storefront.paks[manage_indices[index]];
+	InstalledPak* inst = pakdb_find_installed(&installed, pak);
+	const char* meta = inst ? inst->version : "";
+	NEO_list_row(dst, row, pak_display_name(pak), meta,
+		selected ? NEO_ROW_SELECTED : NEO_ROW_NORMAL);
+}
+
 static void draw_main_screen(void) {
 	header_draw("PAK STORE");
 	int pad = SCALE1(PADDING);
@@ -1213,43 +1293,10 @@ static void draw_main_screen(void) {
 	int list_top = top + stat_h + SCALE1(5);
 	int item_count = main_item_count();
 	if (item_count > 0) {
-		if (main_selected >= item_count) main_selected = item_count - 1;
-		if (main_selected < 0) main_selected = 0;
-		for (int pass = 0; pass < 2; pass++) {
-			for (int i = 0; i < item_count; i++) {
-				if (i == main_selected && pass == 0) continue;
-				if (i != main_selected && pass == 1) continue;
-				SDL_Rect row = { pad, list_top + i * NEO_ROW_H +
-					(i == main_selected ? NEO_shake_offset(&list_shake) : 0),
-					screen->w - pad * 2, NEO_ROW_H };
-				char meta[32] = "";
-				const char* label = "";
-				int slot = 0;
-				if (main_has_updates()) {
-					if (i == slot) {
-						label = "Available Updates";
-						snprintf(meta, sizeof(meta), "%d", summary_updates);
-					}
-					slot++;
-				}
-				if (main_has_browse()) {
-					if (i == slot) {
-						label = "Browse";
-						snprintf(meta, sizeof(meta), "%d PAKS", summary_available);
-					}
-					slot++;
-				}
-				if (main_has_manage()) {
-					if (i == slot) {
-						label = "Manage Installed";
-						snprintf(meta, sizeof(meta), "%d", summary_installed);
-					}
-					slot++;
-				}
-				NEO_list_row(screen, row, label, meta,
-					i == main_selected ? NEO_ROW_SELECTED : NEO_ROW_NORMAL);
-			}
-		}
+		NEO_List_set_bounds(&main_list, item_count, item_count);
+		NEO_List_draw(screen, &main_list,
+			(SDL_Rect){ pad, list_top, screen->w - pad * 2, item_count * NEO_ROW_H },
+			pakstore_main_row_cb, NULL);
 	}
 	else {
 		draw_list_message("No Paks Available");
@@ -1265,19 +1312,10 @@ static void draw_browse_screen(void) {
 	content_area(&top, &bottom);
 	int rows = rows_for_area(top, bottom);
 	if (browse_cat_count > 0) {
-		if (browse_selected >= browse_cat_count) browse_selected = browse_cat_count - 1;
-		browse_scroll = NEO_list_scroll_start(browse_selected, browse_scroll, browse_cat_count, rows);
-		for (int i = 0; i < rows; i++) {
-			int index = browse_scroll + i;
-			if (index >= browse_cat_count) break;
-			SDL_Rect row = { pad, top + i * NEO_ROW_H +
-				(index == browse_selected ? NEO_shake_offset(&list_shake) : 0),
-				screen->w - pad * 2, NEO_ROW_H };
-			char meta[32];
-			snprintf(meta, sizeof(meta), "%d", browse_cats[index].count);
-			NEO_list_row(screen, row, browse_cats[index].name, meta,
-				index == browse_selected ? NEO_ROW_SELECTED : NEO_ROW_NORMAL);
-		}
+		NEO_List_set_bounds(&browse_list, browse_cat_count, rows);
+		NEO_List_draw(screen, &browse_list,
+			(SDL_Rect){ pad, top, screen->w - pad * 2, rows * NEO_ROW_H },
+			pakstore_browse_row_cb, NULL);
 	}
 	else {
 		draw_list_message("No categories available");
@@ -1302,19 +1340,10 @@ static void draw_paklist_screen(void) {
 	content_area(&top, &bottom);
 	int rows = rows_for_area(top, bottom);
 	if (list_count > 0) {
-		if (list_selected >= list_count) list_selected = list_count - 1;
-		list_scroll = NEO_list_scroll_start(list_selected, list_scroll, list_count, rows);
-		for (int i = 0; i < rows; i++) {
-			int index = list_scroll + i;
-			if (index >= list_count) break;
-			const Pak* pak = &storefront.paks[list_indices[index]];
-			SDL_Rect row = { pad, top + i * NEO_ROW_H +
-				(index == list_selected ? NEO_shake_offset(&list_shake) : 0),
-				screen->w - pad * 2, NEO_ROW_H };
-			const char* meta = pak_version_meta(pak, NULL, NULL);
-			NEO_list_row(screen, row, pak_display_name(pak), meta,
-				index == list_selected ? NEO_ROW_SELECTED : NEO_ROW_NORMAL);
-		}
+		NEO_List_set_bounds(&paklist, list_count, rows);
+		NEO_List_draw(screen, &paklist,
+			(SDL_Rect){ pad, top, screen->w - pad * 2, rows * NEO_ROW_H },
+			pakstore_paklist_row_cb, NULL);
 	}
 	else {
 		draw_list_message("No paks in this category");
@@ -1331,30 +1360,10 @@ static void draw_updates_screen(void) {
 	int include_all = updates_count > 1;
 	int item_count = updates_count + (include_all ? 1 : 0);
 	if (item_count > 0) {
-		if (updates_selected >= item_count) updates_selected = item_count - 1;
-		updates_scroll = NEO_list_scroll_start(updates_selected, updates_scroll, item_count, rows);
-		for (int i = 0; i < rows; i++) {
-			int index = updates_scroll + i;
-			if (index >= item_count) break;
-			SDL_Rect row = { pad, top + i * NEO_ROW_H +
-				(index == updates_selected ? NEO_shake_offset(&list_shake) : 0),
-				screen->w - pad * 2, NEO_ROW_H };
-			const char* label;
-			char meta[32] = "";
-			if (include_all && index == 0) {
-				label = "Update All";
-				snprintf(meta, sizeof(meta), "%d PAKS", updates_count);
-			}
-			else {
-				const Pak* pak = &storefront.paks[updates_indices[index - (include_all ? 1 : 0)]];
-				label = pak_display_name(pak);
-				InstalledPak* inst = pakdb_find_installed(&installed, pak);
-				if (inst) snprintf(meta, sizeof(meta), "%s", pak->version);
-				else copy_text(meta, sizeof(meta), pak->version);
-			}
-			NEO_list_row(screen, row, label, meta,
-				index == updates_selected ? NEO_ROW_SELECTED : NEO_ROW_NORMAL);
-		}
+		NEO_List_set_bounds(&updates_list, item_count, rows);
+		NEO_List_draw(screen, &updates_list,
+			(SDL_Rect){ pad, top, screen->w - pad * 2, rows * NEO_ROW_H },
+			pakstore_updates_row_cb, NULL);
 	}
 	else {
 		draw_list_message("All paks are up to date");
@@ -1370,20 +1379,10 @@ static void draw_manage_screen(void) {
 	content_area(&top, &bottom);
 	int rows = rows_for_area(top, bottom);
 	if (manage_count > 0) {
-		if (manage_selected >= manage_count) manage_selected = manage_count - 1;
-		manage_scroll = NEO_list_scroll_start(manage_selected, manage_scroll, manage_count, rows);
-		for (int i = 0; i < rows; i++) {
-			int index = manage_scroll + i;
-			if (index >= manage_count) break;
-			const Pak* pak = &storefront.paks[manage_indices[index]];
-			SDL_Rect row = { pad, top + i * NEO_ROW_H +
-				(index == manage_selected ? NEO_shake_offset(&list_shake) : 0),
-				screen->w - pad * 2, NEO_ROW_H };
-			InstalledPak* inst = pakdb_find_installed(&installed, pak);
-			const char* meta = inst ? inst->version : "";
-			NEO_list_row(screen, row, pak_display_name(pak), meta,
-				index == manage_selected ? NEO_ROW_SELECTED : NEO_ROW_NORMAL);
-		}
+		NEO_List_set_bounds(&manage_list, manage_count, rows);
+		NEO_List_draw(screen, &manage_list,
+			(SDL_Rect){ pad, top, screen->w - pad * 2, rows * NEO_ROW_H },
+			pakstore_manage_row_cb, NULL);
 	}
 	else {
 		draw_list_message("No installed paks");
@@ -1412,6 +1411,13 @@ static void settings_items(SettingsItem* items) {
 	items[3].action = 3;
 }
 
+static void pakstore_settings_row_cb(SDL_Surface* dst, SDL_Rect row, int index,
+	int selected, void* userdata) {
+	SettingsItem* items = (SettingsItem*)userdata;
+	NEO_list_row(dst, row, items[index].label, items[index].meta,
+		selected ? NEO_ROW_SELECTED : NEO_ROW_NORMAL);
+}
+
 static void draw_settings_screen(void) {
 	header_draw("SETTINGS");
 	int pad = SCALE1(PADDING);
@@ -1419,19 +1425,13 @@ static void draw_settings_screen(void) {
 	content_area(&top, &bottom);
 	SettingsItem items[4];
 	settings_items(items);
-	int count = 4;
-	if (settings_selected >= count) settings_selected = count - 1;
-	if (settings_selected < 0) settings_selected = 0;
-	for (int i = 0; i < count; i++) {
-		int y = top + i * NEO_ROW_H;
-		if (y + NEO_ROW_H > bottom) break;
-		SDL_Rect row = { pad, y +
-			(i == settings_selected ? NEO_shake_offset(&list_shake) : 0),
-			screen->w - pad * 2, NEO_ROW_H };
-		NEO_list_row(screen, row, items[i].label, items[i].meta,
-			i == settings_selected ? NEO_ROW_SELECTED : NEO_ROW_NORMAL);
-	}
-	NEO_blitButtonGroup((char*[]){ "L/R", "CHANGE", NULL }, 0, screen, 0);
+	int rows = rows_for_area(top, bottom);
+	if (rows > 4) rows = 4;
+	NEO_List_set_bounds(&settings_list, 4, rows);
+	NEO_List_draw(screen, &settings_list,
+		(SDL_Rect){ pad, top, screen->w - pad * 2, rows * NEO_ROW_H },
+		pakstore_settings_row_cb, items);
+
 	NEO_blitButtonGroup((char*[]){ "B", "BACK", "A", "SELECT", NULL }, 0, screen, 1);
 }
 
@@ -2168,33 +2168,34 @@ static void perform_update_all(void) {
 // Navigation entry points
 
 static void reset_screen_anim(void) {
-	NEO_shake_start(&list_shake, 0, 0);
+	NEO_shake_start(&main_list.shake, 0, 0);
+	NEO_shake_start(&browse_list.shake, 0, 0);
+	NEO_shake_start(&paklist.shake, 0, 0);
+	NEO_shake_start(&updates_list.shake, 0, 0);
+	NEO_shake_start(&manage_list.shake, 0, 0);
+	NEO_shake_start(&settings_list.shake, 0, 0);
 }
 
 static void enter_main(void) {
 	refresh_summary();
-	if (main_selected >= main_item_count()) main_selected = main_item_count() - 1;
-	if (main_selected < 0) main_selected = 0;
+	int count = main_item_count();
+	NEO_List_set_bounds(&main_list, count, count);
 	reset_screen_anim();
 	screen_id = SCREEN_MAIN;
 }
 
 static void enter_browse(void) {
 	refresh_browse();
-	if (browse_selected >= browse_cat_count) browse_selected = browse_cat_count - 1;
-	if (browse_selected < 0) browse_selected = 0;
+	NEO_List_set_bounds(&browse_list, browse_cat_count, list_rows_for_screen());
 	reset_screen_anim();
 	screen_id = SCREEN_BROWSE;
 }
 
 static void enter_paklist(const char* category, int reset) {
 	refresh_paklist(category);
-	if (reset) {
-		list_selected = 0;
-		list_scroll = 0;
-	}
-	if (list_selected >= list_count) list_selected = list_count - 1;
-	if (list_selected < 0) list_selected = 0;
+	NEO_List_set_bounds(&paklist, list_count, list_rows_for_screen());
+	if (reset)
+		NEO_List_reset(&paklist);
 	reset_screen_anim();
 	screen_id = SCREEN_PAKLIST;
 }
@@ -2205,13 +2206,10 @@ static void enter_updates(int reset) {
 		enter_main();
 		return;
 	}
-	if (reset) {
-		updates_selected = 0;
-		updates_scroll = 0;
-	}
 	int item_count = updates_count + (updates_count > 1 ? 1 : 0);
-	if (updates_selected >= item_count) updates_selected = item_count - 1;
-	if (updates_selected < 0) updates_selected = 0;
+	NEO_List_set_bounds(&updates_list, item_count, list_rows_for_screen());
+	if (reset)
+		NEO_List_reset(&updates_list);
 	reset_screen_anim();
 	screen_id = SCREEN_UPDATES;
 }
@@ -2222,17 +2220,17 @@ static void enter_manage(int reset) {
 		enter_main();
 		return;
 	}
-	if (reset) {
-		manage_selected = 0;
-		manage_scroll = 0;
-	}
-	if (manage_selected >= manage_count) manage_selected = manage_count - 1;
-	if (manage_selected < 0) manage_selected = 0;
+	NEO_List_set_bounds(&manage_list, manage_count, list_rows_for_screen());
+	if (reset)
+		NEO_List_reset(&manage_list);
 	reset_screen_anim();
 	screen_id = SCREEN_MANAGE;
 }
 
 static void enter_settings(void) {
+	int rows = list_rows_for_screen();
+	if (rows > 4) rows = 4;
+	NEO_List_set_bounds(&settings_list, 4, rows);
 	reset_screen_anim();
 	screen_id = SCREEN_SETTINGS;
 }
@@ -2286,20 +2284,10 @@ static void handle_main(Uint32 now, int* dirty) {
 	(void)now;
 	int count = main_item_count();
 	if (count > 0) {
-		if (PAD_justRepeated(BTN_UP)) {
-			if (NEO_list_move_selection(&main_selected, count, -1, PAD_justPressed(BTN_UP))) {
-				start_list_shake(-1);
-				*dirty = 1;
-			}
-		}
-		else if (PAD_justRepeated(BTN_DOWN)) {
-			if (NEO_list_move_selection(&main_selected, count, 1, PAD_justPressed(BTN_DOWN))) {
-				start_list_shake(1);
-				*dirty = 1;
-			}
-		}
+		NEO_List_set_bounds(&main_list, count, count);
+		if (NEO_List_poll(&main_list, NULL)) *dirty = 1;
 		if (PAD_justPressed(BTN_A)) {
-			int item = main_selected;
+			int item = main_list.selected;
 			if (main_has_updates()) {
 				if (item == 0) {
 					enter_updates(1);
@@ -2335,22 +2323,10 @@ static void handle_main(Uint32 now, int* dirty) {
 static void handle_browse(Uint32 now, int* dirty) {
 	(void)now;
 	if (browse_cat_count > 0) {
-		if (PAD_justRepeated(BTN_UP)) {
-			if (NEO_list_move_selection(&browse_selected, browse_cat_count, -1,
-					PAD_justPressed(BTN_UP))) {
-				start_list_shake(-1);
-				*dirty = 1;
-			}
-		}
-		else if (PAD_justRepeated(BTN_DOWN)) {
-			if (NEO_list_move_selection(&browse_selected, browse_cat_count, 1,
-					PAD_justPressed(BTN_DOWN))) {
-				start_list_shake(1);
-				*dirty = 1;
-			}
-		}
+		NEO_List_set_bounds(&browse_list, browse_cat_count, list_rows_for_screen());
+		if (NEO_List_poll(&browse_list, NULL)) *dirty = 1;
 		if (PAD_justPressed(BTN_A)) {
-			enter_paklist(browse_cats[browse_selected].name, 1);
+			enter_paklist(browse_cats[browse_list.selected].name, 1);
 			*dirty = 1;
 			return;
 		}
@@ -2364,22 +2340,10 @@ static void handle_browse(Uint32 now, int* dirty) {
 static void handle_paklist(Uint32 now, int* dirty) {
 	(void)now;
 	if (list_count > 0) {
-		if (PAD_justRepeated(BTN_UP)) {
-			if (NEO_list_move_selection(&list_selected, list_count, -1,
-					PAD_justPressed(BTN_UP))) {
-				start_list_shake(-1);
-				*dirty = 1;
-			}
-		}
-		else if (PAD_justRepeated(BTN_DOWN)) {
-			if (NEO_list_move_selection(&list_selected, list_count, 1,
-					PAD_justPressed(BTN_DOWN))) {
-				start_list_shake(1);
-				*dirty = 1;
-			}
-		}
+		NEO_List_set_bounds(&paklist, list_count, list_rows_for_screen());
+		if (NEO_List_poll(&paklist, NULL)) *dirty = 1;
 		if (PAD_justPressed(BTN_A)) {
-			open_detail(list_indices[list_selected], DETAIL_FROM_LIST);
+			open_detail(list_indices[paklist.selected], DETAIL_FROM_LIST);
 			*dirty = 1;
 			return;
 		}
@@ -2395,22 +2359,10 @@ static void handle_updates(Uint32 now, int* dirty) {
 	int include_all = updates_count > 1;
 	int item_count = updates_count + (include_all ? 1 : 0);
 	if (item_count > 0) {
-		if (PAD_justRepeated(BTN_UP)) {
-			if (NEO_list_move_selection(&updates_selected, item_count, -1,
-					PAD_justPressed(BTN_UP))) {
-				start_list_shake(-1);
-				*dirty = 1;
-			}
-		}
-		else if (PAD_justRepeated(BTN_DOWN)) {
-			if (NEO_list_move_selection(&updates_selected, item_count, 1,
-					PAD_justPressed(BTN_DOWN))) {
-				start_list_shake(1);
-				*dirty = 1;
-			}
-		}
+		NEO_List_set_bounds(&updates_list, item_count, list_rows_for_screen());
+		if (NEO_List_poll(&updates_list, NULL)) *dirty = 1;
 		if (PAD_justPressed(BTN_A)) {
-			if (include_all && updates_selected == 0) {
+			if (include_all && updates_list.selected == 0) {
 				char heading[160];
 				snprintf(heading, sizeof(heading), "Update all %d paks?", updates_count);
 				overlay_open(OVERLAY_CONFIRM_UPDATE_ALL, "UPDATE ALL",
@@ -2419,7 +2371,7 @@ static void handle_updates(Uint32 now, int* dirty) {
 				return;
 			}
 			int offset = include_all ? 1 : 0;
-			int index = updates_indices[updates_selected - offset];
+			int index = updates_indices[updates_list.selected - offset];
 			open_detail(index, DETAIL_FROM_UPDATES);
 			*dirty = 1;
 			return;
@@ -2434,22 +2386,10 @@ static void handle_updates(Uint32 now, int* dirty) {
 static void handle_manage(Uint32 now, int* dirty) {
 	(void)now;
 	if (manage_count > 0) {
-		if (PAD_justRepeated(BTN_UP)) {
-			if (NEO_list_move_selection(&manage_selected, manage_count, -1,
-					PAD_justPressed(BTN_UP))) {
-				start_list_shake(-1);
-				*dirty = 1;
-			}
-		}
-		else if (PAD_justRepeated(BTN_DOWN)) {
-			if (NEO_list_move_selection(&manage_selected, manage_count, 1,
-					PAD_justPressed(BTN_DOWN))) {
-				start_list_shake(1);
-				*dirty = 1;
-			}
-		}
+		NEO_List_set_bounds(&manage_list, manage_count, list_rows_for_screen());
+		if (NEO_List_poll(&manage_list, NULL)) *dirty = 1;
 		if (PAD_justPressed(BTN_A)) {
-			open_detail(manage_indices[manage_selected], DETAIL_FROM_MANAGE);
+			open_detail(manage_indices[manage_list.selected], DETAIL_FROM_MANAGE);
 			*dirty = 1;
 			return;
 		}
@@ -2590,24 +2530,16 @@ static void handle_settings_toggle(int action) {
 
 static void handle_settings(Uint32 now, int* dirty) {
 	(void)now;
-	if (PAD_justRepeated(BTN_UP)) {
-		if (NEO_list_move_selection(&settings_selected, 4, -1, PAD_justPressed(BTN_UP))) {
-			start_list_shake(-1);
-			*dirty = 1;
-		}
-	}
-	else if (PAD_justRepeated(BTN_DOWN)) {
-		if (NEO_list_move_selection(&settings_selected, 4, 1, PAD_justPressed(BTN_DOWN))) {
-			start_list_shake(1);
-			*dirty = 1;
-		}
-	}
-	else if (PAD_justPressed(BTN_LEFT) || PAD_justPressed(BTN_RIGHT)) {
-		handle_settings_toggle(settings_selected);
+	int rows = list_rows_for_screen();
+	if (rows > 4) rows = 4;
+	NEO_List_set_bounds(&settings_list, 4, rows);
+	if (NEO_List_poll(&settings_list, NULL)) *dirty = 1;
+	if (PAD_justPressed(BTN_LEFT) || PAD_justPressed(BTN_RIGHT)) {
+		handle_settings_toggle(settings_list.selected);
 		*dirty = 1;
 	}
 	else if (PAD_justPressed(BTN_A)) {
-		handle_settings_toggle(settings_selected);
+		handle_settings_toggle(settings_list.selected);
 		*dirty = 1;
 	}
 	else if (PAD_justPressed(BTN_B)) {
@@ -2690,7 +2622,10 @@ static void handle_overlay(Uint32 now, int* dirty) {
 // Main loop
 
 static int animation_active(Uint32 now) {
-	if (NEO_shake_active(&list_shake)) return 1;
+	if (NEO_List_animating(&main_list) || NEO_List_animating(&browse_list) ||
+			NEO_List_animating(&paklist) || NEO_List_animating(&updates_list) ||
+			NEO_List_animating(&manage_list) || NEO_List_animating(&settings_list))
+		return 1;
 	if (overlay.kind != OVERLAY_NONE && overlay.pop_active) {
 		(void)now;
 		return 1;
@@ -2743,6 +2678,12 @@ int main(int argc, char** argv) {
 	load_pid = 0;
 	load_active = 0;
 	load_tmp_path[0] = '\0';
+	NEO_List_init(&main_list, NEO_LIST_WRAP_INITIAL);
+	NEO_List_init(&browse_list, NEO_LIST_WRAP_INITIAL);
+	NEO_List_init(&paklist, NEO_LIST_WRAP_INITIAL);
+	NEO_List_init(&updates_list, NEO_LIST_WRAP_INITIAL);
+	NEO_List_init(&manage_list, NEO_LIST_WRAP_INITIAL);
+	NEO_List_init(&settings_list, NEO_LIST_WRAP_INITIAL);
 
 	start_storefront_load();
 

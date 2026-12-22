@@ -260,20 +260,15 @@ protected:
 
     struct Scope
     {
-        int start;
-        int end;
         int count;
         int visible_rows;
         int max_visible_options;
-        int selected;
     } scope;
 
     MenuListCallback on_change;
     MenuListCallback on_confirm;
 
-    int anim_last_selected{-1};
-    int anim_last_start{0};
-    NEO_Shake bump{};
+    NEO_List nav;
 
     std::shared_mutex itemLock;
     void clampScope();
@@ -306,10 +301,7 @@ public:
     void draw(SDL_Surface *surface, const SDL_Rect &dst, const SDL_Rect &dstTitle);
     void drawRows(SDL_Surface *surface, const SDL_Rect &dst);
     void drawRowItem(SDL_Surface *surface, const SDL_Rect &dst, const AbstractMenuItem &item, bool selected);
-    void prepareSelectionAnim(int selected_row, int visible);
-    float selectionAnimRow(int selected_row);
-    bool startBump(int dir, int axis);
-    void selectionBumpOffset(int &dx, int &dy);
+    void drawRowAt(SDL_Surface *surface, SDL_Rect row, int index, bool selected);
     virtual void drawCustom(SDL_Surface *surface, const SDL_Rect &dst, const SDL_Rect &dstTitle) {};
 };
 

@@ -204,6 +204,92 @@ int NEO_shake_offset(NEO_Shake* shake);
 void NEO_shake_offset_xy(NEO_Shake* shake, int* dx, int* dy);
 int NEO_shake_active(const NEO_Shake* shake);
 
+// Shared stateful list view. It owns the cursor, lookahead scroll window,
+// direction-aware 160ms shake, and standard row rendering. Screens supply row
+// content and optional special navigation actions; they never reimplement
+// selection, scrolling or shake behavior.
+enum {
+	NEO_LIST_WRAP_NONE = 0,    // stop at ends
+	NEO_LIST_WRAP_ALWAYS = 1,  // wrap on every step/repeat
+	NEO_LIST_WRAP_INITIAL = 2, // wrap on the initial press, stop on repeats
+};
+
+enum {
+	NEO_LIST_FLAG_SUPPRESS_HORIZONTAL = 1 << 0,
+	NEO_LIST_FLAG_SUPPRESS_SHOULDER = 1 << 1,
+};
+
+typedef struct {
+	int count;
+	int selected;
+	int start;
+	int end; // exclusive first index after the visible window
+	int rows; // visible rows
+	int row_h;
+	int wrap;
+	int flags;
+	NEO_Shake shake;
+} NEO_List;
+
+// Called for Left/Right (dir = -1/+1) or L1/R1 (same conventions) to apply
+// screen-specific row actions or jumps. Use NEO_List_move() for selection
+// jumps. Return non-zero when the action changed row content.
+typedef int (*NEO_ListActionFn)(NEO_List* list, int dir, void* userdata);
+
+typedef struct {
+	NEO_ListActionFn on_horizontal;
+	NEO_ListActionFn on_shoulder;
+	void* userdata;
+} NEO_ListHooks;
+
+// Draw one visible row. row already includes the shake offset for the selected
+// row; selected is non-zero for the cursor row.
+typedef void (*NEO_ListDrawRowFn)(SDL_Surface* dst, SDL_Rect row, int index,
+	int selected, void* userdata);
+
+// Standard declarative row description used by NEO_List_draw_data().
+enum {
+	NEO_LIST_ROW_TEXT = 0,
+	NEO_LIST_ROW_ICONS,
+	NEO_LIST_ROW_COLOR,
+	NEO_LIST_ROW_THUMB,
+};
+typedef struct {
+	int kind;
+	const char* title;
+	const char* meta;
+	const char* caption;
+	SDL_Surface* thumb;
+	uint32_t swatch;
+	int icon_right;
+	int icon_left;
+} NEO_ListRow;
+typedef void (*NEO_ListRowAtFn)(NEO_List* list, int index, NEO_ListRow* row,
+	void* userdata);
+
+void NEO_List_init(NEO_List* list, int wrap);
+// Update row count / visible rows (and optional row height; 0 keeps NEO_ROW_H).
+void NEO_List_set_bounds(NEO_List* list, int count, int rows);
+void NEO_List_set_row_height(NEO_List* list, int row_h);
+void NEO_List_set_selected(NEO_List* list, int selected);
+void NEO_List_reset(NEO_List* list);
+void NEO_List_sync(NEO_List* list);
+// Move the cursor by delta. wrap controls end behavior; axis is 0 horizontal /
+// 1 vertical. Starts the shake when the cursor actually moves.
+int NEO_List_move(NEO_List* list, int delta, int wrap, int axis);
+void NEO_List_shake(NEO_List* list, int dir, int axis);
+// Poll Up/Down (selection + vertical shake), Left/Right (horizontal callback +
+// horizontal shake), and L1/R1 (shoulder callback + horizontal shake).
+// Returns non-zero when the screen needs a redraw.
+int NEO_List_poll(NEO_List* list, const NEO_ListHooks* hooks);
+int NEO_List_animating(const NEO_List* list);
+void NEO_List_offset(NEO_List* list, int* dx, int* dy);
+// Render visible rows with a custom row callback or declarative row data.
+void NEO_List_draw(SDL_Surface* dst, NEO_List* list, SDL_Rect area,
+	NEO_ListDrawRowFn draw_row, void* userdata);
+void NEO_List_draw_data(SDL_Surface* dst, NEO_List* list, SDL_Rect area,
+	NEO_ListRowAtFn row_at, void* userdata);
+
 // Shared modal/overlay pop timeline (220ms) and scrim fade.
 #define NEO_POP_MS 220
 float NEO_pop_progress(Uint32 start, int* active, Uint32 now);
