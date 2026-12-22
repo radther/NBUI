@@ -1284,7 +1284,7 @@ float NEO_spring_ease(float t) {
 	return 1.0f + c3 * f * f * f + c1 * f * f;
 }
 
-void NEO_shake_start(NEO_Shake* shake, int dir, int enabled) {
+void NEO_shake_start_axis(NEO_Shake* shake, int dir, int axis, int enabled) {
 	if (!shake) return;
 	if (!enabled || dir == 0) {
 		shake->active = 0;
@@ -1293,7 +1293,12 @@ void NEO_shake_start(NEO_Shake* shake, int dir, int enabled) {
 	}
 	shake->start = SDL_GetTicks();
 	shake->dir = dir > 0 ? 1 : -1;
+	shake->axis = axis == 0 ? 0 : 1;
 	shake->active = 1;
+}
+
+void NEO_shake_start(NEO_Shake* shake, int dir, int enabled) {
+	NEO_shake_start_axis(shake, dir, 1, enabled);
 }
 
 int NEO_shake_offset(NEO_Shake* shake) {
@@ -1305,6 +1310,19 @@ int NEO_shake_offset(NEO_Shake* shake) {
 	}
 	if (t < 0.0f) t = 0.0f;
 	return shake->dir * (int)(SCALE1(4) * sinf(t * 3.14159265f));
+}
+
+void NEO_shake_offset_xy(NEO_Shake* shake, int* dx, int* dy) {
+	if (dx) *dx = 0;
+	if (dy) *dy = 0;
+	int offset = NEO_shake_offset(shake);
+	if (offset == 0 || !shake) return;
+	if (shake->axis == 0) {
+		if (dx) *dx = offset;
+	}
+	else {
+		if (dy) *dy = offset;
+	}
 }
 
 int NEO_shake_active(const NEO_Shake* shake) {

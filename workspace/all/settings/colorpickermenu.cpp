@@ -30,6 +30,7 @@ void ColorPickerMenu::reset(uint32_t color, std::vector<ColorPreset> newPresets,
     decodeColor(color, r, g, b, a);
     originalColor_ = color;
     selected = 0;
+    NEO_shake_start(&bump, 0, 0);
     presets = std::move(newPresets);
     label_ = std::move(label);
     desc = label_;
@@ -54,13 +55,19 @@ InputReactionHint ColorPickerMenu::handleInput(int &dirty, int &quit)
     if (PAD_justRepeated(BTN_UP))
     {
         if (NEO_list_move_selection(&selected, total, -1, 0))
+        {
+            startBump(-1, 1);
             dirty = 1;
+        }
         return NoOp;
     }
     else if (PAD_justRepeated(BTN_DOWN))
     {
         if (NEO_list_move_selection(&selected, total, 1, 0))
+        {
+            startBump(1, 1);
             dirty = 1;
+        }
         return NoOp;
     }
     else if (PAD_justPressed(BTN_B))
@@ -87,6 +94,7 @@ InputReactionHint ColorPickerMenu::handleInput(int &dirty, int &quit)
         {
             *channel = std::max(0, *channel - 1);
             applyColor();
+            startBump(-1, 0);
             dirty = 1;
             return NoOp;
         }
@@ -94,6 +102,7 @@ InputReactionHint ColorPickerMenu::handleInput(int &dirty, int &quit)
         {
             *channel = std::min(255, *channel + 1);
             applyColor();
+            startBump(1, 0);
             dirty = 1;
             return NoOp;
         }
@@ -101,6 +110,7 @@ InputReactionHint ColorPickerMenu::handleInput(int &dirty, int &quit)
         {
             *channel = std::max(0, *channel - 16);
             applyColor();
+            startBump(-1, 0);
             dirty = 1;
             return NoOp;
         }
@@ -108,6 +118,7 @@ InputReactionHint ColorPickerMenu::handleInput(int &dirty, int &quit)
         {
             *channel = std::min(255, *channel + 16);
             applyColor();
+            startBump(1, 0);
             dirty = 1;
             return NoOp;
         }
@@ -317,9 +328,16 @@ void ColorPickerMenu::drawCustom(SDL_Surface *surface, const SDL_Rect &dst, cons
                        ((uint32_t)b << 8) | (uint32_t)a;
     const char *channel_labels[] = {"R", "G", "B", "A"};
     int channel_values[] = {r, g, b, a};
+    int bump_x = 0, bump_y = 0;
+    selectionBumpOffset(bump_x, bump_y);
     for (int i = 0; i < NUM_SLIDERS; i++)
     {
         SDL_Rect row = {dst.x, dst.y + TOP_OFFSET + i * row_h, SLIDER_AREA_W, row_h};
+        if (selected == i)
+        {
+            row.x += bump_x;
+            row.y += bump_y;
+        }
         drawSlider(surface, row, channel_labels[i], channel_values[i], selected == i, i);
     }
 
@@ -337,6 +355,12 @@ void ColorPickerMenu::drawCustom(SDL_Surface *surface, const SDL_Rect &dst, cons
     {
         SDL_Rect row = {dst.x, preset_top + i * row_h, dst.w, row_h};
         if (row.y + row.h > dst.y + dst.h) break;
-        drawPreset(surface, row, presets[i], selected == NUM_SLIDERS + i);
+        bool is_selected = selected == NUM_SLIDERS + i;
+        if (is_selected)
+        {
+            row.x += bump_x;
+            row.y += bump_y;
+        }
+        drawPreset(surface, row, presets[i], is_selected);
     }
 }

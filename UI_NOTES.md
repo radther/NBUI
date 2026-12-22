@@ -171,8 +171,11 @@ and graphs stay readable.
   separate ARGB surfaces; `PLAT_drawOnLayer` respects
   `SDL_SetSurfaceAlphaMod` so the text can fade without an opaque background.
 - Settings lists: the selected row also snaps instantly and plays the same
-  direction-aware 160ms spring. The main loop redraws only while
-  `MenuList::animating()`.
+  direction-aware 160ms spring. Left/Right and L1/R1 shake the current row
+  horizontally even when the cursor stays put (value changes, toggles and
+  no-op rows), while Up/Down shake vertically. This lives in the shared
+  `MenuList` base (and the custom color picker), so every Settings screen
+  inherits it; the main loop redraws only while `MenuList::animating()`.
 - In-game pause/options lists now use the shared `NEO_list_row` rows and
   `NEO_list_move_selection` cursor step, so their fonts, row heights, cards and
   scrolling match the rest of the Neo UI. The selected row uses the same 160ms

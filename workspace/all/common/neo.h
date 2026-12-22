@@ -193,9 +193,15 @@ typedef struct {
 	Uint32 start;
 	int dir;
 	int active;
+	int axis; // 0=horizontal, 1=vertical
 } NEO_Shake;
+// Start a vertical shake (kept for existing vertical lists).
 void NEO_shake_start(NEO_Shake* shake, int dir, int enabled);
+// Start a shake along the given axis: 0=horizontal, 1=vertical.
+void NEO_shake_start_axis(NEO_Shake* shake, int dir, int axis, int enabled);
 int NEO_shake_offset(NEO_Shake* shake);
+// Read the offset split along the active axis.
+void NEO_shake_offset_xy(NEO_Shake* shake, int* dx, int* dy);
 int NEO_shake_active(const NEO_Shake* shake);
 
 // Shared modal/overlay pop timeline (220ms) and scrim fade.

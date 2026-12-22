@@ -472,7 +472,19 @@ InputReactionHint MenuList::handleInput(int &dirty, int &quit)
     }
 
     ReadLock r(itemLock);
-    InputReactionHint handled = items.at(scope.selected)->handleInput(dirty);
+    AbstractMenuItem *cur = items.at(scope.selected);
+    InputReactionHint handled = cur->handleInput(dirty);
+    // Left/right (and L1/R1) adjust the current row without moving the
+    // cursor. Shake that row horizontally on every press/repeat. Deferred
+    // submenus handle their own shake when they recurse above.
+    if (!cur->isDeferred())
+    {
+        int dir = 0;
+        if (PAD_justRepeated(BTN_LEFT) || PAD_justRepeated(BTN_L1)) dir = -1;
+        else if (PAD_justRepeated(BTN_RIGHT) || PAD_justRepeated(BTN_R1)) dir = 1;
+        if (dir != 0 && startBump(dir, 0))
+            dirty = 1;
+    }
     if(handled == ResetAllItems) {
         resetAllItems();
         dirty = 1;
@@ -586,6 +598,17 @@ void MenuList::draw(SDL_Surface *surface, const SDL_Rect &dst, const SDL_Rect &d
     drawOverlayLocal(surface);
 }
 
+bool MenuList::startBump(int dir, int axis)
+{
+    if (!CFG_getMenuAnimations() || dir == 0)
+    {
+        NEO_shake_start(&bump, 0, 0);
+        return false;
+    }
+    NEO_shake_start_axis(&bump, dir, axis, 1);
+    return true;
+}
+
 void MenuList::prepareSelectionAnim(int selected_row, int visible)
 {
     if (anim_last_selected < 0)
@@ -605,7 +628,7 @@ void MenuList::prepareSelectionAnim(int selected_row, int visible)
         else if (scope.start > anim_last_start) dir = 1;
         else if (scope.start < anim_last_start) dir = -1;
         if (dir != 0)
-            NEO_shake_start(&bump, dir, CFG_getMenuAnimations());
+            startBump(dir, 1);
         anim_last_selected = scope.selected;
         anim_last_start = scope.start;
     }
@@ -616,9 +639,9 @@ float MenuList::selectionAnimRow(int selected_row)
     return (float)selected_row;
 }
 
-int MenuList::selectionBumpOffset()
+void MenuList::selectionBumpOffset(int &dx, int &dy)
 {
-    return NEO_shake_offset(&bump);
+    NEO_shake_offset_xy(&bump, &dx, &dy);
 }
 
 void MenuList::drawRows(SDL_Surface *surface, const SDL_Rect &dst)
@@ -645,9 +668,11 @@ void MenuList::drawRows(SDL_Surface *surface, const SDL_Rect &dst)
 
     if (selected_row >= 0 && selected_row < visible)
     {
+        int bump_x = 0, bump_y = 0;
+        selectionBumpOffset(bump_x, bump_y);
         SDL_Rect row = {
-            dst.x,
-            dst.y + selected_row * NEO_ROW_H + selectionBumpOffset(),
+            dst.x + bump_x,
+            dst.y + selected_row * NEO_ROW_H + bump_y,
             row_w,
             NEO_ROW_H
         };

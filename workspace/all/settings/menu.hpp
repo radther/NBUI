@@ -308,7 +308,8 @@ public:
     void drawRowItem(SDL_Surface *surface, const SDL_Rect &dst, const AbstractMenuItem &item, bool selected);
     void prepareSelectionAnim(int selected_row, int visible);
     float selectionAnimRow(int selected_row);
-    int selectionBumpOffset();
+    bool startBump(int dir, int axis);
+    void selectionBumpOffset(int &dx, int &dy);
     virtual void drawCustom(SDL_Surface *surface, const SDL_Rect &dst, const SDL_Rect &dstTitle) {};
 };
 
