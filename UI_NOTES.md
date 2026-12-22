@@ -159,8 +159,10 @@ and graphs stay readable.
 ## Animations
 
 - Main-menu selection snaps to the new row immediately, then plays a 160ms
-  direction-aware spring: down press = dip down/return, up press = dip
-  up/return. The list rows themselves stay still; only the card + text shake.
+  direction-aware spring: Up/Down dip up/down, while Left/Right page jumps and
+  L1/R1 alphabet jumps dip left/right along the motion direction, even when
+  multiple rows are skipped. The list rows themselves stay still; only the
+  card + text and floating cart shake.
 - The list keeps one row of context above and below the cursor when possible.
   When the window shifts under a cursor already at the margin, the rows snap
   instantly and the cursor still does its spring, so the feedback stays on the
