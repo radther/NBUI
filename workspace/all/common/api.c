@@ -3513,7 +3513,7 @@ void PAD_applyUIFeedback(void)
 	}
 
 	if (pad.just_pressed & BTN_MENU)
-		FeedbackAudioEngine_play(FEEDBACK_SOUND_CHIRP, FEEDBACK_CHIRP_VARIATION);
+		FeedbackAudioEngine_play(FEEDBACK_SOUND_MENU_CHIRP, FEEDBACK_CHIRP_VARIATION);
 
 	if (!pad_ui_feedback)
 		return;
@@ -4573,6 +4573,7 @@ void PWR_powerOff(int reboot)
 		PLAT_clearAll();
 		NEO_power_screen(gfx.screen, msg);
 		GFX_flip(gfx.screen);
+		FeedbackAudioEngine_play(FEEDBACK_SOUND_POWER_DOWN_CHIRP, FEEDBACK_CHIRP_VARIATION);
 
 		system("killall -TERM keymon.elf");
 		system("killall -TERM batmon.elf");
@@ -4588,6 +4589,7 @@ static int pwr_snd_was_active = 0;
 
 static void PWR_enterSleep(void)
 {
+	FeedbackAudioEngine_playAndWait(FEEDBACK_SOUND_SLEEP_CHIRP, FEEDBACK_CHIRP_VARIATION);
 	pwr_snd_was_active = snd.initialized;
 	if (snd.initialized)
 	{
@@ -4657,6 +4659,7 @@ static void PWR_exitSleep(void)
 	}
 	FeedbackAudioEngine_resume();
 	pwr_snd_was_active = 0;
+	FeedbackAudioEngine_play(FEEDBACK_SOUND_WAKE_CHIRP, FEEDBACK_CHIRP_VARIATION);
 
 	sync();
 }

@@ -566,12 +566,28 @@ Voices are original TapLive patches synthesized at runtime:
   list navigation (`NEO_list_move_selection`) and by X, Y and the triggers.
 - `FEEDBACK_SOUND_HIGH_CLICK`: A3 "Space, high" with 20% variation. Used by
   volume/brightness changes and by Start/Select.
-- `FEEDBACK_SOUND_POSITIVE`: B1 followed by B2 with 100 ms between note starts
-  and 10% variation. Used for forward/select (A).
-- `FEEDBACK_SOUND_NEGATIVE`: C2 followed by C1 with 100 ms between note starts
-  and 10% variation. Used for back (B).
-- `FEEDBACK_SOUND_CHIRP`: D2, 50 ms, D3, 100 ms, D1 (no variation), used for
-  the Menu button.
+- `FEEDBACK_SOUND_POSITIVE`: B1 → 100 ms → B2 with 10% variation. Used for
+  forward/select (A).
+- `FEEDBACK_SOUND_NEGATIVE`: C2 → 100 ms → C1 with 10% variation. Used for
+  back (B).
+- `FEEDBACK_SOUND_MENU_CHIRP`: D2 → 50 ms → D3 → 100 ms → D1 (no variation),
+  used for the Menu button.
+- `FEEDBACK_SOUND_BOOT_CHIRP`: A1 → 70 ms → B1 → 100 ms → A2 → 70 ms → C2 →
+  100 ms → A3 (no variation). Played once after boot when NextUI's home UI is
+  ready; a `/tmp` marker keeps it from replaying when NextUI relaunches after
+  an app exits.
+- `FEEDBACK_SOUND_POWER_DOWN_CHIRP`: A1 → 70 ms → B1 → 100 ms → A2 → 70 ms →
+  C2 → 100 ms → D3 (no variation). Played by `PWR_powerOff` for power off and
+  reboot.
+- `FEEDBACK_SOUND_SLEEP_CHIRP`: C1 → 60 ms → C3 → 60 ms → C1 (no variation).
+  Played by `PWR_sleep` and allowed to finish before audio is paused/muted and
+  output is suspended.
+- `FEEDBACK_SOUND_WAKE_CHIRP`: C1 → 60 ms → C3 → 60 ms → C3 (no variation).
+  Played after wake once audio and volume are restored.
+
+All chirps (menu, boot, power down, sleep, wake) are fixed sequences with 0%
+variation. Their times are start-to-start spacing, matching the sequencer's
+gap model.
 
 `PAD_applyUIFeedback` runs at the end of `PAD_poll`. Volume/brightness changes
 always play the high click. The Menu button chirp also plays while gameplay UI

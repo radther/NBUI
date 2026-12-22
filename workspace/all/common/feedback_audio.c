@@ -10,19 +10,18 @@
 
 #include "sdl.h"
 
-// The navigation voice is the TapLive A1 ("Space, low") synth patch, ported
-// on its own (no sample files, no other patches). It renders 882 frames at
-// 44.1 kHz. Variation follows TapLive's Random mode: up to +/-200*v cents,
-// +/-11.5*v% level and +/-17*v% envelope width, plus a little jitter in the
-// contact noise.
+// Feedback voices are the original TapLive keyboard patches A1-D3, synthesized
+// at 44.1 kHz at runtime with no sample files. Variation follows TapLive's
+// Random mode: up to +/-200*v cents, +/-11.5*v% level and +/-17*v% envelope
+// width, plus a little jitter in the contact noise.
 
 #define FEEDBACK_RATE 44100
 #define FEEDBACK_MAX_FRAMES 3660
-#define FEEDBACK_SEQUENCE_SPACING_MS 100
-#define FEEDBACK_SEQUENCE_SPACING_FRAMES (FEEDBACK_RATE * FEEDBACK_SEQUENCE_SPACING_MS / 1000)
-#define FEEDBACK_CHIRP_D3_FRAMES (FEEDBACK_RATE * 50 / 1000)
-#define FEEDBACK_CHIRP_D1_FRAMES (FEEDBACK_RATE * 150 / 1000)
-#define FEEDBACK_SEQUENCE_MAX_FRAMES 16384
+#define FEEDBACK_MS_TO_FRAMES(ms) ((FEEDBACK_RATE * (ms)) / 1000)
+#define FEEDBACK_SEQUENCE_MAX_FRAMES 32768
+// Extra silence after a blocking sound so the scheduled look-ahead and output
+// buffer drain before the caller mutes or suspends audio.
+#define FEEDBACK_PLAY_WAIT_DRAIN_MS 180
 // Larger than the look-ahead window so scheduled sounds can sit ahead of the
 // current callback write position without colliding.
 #define FEEDBACK_RING_FRAMES 32768
@@ -60,6 +59,56 @@ static const uint32_t feedback_row_seeds[4][18] = {
 		0x9596d5c0u, 0x5d2e3960u, 0x4cbe8e21u, 0x2f1c662au, 0x83fd9027u, 0x5bbd0caau,
 		0x8d71df4du, 0x97cade79u, 0xec78ab43u, 0x105695feu, 0x31354430u, 0x00000033u
 	}
+};
+
+typedef enum {
+	FEEDBACK_KEY_A1 = 0, FEEDBACK_KEY_A2, FEEDBACK_KEY_A3,
+	FEEDBACK_KEY_B1, FEEDBACK_KEY_B2, FEEDBACK_KEY_B3,
+	FEEDBACK_KEY_C1, FEEDBACK_KEY_C2, FEEDBACK_KEY_C3,
+	FEEDBACK_KEY_D1, FEEDBACK_KEY_D2, FEEDBACK_KEY_D3,
+} FeedbackKey;
+
+typedef struct {
+	int key;
+	int offset_ms; // start time from the beginning of the sequence
+} FeedbackNote;
+
+static const FeedbackNote feedback_positive_notes[] = {
+	{ FEEDBACK_KEY_B1, 0 },
+	{ FEEDBACK_KEY_B2, 100 },
+};
+static const FeedbackNote feedback_negative_notes[] = {
+	{ FEEDBACK_KEY_C2, 0 },
+	{ FEEDBACK_KEY_C1, 100 },
+};
+static const FeedbackNote feedback_menu_notes[] = {
+	{ FEEDBACK_KEY_D2, 0 },
+	{ FEEDBACK_KEY_D3, 50 },
+	{ FEEDBACK_KEY_D1, 150 },
+};
+static const FeedbackNote feedback_boot_notes[] = {
+	{ FEEDBACK_KEY_A1, 0 },
+	{ FEEDBACK_KEY_B1, 70 },
+	{ FEEDBACK_KEY_A2, 170 },
+	{ FEEDBACK_KEY_C2, 240 },
+	{ FEEDBACK_KEY_A3, 340 },
+};
+static const FeedbackNote feedback_power_down_notes[] = {
+	{ FEEDBACK_KEY_A1, 0 },
+	{ FEEDBACK_KEY_B1, 70 },
+	{ FEEDBACK_KEY_A2, 170 },
+	{ FEEDBACK_KEY_C2, 240 },
+	{ FEEDBACK_KEY_D3, 340 },
+};
+static const FeedbackNote feedback_sleep_notes[] = {
+	{ FEEDBACK_KEY_C1, 0 },
+	{ FEEDBACK_KEY_C3, 60 },
+	{ FEEDBACK_KEY_C1, 120 },
+};
+static const FeedbackNote feedback_wake_notes[] = {
+	{ FEEDBACK_KEY_C1, 0 },
+	{ FEEDBACK_KEY_C3, 60 },
+	{ FEEDBACK_KEY_C3, 120 },
 };
 
 // MT19937 for the faint contact noise of the original patch.
@@ -222,49 +271,68 @@ static int feedback_synth_play_key(FeedbackSynth* s, int key, int variation, dou
 
 static int feedback_place_key(FeedbackSynth* s, int key, int variation,
 		int16_t* out, int offset, int cap) {
-	int n = feedback_synth_play_key(s, key, variation, 0);
 	if (offset < 0) offset = 0;
+	if (offset >= cap) return 0;
+	int n = feedback_synth_play_key(s, key, variation, 0);
 	if (offset + n > cap) n = cap - offset;
 	if (n > 0) memcpy(out + offset, s->pcm, (size_t)n * sizeof(int16_t));
 	return n;
 }
 
+static int feedback_render_notes(FeedbackSynth* s, const FeedbackNote* notes,
+		int count, int variation, int16_t* out, int cap) {
+	memset(out, 0, (size_t)cap * sizeof(int16_t));
+	int end = 0;
+	for (int i = 0; i < count; i++) {
+		int offset = FEEDBACK_MS_TO_FRAMES(notes[i].offset_ms);
+		int n = feedback_place_key(s, notes[i].key, variation, out, offset, cap);
+		if (offset + n > end) end = offset + n;
+	}
+	return end;
+}
+
 static int feedback_synth_sound(FeedbackSynth* s, FeedbackSoundId sound,
 		int variation, int16_t* out, int cap) {
 	if (sound == FEEDBACK_SOUND_LOW_CLICK) {
-		int n = feedback_synth_play_key(s, 0, variation, 0); // A1
+		int n = feedback_synth_play_key(s, FEEDBACK_KEY_A1, variation, 0);
 		if (n > cap) n = cap;
 		memcpy(out, s->pcm, (size_t)n * sizeof(int16_t));
 		return n;
 	}
 	if (sound == FEEDBACK_SOUND_HIGH_CLICK) {
-		int n = feedback_synth_play_key(s, 2, variation, 0); // A3
+		int n = feedback_synth_play_key(s, FEEDBACK_KEY_A3, variation, 0);
 		if (n > cap) n = cap;
 		memcpy(out, s->pcm, (size_t)n * sizeof(int16_t));
 		return n;
 	}
-	if (sound == FEEDBACK_SOUND_POSITIVE) {
-		memset(out, 0, (size_t)cap * sizeof(int16_t));
-		feedback_place_key(s, 3, variation, out, 0, cap); // B1
-		int second = feedback_place_key(s, 4, variation, out,
-			FEEDBACK_SEQUENCE_SPACING_FRAMES, cap);
-		return FEEDBACK_SEQUENCE_SPACING_FRAMES + second; // B2
-	}
-	if (sound == FEEDBACK_SOUND_NEGATIVE) {
-		memset(out, 0, (size_t)cap * sizeof(int16_t));
-		feedback_place_key(s, 7, variation, out, 0, cap); // C2
-		int second = feedback_place_key(s, 6, variation, out,
-			FEEDBACK_SEQUENCE_SPACING_FRAMES, cap);
-		return FEEDBACK_SEQUENCE_SPACING_FRAMES + second; // C1
-	}
-	if (sound == FEEDBACK_SOUND_CHIRP) {
-		memset(out, 0, (size_t)cap * sizeof(int16_t));
-		feedback_place_key(s, 10, variation, out, 0, cap); // D2
-		feedback_place_key(s, 11, variation, out, FEEDBACK_CHIRP_D3_FRAMES, cap); // D3
-		int third = feedback_place_key(s, 9, variation, out,
-			FEEDBACK_CHIRP_D1_FRAMES, cap); // D1
-		return FEEDBACK_CHIRP_D1_FRAMES + third;
-	}
+	if (sound == FEEDBACK_SOUND_POSITIVE)
+		return feedback_render_notes(s, feedback_positive_notes,
+			(int)(sizeof(feedback_positive_notes) / sizeof(feedback_positive_notes[0])),
+			variation, out, cap);
+	if (sound == FEEDBACK_SOUND_NEGATIVE)
+		return feedback_render_notes(s, feedback_negative_notes,
+			(int)(sizeof(feedback_negative_notes) / sizeof(feedback_negative_notes[0])),
+			variation, out, cap);
+	if (sound == FEEDBACK_SOUND_MENU_CHIRP)
+		return feedback_render_notes(s, feedback_menu_notes,
+			(int)(sizeof(feedback_menu_notes) / sizeof(feedback_menu_notes[0])),
+			variation, out, cap);
+	if (sound == FEEDBACK_SOUND_BOOT_CHIRP)
+		return feedback_render_notes(s, feedback_boot_notes,
+			(int)(sizeof(feedback_boot_notes) / sizeof(feedback_boot_notes[0])),
+			variation, out, cap);
+	if (sound == FEEDBACK_SOUND_POWER_DOWN_CHIRP)
+		return feedback_render_notes(s, feedback_power_down_notes,
+			(int)(sizeof(feedback_power_down_notes) / sizeof(feedback_power_down_notes[0])),
+			variation, out, cap);
+	if (sound == FEEDBACK_SOUND_SLEEP_CHIRP)
+		return feedback_render_notes(s, feedback_sleep_notes,
+			(int)(sizeof(feedback_sleep_notes) / sizeof(feedback_sleep_notes[0])),
+			variation, out, cap);
+	if (sound == FEEDBACK_SOUND_WAKE_CHIRP)
+		return feedback_render_notes(s, feedback_wake_notes,
+			(int)(sizeof(feedback_wake_notes) / sizeof(feedback_wake_notes[0])),
+			variation, out, cap);
 	return 0;
 }
 
@@ -576,9 +644,11 @@ static void feedback_schedule_locked(const int16_t* pcm, int frames, uint64_t no
 	}
 }
 
-void FeedbackAudioEngine_play(FeedbackSoundId sound, int variationPercent) {
+static int feedback_play_internal(FeedbackSoundId sound, int variationPercent,
+		int* duration_ms) {
+	if (duration_ms) *duration_ms = 0;
 	if ((int)sound < 0 || sound >= FEEDBACK_SOUND_COUNT)
-		return;
+		return 0;
 
 	// Render outside the audio lock so the callback never stalls on synthesis.
 	// The event timestamp is taken before rendering so synthesis time does not
@@ -587,6 +657,8 @@ void FeedbackAudioEngine_play(FeedbackSoundId sound, int variationPercent) {
 	int16_t source[FEEDBACK_SEQUENCE_MAX_FRAMES];
 	int frames = feedback_synth_sound(&feedback_engine.synth, sound,
 		variationPercent, source, (int)(sizeof(source) / sizeof(source[0])));
+	if (frames <= 0)
+		return 0;
 	int16_t rendered[FEEDBACK_SEQUENCE_MAX_FRAMES];
 	int rendered_frames = 0;
 	int external = 0;
@@ -605,9 +677,15 @@ void FeedbackAudioEngine_play(FeedbackSoundId sound, int variationPercent) {
 		int ready = feedback_engine.initialized && feedback_engine.device;
 		pthread_mutex_unlock(&feedback_lock);
 		if (!ready)
-			return;
+			return 0;
 		rendered_frames = frames;
 		memcpy(rendered, source, (size_t)frames * sizeof(int16_t));
+	}
+	if (rendered_frames <= 0)
+		return 0;
+
+	if (duration_ms && out_rate > 0) {
+		*duration_ms = (rendered_frames * 1000 + out_rate - 1) / out_rate;
 	}
 
 	pthread_mutex_lock(&feedback_lock);
@@ -618,8 +696,22 @@ void FeedbackAudioEngine_play(FeedbackSoundId sound, int variationPercent) {
 	else if (feedback_engine.initialized && feedback_engine.device) {
 		feedback_schedule_locked(rendered, rendered_frames, now_ns);
 	}
+	unsigned int external_device = feedback_engine.external_device;
+	int is_external = feedback_engine.external;
 	pthread_mutex_unlock(&feedback_lock);
 
-	if (external && feedback_engine.external_device)
-		SDL_PauseAudioDevice((SDL_AudioDeviceID)feedback_engine.external_device, 0);
+	if (is_external && external_device)
+		SDL_PauseAudioDevice((SDL_AudioDeviceID)external_device, 0);
+	return rendered_frames;
+}
+
+void FeedbackAudioEngine_play(FeedbackSoundId sound, int variationPercent) {
+	(void)feedback_play_internal(sound, variationPercent, NULL);
+}
+
+void FeedbackAudioEngine_playAndWait(FeedbackSoundId sound, int variationPercent) {
+	int duration_ms = 0;
+	if (feedback_play_internal(sound, variationPercent, &duration_ms) <= 0)
+		return;
+	SDL_Delay((Uint32)(duration_ms + FEEDBACK_PLAY_WAIT_DRAIN_MS));
 }

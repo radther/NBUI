@@ -500,6 +500,7 @@ static SDL_Surface* neo_startup_launch_surface = NULL;
 static int neo_startup_return_pending = 0;
 
 #define RETURN_VIEW_PATH "/tmp/nextui_return_view"
+#define BOOT_CHIRP_MARKER_PATH "/tmp/nextui_boot_chirp_played"
 
 // Snapshot of where the user is when a launch starts, so tools can return to
 // the same list position or Quick Menu instead of falling back to home.
@@ -3784,6 +3785,11 @@ int main (int argc, char *argv[]) {
 	// unsigned long main_begin = SDL_GetTicks();
 	// unsigned long first_draw = 0;
 
+	// Play the boot chirp once per boot, not every time NextUI relaunches
+	// after an app exits. /tmp is cleared on reboot.
+	int play_boot_chirp = !exists(BOOT_CHIRP_MARKER_PATH);
+	if (play_boot_chirp) touch(BOOT_CHIRP_MARKER_PATH);
+
 	if (autoResume()) return 0; // nothing to do
 
 	simple_mode = exists(SIMPLE_MODE_PATH);
@@ -3957,6 +3963,10 @@ int main (int argc, char *argv[]) {
 		SDL_FreeSurface(startup_frame);
 	}
 	neo_launch_ui_ready = 1;
+	if (play_boot_chirp) {
+		FeedbackAudioEngine_play(FEEDBACK_SOUND_BOOT_CHIRP, FEEDBACK_CHIRP_VARIATION);
+		play_boot_chirp = 0;
+	}
 
 	//LOG_info("Start time time %ims\n",SDL_GetTicks());
 	while (!quit) {

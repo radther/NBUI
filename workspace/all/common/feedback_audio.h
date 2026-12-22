@@ -10,11 +10,15 @@
 // and playback. Call play from the main UI thread.
 
 typedef enum {
-	FEEDBACK_SOUND_LOW_CLICK = 0,   // TapLive A1 (list, X/Y, triggers)
-	FEEDBACK_SOUND_HIGH_CLICK = 1,  // TapLive A3 (volume/brightness, Start/Select)
-	FEEDBACK_SOUND_POSITIVE = 2,    // TapLive B1 -> B2, 100 ms apart (A/forward)
-	FEEDBACK_SOUND_NEGATIVE = 3,    // TapLive C2 -> C1, 100 ms apart (B/back)
-	FEEDBACK_SOUND_CHIRP = 4,       // TapLive D2 -> D3 -> D1 (Menu)
+	FEEDBACK_SOUND_LOW_CLICK = 0,          // TapLive A1 (list, X/Y, triggers)
+	FEEDBACK_SOUND_HIGH_CLICK = 1,         // TapLive A3 (volume/brightness, Start/Select)
+	FEEDBACK_SOUND_POSITIVE = 2,           // TapLive B1 -> B2, 100 ms apart (A/forward)
+	FEEDBACK_SOUND_NEGATIVE = 3,           // TapLive C2 -> C1, 100 ms apart (B/back)
+	FEEDBACK_SOUND_MENU_CHIRP = 4,         // TapLive D2 -> D3 -> D1 (Menu)
+	FEEDBACK_SOUND_BOOT_CHIRP = 5,         // A1/B1/A2/C2/A3 (after boot)
+	FEEDBACK_SOUND_POWER_DOWN_CHIRP = 6,   // A1/B1/A2/C2/D3 (power off/reboot)
+	FEEDBACK_SOUND_SLEEP_CHIRP = 7,        // C1/C3/C1 (sleep)
+	FEEDBACK_SOUND_WAKE_CHIRP = 8,         // C1/C3/C3 (wake)
 	FEEDBACK_SOUND_COUNT
 } FeedbackSoundId;
 
@@ -50,8 +54,13 @@ void FeedbackAudioEngine_mix(int16_t* interleaved_stereo, int frame_count);
 
 // Play a named feedback sound. variationPercent is 0..100 and controls how much
 // this trigger may drift in pitch, level, envelope and contact noise (clamped).
-// Positive/negative are two-note sequences 100 ms apart; chirp is the
-// three-note D2 ->50 ms-> D3 ->100 ms-> D1 Menu sequence.
+// Multi-note sounds use start-to-start spacing in milliseconds; positive and
+// negative are two-note sequences 100 ms apart; menu, boot, power down, sleep
+// and wake are deterministic chirp sequences (no variation).
 void FeedbackAudioEngine_play(FeedbackSoundId sound, int variationPercent);
+
+// Play a named sound and wait for it to finish, including a short drain margin.
+// Used before sleep pauses/mutes output so the sleep chirp is not cut off.
+void FeedbackAudioEngine_playAndWait(FeedbackSoundId sound, int variationPercent);
 
 #endif
