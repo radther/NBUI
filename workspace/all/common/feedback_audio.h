@@ -10,17 +10,19 @@
 // and playback. Call play from the main UI thread.
 
 typedef enum {
-	FEEDBACK_SOUND_NAVIGATION = 0,         // TapLive A1
-	FEEDBACK_SOUND_VOLUME_BRIGHTNESS = 1,  // TapLive A3
-	FEEDBACK_SOUND_FORWARD = 2,            // TapLive B1 -> B2, 100 ms apart
-	FEEDBACK_SOUND_BACK = 3,               // TapLive C2 -> C1, 100 ms apart
+	FEEDBACK_SOUND_LOW_CLICK = 0,   // TapLive A1 (list, X/Y, triggers)
+	FEEDBACK_SOUND_HIGH_CLICK = 1,  // TapLive A3 (volume/brightness, Start/Select)
+	FEEDBACK_SOUND_POSITIVE = 2,    // TapLive B1 -> B2, 100 ms apart (A/forward)
+	FEEDBACK_SOUND_NEGATIVE = 3,    // TapLive C2 -> C1, 100 ms apart (B/back)
+	FEEDBACK_SOUND_CHIRP = 4,       // TapLive D2 -> D3 -> D1 (Menu)
 	FEEDBACK_SOUND_COUNT
 } FeedbackSoundId;
 
-// List navigation and volume/brightness use the same 20% variation.
-#define FEEDBACK_NAVIGATION_VARIATION 20
-#define FEEDBACK_VOLUME_VARIATION 20
-#define FEEDBACK_SEQUENCE_VARIATION 10
+#define FEEDBACK_LOW_CLICK_VARIATION 20
+#define FEEDBACK_HIGH_CLICK_VARIATION 20
+#define FEEDBACK_POSITIVE_VARIATION 10
+#define FEEDBACK_NEGATIVE_VARIATION 10
+#define FEEDBACK_CHIRP_VARIATION 0
 
 // Open the audio device ahead of the first sound (optional; play lazily opens
 // it too). Safe to call repeatedly.
@@ -48,7 +50,8 @@ void FeedbackAudioEngine_mix(int16_t* interleaved_stereo, int frame_count);
 
 // Play a named feedback sound. variationPercent is 0..100 and controls how much
 // this trigger may drift in pitch, level, envelope and contact noise (clamped).
-// Forward/back are two-tap sequences spaced 100 ms apart.
+// Positive/negative are two-note sequences 100 ms apart; chirp is the
+// three-note D2 ->50 ms-> D3 ->100 ms-> D1 Menu sequence.
 void FeedbackAudioEngine_play(FeedbackSoundId sound, int variationPercent);
 
 #endif

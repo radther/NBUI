@@ -558,25 +558,24 @@ timeline to keep repeat spacing steady despite SDL/ALSA callback bursts, mixes
 through its own SDL audio device, and handles suspend/resume around system
 sleep. When an app already owns an SDL audio callback (minarch's game audio),
 `FeedbackAudioEngine_useExternalOutput` / `FeedbackAudioEngine_mix` layer the
-feedback into that stream instead of opening a second device; minarch's pause
-and options lists therefore play the same navigation feedback as the launcher.
+feedback into that stream instead of opening a second device.
 
 Voices are original TapLive patches synthesized at runtime:
 
-- `FEEDBACK_SOUND_NAVIGATION`: A1 "Space, low" with 20% variation. The shared
-  `NEO_list_move_selection` helper asks the engine to play it whenever the
-  cursor actually moves, so NextUI's game list, Quick Menu and Game Switcher,
-  Settings menus, Files, Game Tracker, Pak Store, Scraper, Led Control and the
-  in-game pause/options lists all play it on every move, including held-button
-  repeats.
-- `FEEDBACK_SOUND_VOLUME_BRIGHTNESS`: A3 "Space, high" with 20% variation.
-  `PAD_applyUIFeedback` detects volume or brightness changes on every button
-  poll, so it plays across the launcher, tools, paks and emulators.
-- `FEEDBACK_SOUND_FORWARD`: B1 followed by B2 with 100 ms between note starts,
-  10% variation.
-- `FEEDBACK_SOUND_BACK`: C2 followed by C1 with 100 ms between note starts,
-  10% variation.
-  Forward/back are applied generically at the end of `PAD_poll` whenever UI
-  feedback is enabled (default for UI apps). Minarch disables A/B UI feedback
-  for core gameplay and re-enables it only while its pause/options menus are
-  open; the Input tester also stays silent.
+- `FEEDBACK_SOUND_LOW_CLICK`: A1 "Space, low" with 20% variation. Used by
+  list navigation (`NEO_list_move_selection`) and by X, Y and the triggers.
+- `FEEDBACK_SOUND_HIGH_CLICK`: A3 "Space, high" with 20% variation. Used by
+  volume/brightness changes and by Start/Select.
+- `FEEDBACK_SOUND_POSITIVE`: B1 followed by B2 with 100 ms between note starts
+  and 10% variation. Used for forward/select (A).
+- `FEEDBACK_SOUND_NEGATIVE`: C2 followed by C1 with 100 ms between note starts
+  and 10% variation. Used for back (B).
+- `FEEDBACK_SOUND_CHIRP`: D2, 50 ms, D3, 100 ms, D1 (no variation), used for
+  the Menu button.
+
+`PAD_applyUIFeedback` runs at the end of `PAD_poll`. Volume/brightness changes
+always play the high click. The Menu button chirp also plays while gameplay UI
+button feedback is disabled. When UI feedback is enabled (default for UI apps
+and minarch's pause/options menus), A/B play positive/negative, X/Y/triggers
+play the low click, and Start/Select play the high click. Minarch disables A/B
+UI feedback during core gameplay and re-enables it in menus.

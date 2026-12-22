@@ -3507,17 +3507,24 @@ void PAD_applyUIFeedback(void)
 		int volume = GetVolume();
 		int brightness = GetBrightness();
 		if (last_volume >= 0 && (volume != last_volume || brightness != last_brightness))
-			FeedbackAudioEngine_play(FEEDBACK_SOUND_VOLUME_BRIGHTNESS, FEEDBACK_VOLUME_VARIATION);
+			FeedbackAudioEngine_play(FEEDBACK_SOUND_HIGH_CLICK, FEEDBACK_HIGH_CLICK_VARIATION);
 		last_volume = volume;
 		last_brightness = brightness;
 	}
 
+	if (pad.just_pressed & BTN_MENU)
+		FeedbackAudioEngine_play(FEEDBACK_SOUND_CHIRP, FEEDBACK_CHIRP_VARIATION);
+
 	if (!pad_ui_feedback)
 		return;
 	if (pad.just_pressed & BTN_A)
-		FeedbackAudioEngine_play(FEEDBACK_SOUND_FORWARD, FEEDBACK_SEQUENCE_VARIATION);
-	else if (pad.just_pressed & BTN_B)
-		FeedbackAudioEngine_play(FEEDBACK_SOUND_BACK, FEEDBACK_SEQUENCE_VARIATION);
+		FeedbackAudioEngine_play(FEEDBACK_SOUND_POSITIVE, FEEDBACK_POSITIVE_VARIATION);
+	if (pad.just_pressed & BTN_B)
+		FeedbackAudioEngine_play(FEEDBACK_SOUND_NEGATIVE, FEEDBACK_NEGATIVE_VARIATION);
+	if (pad.just_pressed & (BTN_X | BTN_Y | BTN_L1 | BTN_R1 | BTN_L2 | BTN_R2))
+		FeedbackAudioEngine_play(FEEDBACK_SOUND_LOW_CLICK, FEEDBACK_LOW_CLICK_VARIATION);
+	if (pad.just_pressed & (BTN_START | BTN_SELECT))
+		FeedbackAudioEngine_play(FEEDBACK_SOUND_HIGH_CLICK, FEEDBACK_HIGH_CLICK_VARIATION);
 }
 
 void PAD_requestQuit(void)

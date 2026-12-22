@@ -17,13 +17,15 @@
 // contact noise.
 
 #define FEEDBACK_RATE 44100
-#define FEEDBACK_MAX_FRAMES 882
+#define FEEDBACK_MAX_FRAMES 3660
 #define FEEDBACK_SEQUENCE_SPACING_MS 100
 #define FEEDBACK_SEQUENCE_SPACING_FRAMES (FEEDBACK_RATE * FEEDBACK_SEQUENCE_SPACING_MS / 1000)
-#define FEEDBACK_SEQUENCE_MAX_FRAMES 8192
+#define FEEDBACK_CHIRP_D3_FRAMES (FEEDBACK_RATE * 50 / 1000)
+#define FEEDBACK_CHIRP_D1_FRAMES (FEEDBACK_RATE * 150 / 1000)
+#define FEEDBACK_SEQUENCE_MAX_FRAMES 16384
 // Larger than the look-ahead window so scheduled sounds can sit ahead of the
 // current callback write position without colliding.
-#define FEEDBACK_RING_FRAMES 16384
+#define FEEDBACK_RING_FRAMES 32768
 #define FEEDBACK_RING_MASK (FEEDBACK_RING_FRAMES - 1)
 // Rolling window used to learn the SDL/ALSA write-cursor lead. The Brick ALSA
 // dmix device has a 2048-frame / ~43 ms period, so callbacks run in bursts and
@@ -35,9 +37,9 @@
 
 static const double feedback_pi = 3.14159265358979323846;
 
-// Touch 0 seeds for the Space (A), Letter (B) and Delete (C) rows from
-// TapLive's seeds.h.
-static const uint32_t feedback_row_seeds[3][18] = {
+// Touch 0 seeds for the Space (A), Letter (B), Delete (C) and Wide (D) rows
+// from TapLive's seeds.h.
+static const uint32_t feedback_row_seeds[4][18] = {
 	{
 		0xb98fb66cu, 0xffaa02d8u, 0x9f11ca7du, 0x26f4a513u, 0x12d9aa53u, 0x262914b5u,
 		0x3a2ee0bau, 0xe3202d87u, 0x6eb8187eu, 0xfa24d294u, 0x594a3cc4u, 0xac5ca053u,
@@ -52,6 +54,11 @@ static const uint32_t feedback_row_seeds[3][18] = {
 		0xd89aea69u, 0xfb20bba5u, 0xc8d0c7f3u, 0x419f0980u, 0x5439e912u, 0xa49dfcdbu,
 		0x49607a19u, 0x4fe5b97au, 0xc607fc78u, 0x66b543a1u, 0x889b6a9fu, 0x2b8187a2u,
 		0x2f355444u, 0xb11b2f2fu, 0xd5ec25b0u, 0x6a89cc5au, 0x31354330u, 0x00000033u
+	},
+	{
+		0xbf69a69bu, 0xc672013fu, 0xef0381f8u, 0x159fcdaau, 0x3bad9afcu, 0x02e6ce3au,
+		0x9596d5c0u, 0x5d2e3960u, 0x4cbe8e21u, 0x2f1c662au, 0x83fd9027u, 0x5bbd0caau,
+		0x8d71df4du, 0x97cade79u, 0xec78ab43u, 0x105695feu, 0x31354430u, 0x00000033u
 	}
 };
 
@@ -132,12 +139,12 @@ static double feedback_sq(double x) {
 
 static int feedback_render_key(FeedbackSynth* s, int key, double cents, double force,
 		double width, double variation) {
-	static const int base[] = {1335, 1790, 722};
-	static const int frames[] = {882, 309, 706};
-	static const double gain[] = {1, .84, 1.22};
+	static const int base[] = {1335, 1790, 722, 331};
+	static const int frames[] = {882, 309, 706, 3660};
+	static const double gain[] = {1, .84, 1.22, 1.56};
 	static const double steps[] = {-4, 0, 3};
 	int row = key / 3;
-	if (row < 0 || row > 2) return 0;
+	if (row < 0 || row > 3) return 0;
 	int key_frames = frames[row];
 	double ratio = pow(2, (steps[key % 3] + cents / 100) / 12);
 	double phase = 2 * feedback_pi * base[row] / 1000;
@@ -170,9 +177,15 @@ static int feedback_render_key(FeedbackSynth* s, int key, double cents, double f
 				.06 * sin(.81 * p)) * env;
 			x *= fmax(0, fmin(1, (4.52 - t) / 1.6));
 		}
-		else {
+		else if (row == 2) {
 			double env = exp(-feedback_sq((t - 3.25) / 2.14));
 			x = sin(p + .02 * sin(2 * p)) * env + .025 * sin(p * 1.055) * exp(-t / 7);
+		}
+		else {
+			double env = (1 - exp(-t / .65)) * exp(-feedback_sq(t / 5.3));
+			double body = sin(p + .38) + .48 * sin(2.05 * p) + .78 * sin(2.95 * p - .43);
+			double tail = sin(p) + .27 * sin(3.01 * p + .57);
+			x = body * env + .28 * tail * exp(-t / 20);
 		}
 		low += .26 * (2 * feedback_unit(&noise) - 1 - low);
 		x = tanh((1 + jitter) * x + .008 * low * exp(-t / 2));
@@ -218,31 +231,39 @@ static int feedback_place_key(FeedbackSynth* s, int key, int variation,
 
 static int feedback_synth_sound(FeedbackSynth* s, FeedbackSoundId sound,
 		int variation, int16_t* out, int cap) {
-	if (sound == FEEDBACK_SOUND_NAVIGATION) {
+	if (sound == FEEDBACK_SOUND_LOW_CLICK) {
 		int n = feedback_synth_play_key(s, 0, variation, 0); // A1
 		if (n > cap) n = cap;
 		memcpy(out, s->pcm, (size_t)n * sizeof(int16_t));
 		return n;
 	}
-	if (sound == FEEDBACK_SOUND_VOLUME_BRIGHTNESS) {
+	if (sound == FEEDBACK_SOUND_HIGH_CLICK) {
 		int n = feedback_synth_play_key(s, 2, variation, 0); // A3
 		if (n > cap) n = cap;
 		memcpy(out, s->pcm, (size_t)n * sizeof(int16_t));
 		return n;
 	}
-	if (sound == FEEDBACK_SOUND_FORWARD) {
+	if (sound == FEEDBACK_SOUND_POSITIVE) {
 		memset(out, 0, (size_t)cap * sizeof(int16_t));
 		feedback_place_key(s, 3, variation, out, 0, cap); // B1
 		int second = feedback_place_key(s, 4, variation, out,
 			FEEDBACK_SEQUENCE_SPACING_FRAMES, cap);
 		return FEEDBACK_SEQUENCE_SPACING_FRAMES + second; // B2
 	}
-	if (sound == FEEDBACK_SOUND_BACK) {
+	if (sound == FEEDBACK_SOUND_NEGATIVE) {
 		memset(out, 0, (size_t)cap * sizeof(int16_t));
 		feedback_place_key(s, 7, variation, out, 0, cap); // C2
 		int second = feedback_place_key(s, 6, variation, out,
 			FEEDBACK_SEQUENCE_SPACING_FRAMES, cap);
 		return FEEDBACK_SEQUENCE_SPACING_FRAMES + second; // C1
+	}
+	if (sound == FEEDBACK_SOUND_CHIRP) {
+		memset(out, 0, (size_t)cap * sizeof(int16_t));
+		feedback_place_key(s, 10, variation, out, 0, cap); // D2
+		feedback_place_key(s, 11, variation, out, FEEDBACK_CHIRP_D3_FRAMES, cap); // D3
+		int third = feedback_place_key(s, 9, variation, out,
+			FEEDBACK_CHIRP_D1_FRAMES, cap); // D1
+		return FEEDBACK_CHIRP_D1_FRAMES + third;
 	}
 	return 0;
 }

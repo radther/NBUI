@@ -368,7 +368,7 @@ int NEO_list_move_selection(int* selected, int count, int delta, int wrap) {
 	if (*selected != previous) {
 		// The shared Neo list selection step asks the feedback engine for the
 		// navigation voice, so every list view gets it on every move/repeat.
-		FeedbackAudioEngine_play(FEEDBACK_SOUND_NAVIGATION, FEEDBACK_NAVIGATION_VARIATION);
+		FeedbackAudioEngine_play(FEEDBACK_SOUND_LOW_CLICK, FEEDBACK_LOW_CLICK_VARIATION);
 		return 1;
 	}
 	return 0;
