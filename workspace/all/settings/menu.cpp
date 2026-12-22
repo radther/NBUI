@@ -382,9 +382,7 @@ bool MenuList::selectNext()
 {
     if (scope.count <= 0)
         return true;
-    scope.selected++;
-    if (scope.selected >= scope.count)
-        scope.selected = 0;
+    NEO_list_move_selection(&scope.selected, scope.count, 1, 1);
     clampScope();
     return true;
 }
@@ -393,9 +391,7 @@ bool MenuList::selectPrev()
 {
     if (scope.count <= 0)
         return true;
-    scope.selected--;
-    if (scope.selected < 0)
-        scope.selected = scope.count - 1;
+    NEO_list_move_selection(&scope.selected, scope.count, -1, 1);
     clampScope();
     return true;
 }
@@ -443,10 +439,8 @@ bool MenuList::selectByName(const std::string &name)
     if (toSelect >= 0)
     {
         performLayout((SDL_Rect){0, 0, FIXED_WIDTH, FIXED_HEIGHT});
-        while(toSelect > 0) {
-            selectNext();
-            toSelect--;
-        }
+        scope.selected = toSelect;
+        clampScope();
         return true;
     }
     return false;

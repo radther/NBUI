@@ -28,6 +28,7 @@
 #include "utils.h"
 #include "config.h"
 #include "neo.h"
+#include "feedback_audio.h"
 #include "sc_builtin.h"
 
 #define SCRAPER_PATH SYSTEM_PATH "/bin/scraper.elf"
@@ -1171,6 +1172,7 @@ int main(int argc, char** argv) {
 	screen = GFX_init(MODE_MENU);
 	PAD_init();
 	PWR_init();
+	FeedbackAudioEngine_init();
 
 	load_targets();
 	selected = 0;
@@ -1298,6 +1300,7 @@ int main(int argc, char** argv) {
 
 	cleanup_child();
 	reset_scrape_state();
+	FeedbackAudioEngine_quit();
 	GFX_quit();
 	PAD_quit();
 	PWR_quit();

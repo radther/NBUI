@@ -30,6 +30,7 @@
 #include "utils.h"
 #include "config.h"
 #include "neo.h"
+#include "feedback_audio.h"
 
 #define FILE_PATH_MAX 1024
 #define FILE_NAME_MAX 256
@@ -1792,9 +1793,8 @@ static void handle_browse(Uint32 now, int* dirty) {
 	if (pane->count > 0) {
 		if (PAD_justRepeated(BTN_UP)) {
 			int previous = pane->selected;
-			if (pane->selected > 0) pane->selected--;
-			else if (PAD_justPressed(BTN_UP)) pane->selected = pane->count - 1;
-			if (pane->selected != previous) {
+			if (NEO_list_move_selection(&pane->selected, pane->count, -1,
+					PAD_justPressed(BTN_UP))) {
 				pane_adjust_scroll(pane);
 				NEO_shake_start(&pane->shake, pane->selected > previous ? 1 : -1,
 					CFG_getMenuAnimations());
@@ -1804,9 +1804,8 @@ static void handle_browse(Uint32 now, int* dirty) {
 		}
 		else if (PAD_justRepeated(BTN_DOWN)) {
 			int previous = pane->selected;
-			if (pane->selected < pane->count - 1) pane->selected++;
-			else if (PAD_justPressed(BTN_DOWN)) pane->selected = 0;
-			if (pane->selected != previous) {
+			if (NEO_list_move_selection(&pane->selected, pane->count, 1,
+					PAD_justPressed(BTN_DOWN))) {
 				pane_adjust_scroll(pane);
 				NEO_shake_start(&pane->shake, pane->selected > previous ? 1 : -1,
 					CFG_getMenuAnimations());
@@ -1958,6 +1957,7 @@ int main(int argc, char** argv) {
 	GFX_setClearColor(NEO_color(NEO_BG));
 	PAD_init();
 	PWR_init();
+	FeedbackAudioEngine_init();
 
 	signal(SIGINT, sig_handler);
 	signal(SIGTERM, sig_handler);
@@ -2043,6 +2043,7 @@ int main(int argc, char** argv) {
 	QuitSettings();
 	PWR_quit();
 	PAD_quit();
+	FeedbackAudioEngine_quit();
 	GFX_quit();
 	return EXIT_SUCCESS;
 }

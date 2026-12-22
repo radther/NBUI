@@ -13,6 +13,7 @@
 #include "utils.h"
 #include "config.h"
 #include "neo.h"
+#include "feedback_audio.h"
 #include "neo_cart3d.h"
 #include <sys/resource.h>
 #include <pthread.h>
@@ -3800,6 +3801,7 @@ int main (int argc, char *argv[]) {
 	// LOG_info("- input init: %lu\n", SDL_GetTicks() - main_begin);
 	VIB_init();
 	PWR_init();
+	FeedbackAudioEngine_init();
 	if (!HAS_POWER_BUTTON && !simple_mode) PWR_disableSleep();
 	// LOG_info("- power init: %lu\n", SDL_GetTicks() - main_begin);
 
@@ -4062,64 +4064,62 @@ int main (int argc, char *argv[]) {
 			}
 			else if (PAD_justPressed(BTN_RIGHT)) {
 				if(qm_row == 0 && qm_total > qm_slots) {
-					qm_col++;
-					if(qm_col >= qm_total) {
-						qm_col = 0;
-						qm_shift = 0;
-						qm_slot = 0;
-					}
-					else {
-						qm_slot++;
-						if(qm_slot >= qm_slots) {
-							qm_slot = qm_slots - 1;
-							qm_shift++;
+					int previous = qm_col;
+					if (NEO_list_move_selection(&qm_col, qm_total, 1, 1)) {
+						if (previous == qm_total - 1) {
+							qm_shift = 0;
+							qm_slot = 0;
+						}
+						else {
+							qm_slot++;
+							if(qm_slot >= qm_slots) {
+								qm_slot = qm_slots - 1;
+								qm_shift++;
+							}
 						}
 					}
 				}
 				else {
-					qm_col += 1;
-					if(qm_col >= qm_total) {
-						qm_col = 0;
-					}
+					NEO_list_move_selection(&qm_col, qm_total, 1, 1);
 				}
 				dirty = 1;
 			}
 			else if (PAD_justPressed(BTN_LEFT)) {
 				if(qm_row == 0  && qm_total > qm_slots) {
-					qm_col -= 1;
-					if(qm_col < 0) {
-						qm_col = qm_total - 1;
-						qm_shift = qm_total - qm_slots;
-						qm_slot = qm_slots - 1;
-					}
-					else {
-						qm_slot--;
-						if(qm_slot < 0) {
-							qm_slot = 0;
-							qm_shift--;
+					int previous = qm_col;
+					if (NEO_list_move_selection(&qm_col, qm_total, -1, 1)) {
+						if (previous == 0) {
+							qm_shift = qm_total - qm_slots;
+							qm_slot = qm_slots - 1;
+						}
+						else {
+							qm_slot--;
+							if(qm_slot < 0) {
+								qm_slot = 0;
+								qm_shift--;
+							}
 						}
 					}
 				}
 				else {
-					qm_col -= 1;
-					if(qm_col < 0) {
-						qm_col = qm_total - 1;
-					}
+					NEO_list_move_selection(&qm_col, qm_total, -1, 1);
 				}
 				dirty = 1;
 			}
 			else if(PAD_justPressed(BTN_DOWN)) {
 				if(qm_row == 0) {
-					qm_row = 1;
-					qm_col = 0;
-					dirty = 1;
+					if (NEO_list_move_selection(&qm_row, 2, 1, 0)) {
+						qm_col = 0;
+						dirty = 1;
+					}
 				}
 			}
 			else if(PAD_justPressed(BTN_UP)) {
 				if(qm_row == 1) {
-					qm_row = 0;
-					qm_col = qm_slot + qm_shift;
-					dirty = 1;
+					if (NEO_list_move_selection(&qm_row, 2, -1, 0)) {
+						qm_col = qm_slot + qm_shift;
+						dirty = 1;
+					}
 				}
 			}
 		}
@@ -4151,16 +4151,14 @@ int main (int argc, char *argv[]) {
 				dirty = 1;
 			}
 			else if (PAD_justPressed(BTN_RIGHT)) {
-				switcher_selected++;
-				if(switcher_selected == recents->count)
-					switcher_selected = 0; // wrap
+				if (recents->count > 0)
+					NEO_list_move_selection(&switcher_selected, recents->count, 1, 1);
 				dirty = 1;
 				gsanimdir = SLIDE_LEFT;
 			}
 			else if (PAD_justPressed(BTN_LEFT)) {
-				switcher_selected--;
-				if(switcher_selected < 0)
-					switcher_selected = recents->count - 1; // wrap
+				if (recents->count > 0)
+					NEO_list_move_selection(&switcher_selected, recents->count, -1, 1);
 				dirty = 1;
 				gsanimdir = SLIDE_RIGHT;
 			}
@@ -4191,30 +4189,18 @@ int main (int argc, char *argv[]) {
 			}
 			else if (total>0) {
 				if (PAD_justRepeated(BTN_UP)) {
-					if (selected==0 && !PAD_justPressed(BTN_UP)) {
-						// stop at top
-					}
-					else {
-						selected -= 1;
-						if (selected<0) selected = total-1;
-					}
+					// First press wraps; repeats stop at the top.
+					NEO_list_move_selection(&selected, total, -1, PAD_justPressed(BTN_UP));
 				}
 				else if (PAD_justRepeated(BTN_DOWN)) {
-					if (selected==total-1 && !PAD_justPressed(BTN_DOWN)) {
-						// stop at bottom
-					}
-					else {
-						selected += 1;
-						if (selected>=total) selected = 0;
-					}
+					// First press wraps; repeats stop at the bottom.
+					NEO_list_move_selection(&selected, total, 1, PAD_justPressed(BTN_DOWN));
 				}
 				if (PAD_justRepeated(BTN_LEFT)) {
-					selected -= MAIN_ROW_COUNT;
-					if (selected<0) selected = 0;
+					NEO_list_move_selection(&selected, total, -MAIN_ROW_COUNT, 0);
 				}
 				else if (PAD_justRepeated(BTN_RIGHT)) {
-					selected += MAIN_ROW_COUNT;
-					if (selected>=total) selected = total-1;
+					NEO_list_move_selection(&selected, total, MAIN_ROW_COUNT, 0);
 				}
 			}
 
@@ -4222,14 +4208,16 @@ int main (int argc, char *argv[]) {
 				Entry* entry = top->entries->items[selected];
 				int i = entry->alpha-1;
 				if (i>=0) {
-					selected = top->alphas->items[i];
+					int target = top->alphas->items[i];
+					NEO_list_move_selection(&selected, total, target - selected, 0);
 				}
 			}
 			else if (PAD_justRepeated(BTN_R1) && !PAD_isPressed(BTN_L1) && !PWR_ignoreSettingInput(BTN_R1, show_setting)) { // next alpha
 				Entry* entry = top->entries->items[selected];
 				int i = entry->alpha+1;
 				if (i<top->alphas->count) {
-					selected = top->alphas->items[i];
+					int target = top->alphas->items[i];
+					NEO_list_move_selection(&selected, total, target - selected, 0);
 				}
 			}
 
@@ -4963,6 +4951,7 @@ int main (int argc, char *argv[]) {
 	Neo_transition_cleanup();
 	Neo_row_text_clear();
 	PLAT_setOverlayCallback(NULL);
+	FeedbackAudioEngine_quit();
 
 	if (neo_launch_keep_frame)
 		GFX_quitPreserve(); // keep the launch popup visible while the app starts

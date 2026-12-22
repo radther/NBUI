@@ -545,3 +545,17 @@ directly. It uses the same `MenuList`, Neo header, rows, shadows and button
 pills as Settings and the home screen, so changes to the shared menu style show
 up in the updater automatically. The original firmware `Updater` pak stays
 installed for switching back to upstream NextUI.
+
+## UI feedback audio
+
+`workspace/all/common/feedback_audio.h` / `feedback_audio.c` provide the shared
+`FeedbackAudioEngine`. Callers name a feedback sound and an amount of variation;
+the engine synthesizes it at runtime, mixes it through its own SDL audio device
+and handles suspend/resume around system sleep.
+
+The first (and currently only) voice is `FEEDBACK_SOUND_NAVIGATION`: the TapLive
+A1 "Space, low" patch with 20% variation for list scrolling. The shared
+`NEO_list_move_selection` helper asks the engine to play it whenever the cursor
+actually moves, so NextUI's game list, Quick Menu and Game Switcher, Settings
+menus, Files, Game Tracker, Pak Store, Scraper and Led Control all play it on
+every move, including held-button repeats.

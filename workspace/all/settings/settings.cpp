@@ -9,6 +9,7 @@ extern "C"
 #include "ra_auth.h"
 #include "ra_sync.h"
 #include "neo.h"
+#include "feedback_audio.h"
 }
 
 #include <csignal>
@@ -528,6 +529,7 @@ int main(int argc, char *argv[])
         SDL_Surface* neo_bg = NEO_make_background(ctx.screen->w, ctx.screen->h);
         PAD_init();
         PWR_init();
+        FeedbackAudioEngine_init();
         TIME_init();
 
         signal(SIGINT, sigHandler);
@@ -542,6 +544,7 @@ int main(int argc, char *argv[])
             PWR_quit();
             PAD_quit();
             BT_quit();
+            FeedbackAudioEngine_quit();
             if (neo_bg) SDL_FreeSurface(neo_bg);
             GFX_quit();
             return EXIT_SUCCESS;
@@ -1355,6 +1358,7 @@ int main(int argc, char *argv[])
         PWR_quit();
         PAD_quit();
         BT_quit();
+        FeedbackAudioEngine_quit();
         if (neo_bg) SDL_FreeSurface(neo_bg);
         GFX_quit();
 
@@ -1367,6 +1371,7 @@ int main(int argc, char *argv[])
         PWR_quit();
         PAD_quit();
         BT_quit();
+        FeedbackAudioEngine_quit();
         GFX_quit();
 
         return EXIT_FAILURE;

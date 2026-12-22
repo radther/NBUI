@@ -53,20 +53,14 @@ InputReactionHint ColorPickerMenu::handleInput(int &dirty, int &quit)
 
     if (PAD_justRepeated(BTN_UP))
     {
-        if (selected > 0)
-        {
-            selected--;
+        if (NEO_list_move_selection(&selected, total, -1, 0))
             dirty = 1;
-        }
         return NoOp;
     }
     else if (PAD_justRepeated(BTN_DOWN))
     {
-        if (selected < total - 1)
-        {
-            selected++;
+        if (NEO_list_move_selection(&selected, total, 1, 0))
             dirty = 1;
-        }
         return NoOp;
     }
     else if (PAD_justPressed(BTN_B))

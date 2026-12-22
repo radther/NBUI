@@ -21,7 +21,7 @@ SDL?=SDL
 
 TARGET = pakstore
 INCDIR = -I. -I../common/ -I../scraper/ -I../../$(PLATFORM)/platform/
-SOURCE = $(TARGET).c storefront.c pakdb.c pakops.c ../common/utils.c ../common/api.c ../common/config.c ../common/scaler.c ../common/neo.c ../../$(PLATFORM)/platform/platform.c
+SOURCE = $(TARGET).c storefront.c pakdb.c pakops.c ../common/utils.c ../common/api.c ../common/config.c ../common/scaler.c ../common/neo.c ../common/feedback_audio.c ../../$(PLATFORM)/platform/platform.c
 
 CC = $(CROSS_COMPILE)gcc
 CFLAGS += $(OPT)

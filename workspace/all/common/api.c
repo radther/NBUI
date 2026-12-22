@@ -20,6 +20,7 @@
 #include "utils.h"
 #include "config.h"
 #include "neo.h"
+#include "feedback_audio.h"
 
 #include <pthread.h>
 
@@ -4541,16 +4542,23 @@ void PWR_powerOff(int reboot)
 	}
 }
 
+static int pwr_snd_was_active = 0;
+
 static void PWR_enterSleep(void)
 {
+	pwr_snd_was_active = snd.initialized;
+	if (snd.initialized)
+	{
 #if defined(SND_CLOSE_ON_SLEEP) && SND_CLOSE_ON_SLEEP
-	// On H700, fully close the audio device before sleeping: a PCM left open
-	// across suspend-to-RAM ends up in a state SDL takes ~10s to close on
-	// wake, freezing the UI. PWR_exitSleep reopens it via SND_resetAudio.
-	SND_quit();
+		// On H700, fully close the audio device before sleeping: a PCM left open
+		// across suspend-to-RAM ends up in a state SDL takes ~10s to close on
+		// wake, freezing the UI. PWR_exitSleep reopens it via SND_resetAudio.
+		SND_quit();
 #else
-	SND_pauseAudio(true);
+		SND_pauseAudio(true);
 #endif
+	}
+	FeedbackAudioEngine_suspend();
 	LEDS_pushProfileOverride(LIGHT_PROFILE_SLEEP);
 	if (GetHDMI())
 	{
@@ -4599,9 +4607,14 @@ static void PWR_exitSleep(void)
 		SND_overrideMute(1);
 		SetVolume(GetVolume());
 	}
-	// reinitialize audio after sleep otherwise it doesnt come back on sometimes
-	LOG_info("Reinitialize audio after sleep\n");
-	SND_resetAudio(snd.sample_rate_in, snd.frame_rate);
+	if (pwr_snd_was_active)
+	{
+		// reinitialize audio after sleep otherwise it doesnt come back on sometimes
+		LOG_info("Reinitialize audio after sleep\n");
+		SND_resetAudio(snd.sample_rate_in, snd.frame_rate);
+	}
+	FeedbackAudioEngine_resume();
+	pwr_snd_was_active = 0;
 
 	sync();
 }

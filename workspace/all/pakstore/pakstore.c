@@ -29,6 +29,7 @@
 #include "utils.h"
 #include "config.h"
 #include "neo.h"
+#include "feedback_audio.h"
 #include "storefront.h"
 #include "pakdb.h"
 #include "pakops.h"
@@ -2726,6 +2727,7 @@ int main(int argc, char** argv) {
 	GFX_setClearColor(NEO_color(NEO_BG));
 	PAD_init();
 	PWR_init();
+	FeedbackAudioEngine_init();
 
 	signal(SIGINT, sig_handler);
 	signal(SIGTERM, sig_handler);
@@ -2841,6 +2843,7 @@ int main(int argc, char** argv) {
 	QuitSettings();
 	PWR_quit();
 	PAD_quit();
+	FeedbackAudioEngine_quit();
 	GFX_quit();
 	return EXIT_SUCCESS;
 }

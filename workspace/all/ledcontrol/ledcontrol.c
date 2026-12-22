@@ -17,6 +17,7 @@
 #include "utils.h"
 #include "config.h"
 #include "neo.h"
+#include "feedback_audio.h"
 
 #define NUM_MAIN_OPTIONS 5
 #define NROF_TRIGGERS 14
@@ -516,6 +517,7 @@ int main(int argc, char* argv[]) {
 	GFX_setClearColor(NEO_color(NEO_BG));
 	PAD_init();
 	PWR_init();
+	FeedbackAudioEngine_init();
 
 	// GFX_init() is what gets the platform far enough along to answer this
 	// (the trimui platforms only learn their model in PLAT_initPlatform)
@@ -542,6 +544,7 @@ int main(int argc, char* argv[]) {
 		QuitSettings();
 		PWR_quit();
 		PAD_quit();
+		FeedbackAudioEngine_quit();
 		GFX_quit();
 		return 0;
 	}
@@ -652,6 +655,7 @@ int main(int argc, char* argv[]) {
 	QuitSettings();
 	PWR_quit();
 	PAD_quit();
+	FeedbackAudioEngine_quit();
 	GFX_quit();
 	return 0;
 }

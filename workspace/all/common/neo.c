@@ -1,6 +1,7 @@
 #include "neo.h"
 #include "api.h"
 #include "config.h"
+#include "feedback_audio.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -351,14 +352,26 @@ int NEO_list_move_selection(int* selected, int count, int delta, int wrap) {
 	if (*selected >= count) *selected = count - 1;
 	if (*selected < 0) *selected = 0;
 	if (delta < 0) {
-		if (*selected > 0) (*selected)--;
-		else if (wrap) *selected = count - 1;
+		for (int steps = -delta; steps > 0; steps--) {
+			if (*selected > 0) (*selected)--;
+			else if (wrap) *selected = count - 1;
+			else break;
+		}
 	}
 	else if (delta > 0) {
-		if (*selected < count - 1) (*selected)++;
-		else if (wrap) *selected = 0;
+		for (int steps = delta; steps > 0; steps--) {
+			if (*selected < count - 1) (*selected)++;
+			else if (wrap) *selected = 0;
+			else break;
+		}
 	}
-	return *selected != previous;
+	if (*selected != previous) {
+		// The shared Neo list selection step asks the feedback engine for the
+		// navigation voice, so every list view gets it on every move/repeat.
+		FeedbackAudioEngine_play(FEEDBACK_SOUND_NAVIGATION, FEEDBACK_NAVIGATION_VARIATION);
+		return 1;
+	}
+	return 0;
 }
 
 SDL_Surface* NEO_make_background(int w, int h) {
