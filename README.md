@@ -67,6 +67,7 @@ NBUI adds a refreshed Neo design language, implemented purely on vibes (AI), on 
 - New NBUI boot logos, install/update splash screens, and power-off screen
 - Floating 3D game media cards in game lists (cartridges, discs, and more)
 - Redesigned Pak Store, Files, Clock, Battery, and Scraper apps
+- Bundles Startup Speeder Upper in Base and All builds for compatible TrimUI Brick models; it is an opt-in tool in Tools and leaves boot behaviour unchanged until enabled
 
 It also carries over NextUI's rebuilt emulation engine and feature set:
 

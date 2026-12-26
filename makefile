@@ -36,7 +36,10 @@ RELEASE_NAME ?= $(RELEASE_BASE)-$(RELEASE_DOT)
 
 # Extra paks to ship
 VENDOR_DEST := ./build/VENDOR/Tools
+SPEEDER_VERSION := 2.0.1
+SPEEDER_SHA256 := fd6fa669ad824d063071d6c3c902a4c0054694d83783d67fc0960cc31a4ca26d
 PACKAGE_URL_MAPPINGS := \
+	"https://github.com/pvaibhav/nextui-startup-speeder-upper-pak/releases/download/$(SPEEDER_VERSION)/Startup.Speeder.Upper.pakz Startup.Speeder.Upper.pakz" \
 	"https://github.com/LoveRetro/nextui-updater-pak/releases/latest/download/nextui.updater.pakz nextui.updater.pakz"
 	# add more URLs as needed
 
@@ -275,6 +278,7 @@ package: updaternb-pakz tidy
 		curl -fLsS --retry 3 -o "$(VENDOR_DEST)/$$target" "$$url" || exit 1; \
 		unzip -tq "$(VENDOR_DEST)/$$target" >/dev/null || exit 1; \
 	done
+	printf '%s  %s\n' "$(SPEEDER_SHA256)" "$(VENDOR_DEST)/Startup.Speeder.Upper.pakz" | shasum -a 256 -c -
 
 	# Move renamed .pakz files into base folder
 	mkdir -p ./build/BASE
