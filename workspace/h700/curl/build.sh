@@ -10,6 +10,8 @@ OPENSSL_VERSION=3.5.7
 OPENSSL_SHA256=a8c0d28a529ca480f9f36cf5792e2cd21984552a3c8e4aa11a24aa31aeac98e8
 MUSL_VERSION=1.2.6
 MUSL_SHA256=d585fd3b613c66151fc3249e8ed44f77020cb5e6c1e635a616d3f9f82460512a
+MUSL_FALLBACK_URL="https://github.com/ifduyue/musl/archive/refs/tags/v$MUSL_VERSION.tar.gz"
+MUSL_FALLBACK_SHA256=e9db8b70b0cba3db43b27e84ccd8a0c0958b40029a1c36c9f13817b93787b4d6
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 ARCHIVE="$SCRIPT_DIR/curl-$CURL_VERSION.tar.xz"
 SOURCE_DIR="$SCRIPT_DIR/curl-$CURL_VERSION"
@@ -43,10 +45,17 @@ if ! echo "$CURL_SHA256  $ARCHIVE" | sha256sum -c -; then
 fi
 
 if [ ! -f "$MUSL_ARCHIVE" ]; then
-	$WGET "https://musl.libc.org/releases/musl-$MUSL_VERSION.tar.gz" -O "$MUSL_ARCHIVE.tmp"
+	# musl.libc.org is occasionally unreachable from CI; fail over quickly to
+	# the pinned GitHub mirror of musl 1.2.6 and verify either archive hash.
+	if ! wget -4 -q --tries=2 --timeout=20 --user-agent=NBUI-build \
+		"https://musl.libc.org/releases/musl-$MUSL_VERSION.tar.gz" -O "$MUSL_ARCHIVE.tmp"; then
+		rm -f "$MUSL_ARCHIVE.tmp"
+		$WGET "$MUSL_FALLBACK_URL" -O "$MUSL_ARCHIVE.tmp"
+	fi
 	mv "$MUSL_ARCHIVE.tmp" "$MUSL_ARCHIVE"
 fi
-if ! echo "$MUSL_SHA256  $MUSL_ARCHIVE" | sha256sum -c -; then
+if ! echo "$MUSL_SHA256  $MUSL_ARCHIVE" | sha256sum -c - && \
+   ! echo "$MUSL_FALLBACK_SHA256  $MUSL_ARCHIVE" | sha256sum -c -; then
 	rm -f "$MUSL_ARCHIVE"
 	exit 1
 fi
