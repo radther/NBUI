@@ -9,6 +9,8 @@
 #include "utils.h"
 
 NextUISettings settings = {0};
+static bool cfg_initializing = false;
+static bool cfg_dirty = false;
 
 // Set while CFG_init is reading the settings file. Most setters call CFG_sync,
 // so without this guard loading would truncate and rewrite the very file being
@@ -76,6 +78,7 @@ void CFG_defaults(NextUISettings *cfg)
 
         .screenTimeoutSecs = CFG_DEFAULT_SCREENTIMEOUTSECS,
         .suspendTimeoutSecs = CFG_DEFAULT_SUSPENDTIMEOUTSECS,
+        .powerOffTimeoutSecs = CFG_DEFAULT_POWEROFFTIMEOUTSECS,
         .powerOffProtection = CFG_DEFAULT_POWEROFFPROTECTION,
         .keepAwakeWhenUSB = CFG_DEFAULT_KEEPAWAKEWHENUSB,
 
@@ -150,16 +153,18 @@ static void setPaletteNameRaw(const char *name);
 
 void CFG_init(FontLoad_callback_t cb, ColorSet_callback_t ccb)
 {
+    cfg_initializing = true;
+    cfg_dirty = false;
     CFG_defaults(&settings);
     settings.onFontChange = cb;
     settings.onColorSet = ccb;
-    bool fontLoaded = false;
 
     char settingsPath[MAX_PATH];
     sprintf(settingsPath, "%s/minuisettings.txt", SHARED_USERDATA_PATH);
     settingsLoading = true;
     FILE *file = fopen(settingsPath, "r");
-    if (file == NULL)
+    bool file_exists = (file != NULL);
+    if (!file_exists)
     {
         printf("[CFG] Unable to open settings file, loading defaults\n");
     }
@@ -169,7 +174,6 @@ void CFG_init(FontLoad_callback_t cb, ColorSet_callback_t ccb)
         while (fgets(line, sizeof(line), file))
         {
             int temp_value;
-            uint32_t temp_color;
             if (strncmp(line, "font=", 5) == 0)
             {
                 char *value = line + 5;
@@ -181,7 +185,6 @@ void CFG_init(FontLoad_callback_t cb, ColorSet_callback_t ccb)
                     CFG_setFontFile("font1.ttf");
                 else
                     CFG_setFontFile(value);
-                fontLoaded = true;
                 continue;
             }
             if (strncmp(line, "palette=", 8) == 0)
@@ -318,6 +321,12 @@ void CFG_init(FontLoad_callback_t cb, ColorSet_callback_t ccb)
             if (sscanf(line, "suspendTimeout=%i", &temp_value) == 1)
             {
                 CFG_setSuspendTimeoutSecs(temp_value);
+                continue;
+            }
+            if (sscanf(line, "powerOffTimeout=%i", &temp_value) == 1)
+            {
+                if (temp_value >= 0)
+                    CFG_setPowerOffTimeoutSecs(temp_value);
                 continue;
             }
             if (sscanf(line, "powerOffProtection=%i", &temp_value) == 1)
@@ -589,17 +598,22 @@ void CFG_init(FontLoad_callback_t cb, ColorSet_callback_t ccb)
     if (settings.thumbRadius == 20) CFG_setThumbnailRadius(0);
     if (settings.gameArtWidth > 0.44 && settings.gameArtWidth < 0.46) CFG_setGameArtWidth(CFG_DEFAULT_GAMEARTWIDTH);
 
-    // load gfx related stuff until we drop the indirection
-    CFG_setColor(1, CFG_getColor(COLOR_MAIN));
-    CFG_setColor(2, CFG_getColor(COLOR_ACCENT));
-    CFG_setColor(3, CFG_getColor(COLOR_ACCENT2));
-    CFG_setColor(4, CFG_getColor(COLOR_LIST_TEXT));
-    CFG_setColor(5, CFG_getColor(COLOR_LIST_TEXT_SELECTED));
-    CFG_setColor(6, CFG_getColor(COLOR_HINT));
-    CFG_setColor(7, CFG_getColor(COLOR_BACKGROUND));
-    // avoid reloading the font if not neccessary
-    if (!fontLoaded)
-        CFG_setFontFile(CFG_getFontFile());
+    // Sync deprecated color globals and invoke callbacks once after parsing.
+    THEME_COLOR1_255 = settings.color1_255;
+    THEME_COLOR2_255 = settings.color2_255;
+    THEME_COLOR3_255 = settings.color3_255;
+    THEME_COLOR4_255 = settings.color4_255;
+    THEME_COLOR5_255 = settings.color5_255;
+    THEME_COLOR6_255 = settings.color6_255;
+    THEME_COLOR7_255 = settings.color7_255;
+    if (settings.onColorSet)
+        settings.onColorSet();
+
+    cfg_initializing = false;
+    CFG_setFontFile(CFG_getFontFile());
+    cfg_dirty = false;
+    if (!file_exists)
+        CFG_sync();
 }
 
 const char* CFG_getFontFile(void)
@@ -612,7 +626,7 @@ void CFG_setFontFile(const char* filename)
     if (!filename || !filename[0]) {
         strncpy(settings.fontFile, CFG_DEFAULT_FONT_FILE, sizeof(settings.fontFile) - 1);
         settings.fontFile[sizeof(settings.fontFile) - 1] = '\0';
-    } else {
+    } else if (filename != settings.fontFile) {
         strncpy(settings.fontFile, filename, sizeof(settings.fontFile) - 1);
         settings.fontFile[sizeof(settings.fontFile) - 1] = '\0';
     }
@@ -628,8 +642,11 @@ void CFG_setFontFile(const char* filename)
         snprintf(fontPath, sizeof(fontPath), "%s/%s", RES_PATH, settings.fontFile);
     }
 
-    if (settings.onFontChange)
-        settings.onFontChange(fontPath);
+    if (!cfg_initializing) {
+        cfg_dirty = true;
+        if (settings.onFontChange)
+            settings.onFontChange(fontPath);
+    }
 }
 
 uint32_t CFG_getColor(int color_id)
@@ -691,8 +708,11 @@ void CFG_setColor(int color_id, uint32_t color)
         break;
     }
 
-    if(settings.onColorSet)
-        settings.onColorSet();
+    if (!cfg_initializing) {
+        cfg_dirty = true;
+        if (settings.onColorSet)
+            settings.onColorSet();
+    }
 }
 
 // Predefined color palette selection (see palette.c for enumeration/loading)
@@ -741,6 +761,8 @@ void CFG_applyPalette(const char *name, const uint32_t colors[7])
 void CFG_clearPalette(void)
 {
     setPaletteNameRaw("");
+    if (!cfg_initializing)
+        cfg_dirty = true;
 }
 
 void CFG_selectCustomPalette(void)
@@ -752,6 +774,8 @@ void CFG_selectCustomPalette(void)
         for (int i = 0; i < 7; i++)
             CFG_setColor(i + 1, settings.customColors[i]);
     setPaletteNameRaw("");
+    if (!cfg_initializing)
+        cfg_dirty = true;
 }
 
 bool CFG_getShowFolderNamesAtRoot(void)
@@ -784,6 +808,17 @@ uint32_t CFG_getSuspendTimeoutSecs(void)
 void CFG_setSuspendTimeoutSecs(uint32_t secs)
 {
     settings.suspendTimeoutSecs = secs;
+    CFG_sync();
+}
+
+uint32_t CFG_getPowerOffTimeoutSecs(void)
+{
+    return settings.powerOffTimeoutSecs;
+}
+
+void CFG_setPowerOffTimeoutSecs(uint32_t secs)
+{
+    settings.powerOffTimeoutSecs = secs;
     CFG_sync();
 }
 
@@ -1539,6 +1574,10 @@ void CFG_get(const char *key, char *value)
     {
         sprintf(value, "%i", CFG_getSuspendTimeoutSecs());
     }
+    else if (strcmp(key, "powerOffTimeout") == 0)
+    {
+        sprintf(value, "%i", CFG_getPowerOffTimeoutSecs());
+    }
     else if (strcmp(key, "powerOffProtection") == 0)
     {
         sprintf(value, "%i", CFG_getPowerOffProtection());
@@ -1717,7 +1756,7 @@ void CFG_get(const char *key, char *value)
 
 void CFG_sync(void)
 {
-    if (settingsLoading) return;
+    if (cfg_initializing || settingsLoading) return;
 
     // write to file
     char settingsPath[MAX_PATH];
@@ -1767,6 +1806,7 @@ void CFG_sync(void)
     fprintf(file, "showfoldernamesatroot=%i\n", settings.showFolderNamesAtRoot);
     fprintf(file, "screentimeout=%i\n", settings.screenTimeoutSecs);
     fprintf(file, "suspendTimeout=%i\n", settings.suspendTimeoutSecs);
+    fprintf(file, "powerOffTimeout=%i\n", settings.powerOffTimeoutSecs);
     fprintf(file, "powerOffProtection=%i\n", settings.powerOffProtection);
     fprintf(file, "keepAwakeWhenUSB=%i\n", settings.keepAwakeWhenUSB);
     fprintf(file, "switcherscale=%i\n", settings.gameSwitcherScaling);
@@ -1812,6 +1852,7 @@ void CFG_sync(void)
     fprintf(file, "inputPromptStyle=%i\n", settings.inputPromptStyle);
 
     fclose(file);
+    cfg_dirty = false;
 }
 
 void CFG_print(void)
@@ -1845,6 +1886,7 @@ void CFG_print(void)
     printf("\t\"showfoldernamesatroot\": %i,\n", settings.showFolderNamesAtRoot);
     printf("\t\"screentimeout\": %i,\n", settings.screenTimeoutSecs);
     printf("\t\"suspendTimeout\": %i,\n", settings.suspendTimeoutSecs);
+    printf("\t\"powerOffTimeout\": %i,\n", settings.powerOffTimeoutSecs);
     printf("\t\"powerOffProtection\": %i,\n", settings.powerOffProtection);
     printf("\t\"keepAwakeWhenUSB\": %i,\n", settings.keepAwakeWhenUSB);
     printf("\t\"switcherscale\": %i,\n", settings.gameSwitcherScaling);
@@ -1896,5 +1938,6 @@ void CFG_print(void)
 
 void CFG_quit(void)
 {
-    CFG_sync();
+    if (cfg_dirty)
+        CFG_sync();
 }

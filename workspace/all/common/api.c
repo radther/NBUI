@@ -15,12 +15,14 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <time.h>
 
 #include "utils.h"
 #include "config.h"
 #include "neo.h"
 #include "feedback_audio.h"
+#include "cubic_resampler.h"
 
 #include <pthread.h>
 
@@ -95,6 +97,147 @@ static struct GFX_Context
 } gfx;
 
 int hdmi_active = 0;
+
+#define BASEOS_PANEL_DIR "/sys/kernel/baseos_panel"
+static int refresh_probed = 0;
+static int refresh_fd = -1;
+static int refresh_target_mhz = 0;
+static int active_refresh_mhz = 0;
+static double active_screen_fps = 0.0;
+static GFX_RefreshCaps refresh_caps;
+
+static int read_sysfs_int(const char *path, int *out)
+{
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return 0;
+	char buf[32];
+	ssize_t n = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	if (n <= 0)
+		return 0;
+	buf[n] = '\0';
+	char *end = NULL;
+	long val = strtol(buf, &end, 10);
+	if (end == buf || val < 0 || val > 1000000)
+		return 0;
+	*out = (int)val;
+	return 1;
+}
+
+FALLBACK_IMPLEMENTATION void PLAT_onRefreshChanged(double fps)
+{
+	(void)fps;
+}
+
+static void set_active_refresh_mhz(int mhz)
+{
+	active_refresh_mhz = mhz;
+	active_screen_fps = (double)mhz / 1000.0;
+	PLAT_onRefreshChanged(active_screen_fps);
+}
+
+FALLBACK_IMPLEMENTATION int PLAT_getRefreshCaps(GFX_RefreshCaps *caps)
+{
+	if (!refresh_probed)
+	{
+		refresh_probed = 1;
+		memset(&refresh_caps, 0, sizeof(refresh_caps));
+		int lo = 0, hi = 0, def = 0;
+		if (read_sysfs_int(BASEOS_PANEL_DIR "/min_mhz", &lo) &&
+		    read_sysfs_int(BASEOS_PANEL_DIR "/max_mhz", &hi) &&
+		    read_sysfs_int(BASEOS_PANEL_DIR "/stock_mhz", &def) &&
+		    lo > 0 && hi >= lo && def > 0)
+		{
+			refresh_fd = open(BASEOS_PANEL_DIR "/refresh_mhz", O_RDWR | O_CLOEXEC);
+			if (refresh_fd >= 0)
+			{
+				refresh_caps.available = 1;
+				refresh_caps.min_mhz = lo;
+				refresh_caps.max_mhz = hi;
+				refresh_caps.default_mhz = def;
+			}
+		}
+	}
+	else if (caps && refresh_caps.available)
+	{
+		int lo = 0, hi = 0;
+		if (read_sysfs_int(BASEOS_PANEL_DIR "/min_mhz", &lo) &&
+		    read_sysfs_int(BASEOS_PANEL_DIR "/max_mhz", &hi) &&
+		    lo > 0 && hi >= lo)
+		{
+			refresh_caps.min_mhz = lo;
+			refresh_caps.max_mhz = hi;
+		}
+	}
+
+	if (caps)
+	{
+		*caps = refresh_caps;
+		if (hdmi_active)
+			caps->available = 0;
+	}
+	return (!hdmi_active && refresh_caps.available) ? 1 : 0;
+}
+
+FALLBACK_IMPLEMENTATION int PLAT_getRefreshMhz(void)
+{
+	if (!PLAT_getRefreshCaps(NULL) || refresh_fd < 0)
+		return 0;
+	char buf[32];
+	ssize_t n = pread(refresh_fd, buf, sizeof(buf) - 1, 0);
+	if (n <= 0)
+		return 0;
+	buf[n] = '\0';
+	char *end = NULL;
+	long mhz = strtol(buf, &end, 10);
+	if (end == buf || mhz <= 0 || mhz > 1000000)
+		return 0;
+	set_active_refresh_mhz((int)mhz);
+	return (int)mhz;
+}
+
+FALLBACK_IMPLEMENTATION int PLAT_setRefreshMhz(int rate_mhz)
+{
+	(void)PLAT_getRefreshCaps(NULL);
+	if (!refresh_caps.available || refresh_fd < 0 || rate_mhz < 0)
+		return -1;
+	if (rate_mhz == 0)
+	{
+		if (refresh_target_mhz == 0 &&
+		    (active_refresh_mhz == 0 || active_refresh_mhz == refresh_caps.default_mhz))
+			return refresh_caps.default_mhz;
+		if (pwrite(refresh_fd, "0\n", 2, 0) < 0)
+			return -1;
+		refresh_target_mhz = 0;
+		set_active_refresh_mhz(refresh_caps.default_mhz);
+		int actual = PLAT_getRefreshMhz();
+		return actual > 0 ? actual : refresh_caps.default_mhz;
+	}
+	if (hdmi_active || rate_mhz < refresh_caps.min_mhz || rate_mhz > refresh_caps.max_mhz)
+		return -1;
+	if (rate_mhz == refresh_target_mhz && active_refresh_mhz > 0)
+		return active_refresh_mhz;
+
+	char buf[32];
+	int len = snprintf(buf, sizeof(buf), "%d\n", rate_mhz);
+	if (len <= 0 || pwrite(refresh_fd, buf, (size_t)len, 0) < 0)
+		return -1;
+
+	refresh_target_mhz = rate_mhz;
+	set_active_refresh_mhz(rate_mhz);
+	int actual = PLAT_getRefreshMhz();
+	return actual > 0 ? actual : rate_mhz;
+}
+
+double GFX_getScreenFps(void)
+{
+	if (hdmi_active)
+		return 60.0;
+	if (active_screen_fps > 0.0)
+		return active_screen_fps;
+	return SCREEN_FPS;
+}
 
 static SDL_Rect asset_rects[ASSET_COUNT];
 static uint32_t asset_rgbs[ASSET_COLORS];
@@ -171,11 +314,16 @@ static inline uint32_t UintMult(uint32_t color, uint32_t modulate_rgba)
 }
 
 ///////////////////////////////
+// Sentinel for our own Catmull-Rom cubic interpolation (cubic_resampler.c),
+// not a libsamplerate SRC_* converter type. Negative so it cannot collide
+// with libsamplerate's non-negative enum values.
+#define SND_QUALITY_CUBIC -1
 static int qualityLevels[] = {
-	3,
-	4,
-	2,
-	1};
+	SRC_ZERO_ORDER_HOLD,
+	SRC_LINEAR,
+	SND_QUALITY_CUBIC, // our own cubic interpolation (not from libsamplerate)
+	SRC_SINC_FASTEST,
+	SRC_SINC_MEDIUM_QUALITY};
 static struct PWR_Context
 {
 	int initialized;
@@ -195,6 +343,10 @@ static struct PWR_Context
 	SDL_atomic_t is_online;
 	SDL_atomic_t update_secs;
 	SDL_atomic_t poll_network_status;
+	SDL_mutex *monitor_mutex;
+	SDL_cond *monitor_cond;
+	int monitor_stop;
+	int monitor_wake;
 } pwr = {0};
 
 static struct SND_Context
@@ -355,14 +507,10 @@ FALLBACK_IMPLEMENTATION void PLAT_getGPUTemp()
 	perf.gpu_temp = 0;
 }
 
-FALLBACK_IMPLEMENTATION void PLAT_getGPUSpeed()
+FALLBACK_IMPLEMENTATION void PLAT_getGPUStats(void)
 {
 	perf.gpu_speed = 0;
-}
-
-FALLBACK_IMPLEMENTATION void PLAT_getGPUUsage()
-{
-	perf.gpu_usage = 0.0;
+	perf.gpu_usage = -1;
 }
 
 int GFX_loadSystemFont(const char *fontPath)
@@ -456,7 +604,10 @@ SDL_Surface *GFX_init(int mode)
 	SetHDMI(hdmi_active);
 
 	// The refresh rate can depend on the detected panel and active output.
-	current_fps = SCREEN_FPS;
+	// Restore stock if a prior process crashed while holding a custom VRR rate.
+	PLAT_getRefreshMhz();
+	PLAT_setRefreshMhz(0);
+	current_fps = GFX_getScreenFps();
 
 	gfx.screen = PLAT_initVideo();
 	gfx.vsync = VSYNC_STRICT;
@@ -472,9 +623,8 @@ SDL_Surface *GFX_init(int mode)
 	if(mode == MODE_MAIN)
 		GFX_setClearColor(GFX_UI_NEO ? 0xfff4eddeU : 0xff000000U);
 
-	// We always have to symlink, does not depend on NTP being enabled
-	PLAT_initTimezones();
-	PLAT_setCurrentTimezone(PLAT_getCurrentTimezone());
+	// Ensure boot timezone symlink is present without rewriting persistent config
+	PLAT_syncTimezone();
 
 	PLAT_initLid();
 	LEDS_initLeds();
@@ -744,6 +894,13 @@ static void GFX_quitInternal(int preserve_video)
 
 	GFX_freeAAScaler();
 
+	if (refresh_target_mhz != 0)
+		PLAT_setRefreshMhz(0);
+	if (refresh_fd >= 0)
+	{
+		close(refresh_fd);
+		refresh_fd = -1;
+	}
 	if (preserve_video)
 		PLAT_quitVideoPreserve();
 	else
@@ -807,14 +964,26 @@ void GFX_startFrame(void)
 	frame_start = SDL_GetTicks();
 }
 
-uint32_t GFX_extract_average_color(const void *data, unsigned width, unsigned height, size_t pitch)
+void GFX_resetFrameStats(double expected_fps)
+{
+	double fps = expected_fps > 0.0 ? expected_fps : GFX_getScreenFps();
+	current_fps = fps;
+	perf.fps = fps;
+	perf.avg_frame_ms = 1000.0 / fps;
+	perf.max_frame_ms = perf.avg_frame_ms;
+	perf.frame_drops = 0;
+	fps_counter = 0;
+	fps_buffer_index = 0;
+	per_frame_start = SDL_GetPerformanceCounter();
+}
+
+static uint32_t GFX_extract_average_color(const void *data, unsigned width, unsigned height, size_t pitch, int is_rgb565)
 {
 	if (!data)
 	{
 		return 0;
 	}
 
-	const uint32_t *pixels = (const uint32_t *)data;
 	int pixel_count = 0;
 
 	uint64_t total_r = 0;
@@ -827,25 +996,36 @@ uint32_t GFX_extract_average_color(const void *data, unsigned width, unsigned he
 
 	// Downsample 7x7 instead of 8x8 to de-emphasize effect of
 	// repeated scrolling tiles (intentionally interfere with patterns)
-	for (unsigned y = 0; y < height; y+=7)
+	const uint8_t *base = (const uint8_t *)data;
+	for (unsigned y = 0; y < height; y += 7)
 	{
-		for (unsigned x = 0; x < width; x+=7)
+		const uint8_t *row = base + (size_t)y * pitch;
+		for (unsigned x = 0; x < width; x += 7)
 		{
-			uint32_t pixel = pixels[y * (pitch / 4) + x];
+			uint8_t r, g, b;
+			if (is_rgb565)
+			{
+				uint16_t p = ((const uint16_t *)row)[x];
+				uint8_t r5 = (p >> 11) & 0x1F;
+				uint8_t g6 = (p >> 5) & 0x3F;
+				uint8_t b5 = p & 0x1F;
+				r = (r5 << 3) | (r5 >> 2);
+				g = (g6 << 2) | (g6 >> 4);
+				b = (b5 << 3) | (b5 >> 2);
+			}
+			else
+			{
+				// input pixel format: AABBGGRR
+				uint32_t pixel = ((const uint32_t *)row)[x];
+				r =  pixel        & 0xFF;
+				g = (pixel >> 8)  & 0xFF;
+				b = (pixel >> 16) & 0xFF;
+			}
 
-			// input pixel format: AABBGGRR
-			uint8_t r =  pixel        & 0xFF;
-			uint8_t g = (pixel >> 8)  & 0xFF;
-			uint8_t b = (pixel >> 16) & 0xFF;
-
-			// max_c = max(max(r, g), b)
 			uint8_t max_c = r > g ? r : g;
-			max_c = max_c > b ? max_c : b;
-
-			// min_c = min(min(r, g), b)
+			if (b > max_c) max_c = b;
 			uint8_t min_c = r < g ? r : g;
-			min_c = min_c < b ? min_c : b;
-
+			if (b < min_c) min_c = b;
 			uint8_t saturation = max_c == 0 ? 0 : (max_c - min_c) * 255 / max_c;
 
 			total_r += r;
@@ -861,6 +1041,8 @@ uint32_t GFX_extract_average_color(const void *data, unsigned width, unsigned he
 			}
 		}
 	}
+
+	if (!pixel_count) return 0;
 
 	if (colorful_pixel_count > 0)
 	{
@@ -891,18 +1073,43 @@ uint32_t GFX_extract_average_color(const void *data, unsigned width, unsigned he
 	return average_color;
 }
 
-void GFX_setAmbientColor(const void *data, unsigned width, unsigned height, size_t pitch, int mode)
+static pthread_mutex_t leds_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+static int LEDS_lock(void)
+{
+	int old_cancel;
+	pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &old_cancel);
+	pthread_mutex_lock(&leds_mutex);
+	return old_cancel;
+}
+
+static void LEDS_unlock(int old_cancel)
+{
+	pthread_mutex_unlock(&leds_mutex);
+	pthread_setcancelstate(old_cancel, NULL);
+}
+
+void GFX_setAmbientColor(const void *data, unsigned width, unsigned height, size_t pitch, int is_rgb565, int mode)
 {
 	if (mode == 0)
 		return;
 
-	uint32_t dominant_color = GFX_extract_average_color(data, width, height, pitch);
+	static uint32_t last_sample_ms = 0;
+	static int last_mode = 0;
+	uint32_t now = SDL_GetTicks();
+	if (mode == last_mode && now - last_sample_ms < 66) // ~15 Hz
+		return;
+	last_sample_ms = now;
+	last_mode = mode;
+
+	uint32_t dominant_color = GFX_extract_average_color(data, width, height, pitch, is_rgb565);
 
 	// the zone indices below are the Brick layout (0/1 = FN keys or sticks,
 	// 2 = top bar, 3 = L/R). Devices with fewer lights simply don't have the
 	// higher ones, so every index has to be checked -- these are writes into
 	// a MAX_LIGHTS array and slot 3 is out of bounds on a 2-light device.
 	int count = LEDS_getCount();
+	int old_cancel = LEDS_lock();
 
 	if ((mode == 1 || mode == 2 || mode == 5) && count > 2)
 	{
@@ -925,6 +1132,8 @@ void GFX_setAmbientColor(const void *data, unsigned width, unsigned height, size
 		(lightsAmbient)[3].color1 = dominant_color;
 		(lightsAmbient)[3].effect = 4;
 	}
+
+	LEDS_unlock(old_cancel);
 }
 
 void GFX_flip(SDL_Surface *screen)
@@ -948,7 +1157,8 @@ void GFX_flip(SDL_Surface *screen)
 
 	// Stats logic
 	double frame_ms = elapsed_time_s * 1000.0;
-	double target_ms = 1000.0 / SCREEN_FPS;
+	double screen_fps = GFX_getScreenFps();
+	double target_ms = 1000.0 / screen_fps;
 	perf.jitter = fabs(frame_ms - target_ms);
 	
 	if (frame_ms > target_ms * 1.1) {
@@ -956,8 +1166,8 @@ void GFX_flip(SDL_Surface *screen)
 		//LOG_warn("GFX_flip: Frame drop detected! Frame time: %.2f ms (target: %.2f ms)\n", frame_ms, target_ms);
 	}
 
-	if (tempfps < SCREEN_FPS * 0.8 || tempfps > SCREEN_FPS * 1.2)
-		tempfps = SCREEN_FPS;
+	if (tempfps < screen_fps * 0.8 || tempfps > screen_fps * 1.2)
+		tempfps = screen_fps;
 
 	fps_buffer[fps_buffer_index] = tempfps;
 	frame_time_buffer[fps_buffer_index] = frame_ms;
@@ -1006,7 +1216,8 @@ void GFX_GL_Swap()
 
 	// Stats logic
 	double frame_ms = elapsed_time_s * 1000.0;
-	double target_ms = 1000.0 / SCREEN_FPS;
+	double screen_fps = GFX_getScreenFps();
+	double target_ms = 1000.0 / screen_fps;
 	perf.jitter = fabs(frame_ms - target_ms);
 	
 	if (frame_ms > target_ms * 1.1) {
@@ -1014,8 +1225,8 @@ void GFX_GL_Swap()
 		//LOG_warn("GFX_GL_Swap: Frame drop detected! Frame time: %.2f ms (target: %.2f ms)\n", frame_ms, target_ms);
 	}
 
-	if (tempfps < SCREEN_FPS * 0.8 || tempfps > SCREEN_FPS * 1.2)
-		tempfps = SCREEN_FPS;
+	if (tempfps < screen_fps * 0.8 || tempfps > screen_fps * 1.2)
+		tempfps = screen_fps;
 
 	fps_buffer[fps_buffer_index] = tempfps;
 	frame_time_buffer[fps_buffer_index] = frame_ms;
@@ -1065,7 +1276,7 @@ void GFX_sync(void)
 void GFX_flip_fixed_rate(SDL_Surface *screen, double target_fps)
 {
 	if (target_fps == 0.0)
-		target_fps = SCREEN_FPS;
+		target_fps = GFX_getScreenFps();
 	double frame_budget_ms = 1000.0 / target_fps;
 
 	static int64_t frame_index = -1;
@@ -1117,8 +1328,8 @@ void GFX_flip_fixed_rate(SDL_Surface *screen, double target_fps)
 
 			// The OS scheduling algorithm cannot guarantee that
 			// the sleep will last the exact amount of requested time.
-			// We sleep as much as we can using the OS primitive.
-			const useconds_t min_waiting_time = 2000;
+			// Sleep as much as we can and keep only a short spin tail.
+			const useconds_t min_waiting_time = 300;
 			if (time_to_sleep_us > min_waiting_time)
 			{
 				usleep(time_to_sleep_us - min_waiting_time);
@@ -1183,8 +1394,9 @@ void GFX_flip_fixed_rate(SDL_Surface *screen, double target_fps)
 void GFX_delay(void)
 {
 	uint32_t frame_duration = SDL_GetTicks() - frame_start;
-	if (frame_duration < ((1 / SCREEN_FPS) * 1000))
-		SDL_Delay(((1 / SCREEN_FPS) * 1000) - frame_duration);
+	double screen_fps = GFX_getScreenFps();
+	if (frame_duration < ((1 / screen_fps) * 1000))
+		SDL_Delay(((1 / screen_fps) * 1000) - frame_duration);
 }
 
 FALLBACK_IMPLEMENTATION int PLAT_supportsOverscan(void) { return 0; }
@@ -2856,7 +3068,7 @@ SDL_Color GFX_mapColor(uint32_t c)
 // better
 
 #define MAX_SAMPLE_RATE 48000
-#define BATCH_SIZE 100
+#define RESAMPLE_MAX_BATCH 2048
 #ifndef SAMPLES
 #define SAMPLES 512 // default
 #endif
@@ -2924,17 +3136,37 @@ static void SND_resizeBuffer(void)
 	SDL_UnlockAudio();
 #endif
 }
-static int soundQuality = 2;
+static int soundQuality = SND_QUALITY_CUBIC;
 static int resetSrcState = 0;
+static SND_Frame *resample_out_buf = NULL;
+static int resample_out_cap = 0;
+static float *src_in_buf = NULL;
+static int src_in_cap = 0;
+static float *src_out_buf = NULL;
+static int src_out_cap = 0;
+
+static void freeResampleScratch(void)
+{
+	free(resample_out_buf);
+	resample_out_buf = NULL;
+	resample_out_cap = 0;
+	free(src_in_buf);
+	src_in_buf = NULL;
+	src_in_cap = 0;
+	free(src_out_buf);
+	src_out_buf = NULL;
+	src_out_cap = 0;
+}
+
 void SND_setQuality(int quality)
 {
 	LOG_info("Set sound quality\n");
 	soundQuality = qualityLevels[quality];
 	resetSrcState = 1;
 }
-ResampledFrames resample_audio(const SND_Frame *input_frames,
+static ResampledFrames resample_audio(const SND_Frame *input_frames,
 							   int input_frame_count, int input_sample_rate,
-							   int output_sample_rate, double ratio)
+							   int output_sample_rate, double ratio, int max_output_frames)
 {
 
 	int error;
@@ -2943,9 +3175,32 @@ ResampledFrames resample_audio(const SND_Frame *input_frames,
 
 	double final_ratio = ((double)output_sample_rate / input_sample_rate) * ratio;
 
-	if (!src_state || resetSrcState)
+	if (resetSrcState)
 	{
 		resetSrcState = 0;
+		if (src_state)
+			src_delete(src_state);
+		src_state = NULL;
+		cubic_resampler_reset();
+	}
+
+	if (max_output_frames > resample_out_cap)
+	{
+		SND_Frame *buf = (SND_Frame *)realloc(resample_out_buf, (size_t)max_output_frames * sizeof(SND_Frame));
+		if (!buf)
+		{
+			fprintf(stderr, "Error allocating output frames\n");
+			exit(1);
+		}
+		resample_out_buf = buf;
+		resample_out_cap = max_output_frames;
+	}
+
+	if (soundQuality == SND_QUALITY_CUBIC)
+		return cubic_resampler_process(input_frames, input_frame_count, input_sample_rate, output_sample_rate, final_ratio, resample_out_buf, max_output_frames);
+
+	if (!src_state)
+	{
 		src_state = src_new(soundQuality, 2, &error);
 		if (src_state == NULL)
 		{
@@ -2966,28 +3221,38 @@ ResampledFrames resample_audio(const SND_Frame *input_frames,
 		previous_ratio = final_ratio;
 	}
 
-	int max_output_frames = (int)(input_frame_count * final_ratio + 1);
-
-	float *input_buffer = (float *)malloc(input_frame_count * 2 * sizeof(float));
-	float *output_buffer = (float *)malloc(max_output_frames * 2 * sizeof(float));
-	if (!input_buffer || !output_buffer)
+	if (input_frame_count > src_in_cap)
 	{
-		fprintf(stderr, "Error allocating buffers\n");
-		free(input_buffer);
-		free(output_buffer);
-		src_delete(src_state);
-		exit(1);
+		float *buf = (float *)realloc(src_in_buf, (size_t)input_frame_count * 2 * sizeof(float));
+		if (!buf)
+		{
+			fprintf(stderr, "Error allocating input buffer\n");
+			exit(1);
+		}
+		src_in_buf = buf;
+		src_in_cap = input_frame_count;
+	}
+	if (max_output_frames > src_out_cap)
+	{
+		float *buf = (float *)realloc(src_out_buf, (size_t)max_output_frames * 2 * sizeof(float));
+		if (!buf)
+		{
+			fprintf(stderr, "Error allocating output buffer\n");
+			exit(1);
+		}
+		src_out_buf = buf;
+		src_out_cap = max_output_frames;
 	}
 
 	for (int i = 0; i < input_frame_count; i++)
 	{
-		input_buffer[2 * i] = input_frames[i].left / 32768.0f;
-		input_buffer[2 * i + 1] = input_frames[i].right / 32768.0f;
+		src_in_buf[2 * i] = input_frames[i].left / 32768.0f;
+		src_in_buf[2 * i + 1] = input_frames[i].right / 32768.0f;
 	}
 
 	SRC_DATA src_data = {
-		.data_in = input_buffer,
-		.data_out = output_buffer,
+		.data_in = src_in_buf,
+		.data_out = src_out_buf,
 		.input_frames = input_frame_count,
 		.output_frames = max_output_frames,
 		.src_ratio = final_ratio,
@@ -2997,40 +3262,26 @@ ResampledFrames resample_audio(const SND_Frame *input_frames,
 	{
 		fprintf(stderr, "Error resampling: %s\n",
 				src_strerror(src_error(src_state)));
-		free(input_buffer);
-		free(output_buffer);
 		exit(1);
 	}
 
 	int output_frame_count = src_data.output_frames_gen;
-
-	SND_Frame *output_frames = (SND_Frame *)malloc(output_frame_count * sizeof(SND_Frame));
-	if (!output_frames)
-	{
-		fprintf(stderr, "Error allocating output frames\n");
-		free(input_buffer);
-		free(output_buffer);
-		exit(1);
-	}
-
 	for (int i = 0; i < output_frame_count; i++)
 	{
-		float left = output_buffer[2 * i];
-		float right = output_buffer[2 * i + 1];
+		float left = src_out_buf[2 * i];
+		float right = src_out_buf[2 * i + 1];
 
 		left = fmaxf(-1.0f, fminf(1.0f, left));
 		right = fmaxf(-1.0f, fminf(1.0f, right));
 
-		output_frames[i].left = (int16_t)(left * 32767.0f);
-		output_frames[i].right = (int16_t)(right * 32767.0f);
+		resample_out_buf[i].left = (int16_t)(left * 32767.0f);
+		resample_out_buf[i].right = (int16_t)(right * 32767.0f);
 	}
 
-	free(input_buffer);
-	free(output_buffer);
-
 	ResampledFrames resampled;
-	resampled.frames = output_frames;
+	resampled.frames = resample_out_buf;
 	resampled.frame_count = output_frame_count;
+	resampled.input_used = src_data.input_frames_used;
 
 	return resampled;
 }
@@ -3073,7 +3324,7 @@ float calculateBufferAdjustment(float remaining_space, float targetbuffer_over, 
 	// lets say hovering around 2000 means 2000 samples queue, about 4 frames, so at 17ms(60fps) thats  68ms delay right?
 	// Should have payed attention when my math teacher was talking dammit
 	// Also I chose 3 for pow, but idk if that really the best nr, anyone good in maths looking at my code?
-	float adjustment = 0.001f + (0.01f - 0.001f) * pow(normalizedDistance, 3);
+	float adjustment = 0.001f + (0.01f - 0.001f) * (normalizedDistance * normalizedDistance * normalizedDistance);
 
 	if (remaining_space < midpoint)
 	{
@@ -3093,15 +3344,49 @@ float calculateBufferAdjustment(float remaining_space, float targetbuffer_over, 
 	return rolling_average;
 }
 
-static SND_Frame tmpbuffer[BATCH_SIZE];
-static SND_Frame *unwritten_frames = NULL;
-static int unwritten_frame_count = 0;
+static size_t mix_available(const SND_Frame *frames, size_t count, int free_slots, double ratio)
+{
+	// The audio callback can only increase the space in this snapshot. Leave one ring slot empty.
+	int space = free_slots - 1;
+	double output_per_input = ratio * snd.sample_rate_out / snd.sample_rate_in;
+	if (space <= 2 || output_per_input <= 0.0) return 0;
+
+	size_t used = 0;
+	while (used < count && space > 2)
+	{
+		size_t amount = count - used;
+		if (amount > RESAMPLE_MAX_BATCH) amount = RESAMPLE_MAX_BATCH;
+		int max_in = (int)((space - 2) / output_per_input);
+		if (max_in <= 0) break;
+		if (amount > (size_t)max_in) amount = (size_t)max_in;
+
+		int out_cap = (int)(amount * output_per_input) + 4;
+		if (out_cap > space) out_cap = space;
+
+		ResampledFrames chunk = resample_audio(frames + used, (int)amount, snd.sample_rate_in, snd.sample_rate_out, ratio, out_cap);
+		if (chunk.frame_count > 0)
+		{
+			pthread_mutex_lock(&audio_mutex);
+			int n = chunk.frame_count;
+			int first = MIN(n, snd.frame_count - snd.frame_in);
+			memcpy(snd.buffer + snd.frame_in, chunk.frames, (size_t)first * sizeof(SND_Frame));
+			if (n > first)
+				memcpy(snd.buffer, chunk.frames + first, (size_t)(n - first) * sizeof(SND_Frame));
+			snd.frame_in += n;
+			if (snd.frame_in >= snd.frame_count)
+				snd.frame_in -= snd.frame_count;
+			pthread_mutex_unlock(&audio_mutex);
+		}
+		space -= chunk.frame_count;
+		used += chunk.input_used;
+		if (!chunk.frame_count && !chunk.input_used) break;
+	}
+	return used;
+}
 
 size_t SND_batchSamples(const SND_Frame *frames, size_t frame_count)
 {
-	int framecount = (int)frame_count;
-	int consumed = 0;
-	int total_consumed_frames = 0;
+	if (!snd.initialized) return 0;
 	double ratio = 1.0;
 
 	if (snd.frame_count <= 0)
@@ -3184,42 +3469,7 @@ size_t SND_batchSamples(const SND_Frame *frames, size_t frame_count)
 
 	perf.ratio = (ratio > 0.0) ? ratio : current_fps;
 
-	while (framecount > 0)
-	{
-		int amount = MIN(BATCH_SIZE, framecount);
-
-		// Copy frames to tmpbuffer for resampling
-		for (int i = 0; i < amount; i++)
-		{
-			tmpbuffer[i] = frames[consumed + i];
-		}
-		consumed += amount;
-		framecount -= amount;
-
-		ResampledFrames resampled = resample_audio(
-			tmpbuffer, amount, snd.sample_rate_in, snd.sample_rate_out, ratio);
-
-		int written_frames = 0;
-		pthread_mutex_lock(&audio_mutex);
-		for (int i = 0; i < resampled.frame_count; i++)
-		{
-			// Check if buffer full (leave one slot free)
-			if ((snd.frame_in + 1) % snd.frame_count == snd.frame_out)
-			{
-				// Buffer full, break early
-				break;
-			}
-			snd.buffer[snd.frame_in] = resampled.frames[i];
-			snd.frame_in = (snd.frame_in + 1) % snd.frame_count;
-			written_frames++;
-		}
-		pthread_mutex_unlock(&audio_mutex);
-
-		total_consumed_frames += written_frames;
-		free(resampled.frames);
-	}
-
-	return total_consumed_frames;
+	return mix_available(frames, frame_count, remaining_space, ratio);
 }
 
 enum
@@ -3231,13 +3481,11 @@ enum
 
 size_t SND_batchSamples_fixed_rate(const SND_Frame *frames, size_t frame_count)
 {
+	if (!snd.initialized) return 0;
 	static int current_mode = SND_FF_ON_TIME;
 	double ratio = 1.0;
 
-	int framecount = (int)frame_count;
 
-	int consumed = 0;
-	int total_consumed_frames = 0;
 
 	// printf("received %d audio frames\n", frame_count);
 
@@ -3311,43 +3559,7 @@ size_t SND_batchSamples_fixed_rate(const SND_Frame *frames, size_t frame_count)
 	}
 	perf.ratio = ratio;
 
-	while (framecount > 0)
-	{
-
-		int amount = MIN(BATCH_SIZE, framecount);
-
-		for (int i = 0; i < amount; i++)
-		{
-			tmpbuffer[i] = frames[consumed + i];
-		}
-		consumed += amount;
-		framecount -= amount;
-
-		ResampledFrames resampled = resample_audio(
-			tmpbuffer, amount, snd.sample_rate_in, snd.sample_rate_out, ratio);
-
-		// Write resampled frames to the buffer
-		int written_frames = 0;
-
-		pthread_mutex_lock(&audio_mutex);
-		for (int i = 0; i < resampled.frame_count; i++)
-		{
-			if ((snd.frame_in + 1) % snd.frame_count == snd.frame_out)
-			{
-				// Buffer is full, break. This should never happen tho, but just to be safe
-				break;
-			}
-			snd.buffer[snd.frame_in] = resampled.frames[i];
-			snd.frame_in = (snd.frame_in + 1) % snd.frame_count;
-			written_frames++;
-		}
-		pthread_mutex_unlock(&audio_mutex);
-
-		total_consumed_frames += written_frames;
-		free(resampled.frames);
-	}
-
-	return total_consumed_frames;
+	return mix_available(frames, frame_count, remaining_space, ratio);
 }
 
 void SND_init(double sample_rate, double frame_rate)
@@ -3410,8 +3622,9 @@ void SND_init(double sample_rate, double frame_rate)
 
 	LOG_info("We now have audio device #%d\n", snd.device_id);
 
-	snd.frame_count = ((float)spec_out.freq / SCREEN_FPS) * 8; // buffer size based on sample rate out (times 12 samples headroom)
+	snd.frame_count = ((float)spec_out.freq / GFX_getScreenFps()) * 8; // buffer size based on sample rate out (times 12 samples headroom)
 	perf.buffer_size = snd.frame_count;
+	resetSrcState = 1;
 	snd.sample_rate_in = sample_rate;
 	snd.sample_rate_out = spec_out.freq;
 	perf.samplerate_in = snd.sample_rate_in;
@@ -3455,6 +3668,7 @@ void SND_quit(void)
 		free(snd.buffer);
 		snd.buffer = NULL;
 	}
+	freeResampleScratch();
 }
 
 void SND_resetAudio(double sample_rate, double frame_rate)
@@ -4193,15 +4407,27 @@ static struct VIB_Context
 {
 	int initialized;
 	pthread_t pt;
+	pthread_mutex_t lock;
+	pthread_cond_t changed;
 	int queued_strength;
 	int strength;
-} vib = {0};
+} vib = {.lock = PTHREAD_MUTEX_INITIALIZER, .changed = PTHREAD_COND_INITIALIZER};
+static void VIB_unlock(void *arg)
+{
+	pthread_mutex_unlock(&vib.lock);
+}
 static void *VIB_thread(void *arg)
 {
 #define DEFER_FRAMES 3
 	static int defer = 0;
 	while (1)
 	{
+		pthread_mutex_lock(&vib.lock);
+		pthread_cleanup_push(VIB_unlock, NULL);
+		while (vib.queued_strength == vib.strength)
+			pthread_cond_wait(&vib.changed, &vib.lock);
+		pthread_cleanup_pop(1);
+
 		SDL_Delay(17);
 		if (vib.queued_strength != vib.strength)
 		{
@@ -4237,7 +4463,10 @@ void VIB_setStrength(int strength)
 {
 	if (vib.queued_strength == strength)
 		return;
+	pthread_mutex_lock(&vib.lock);
 	vib.queued_strength = strength;
+	pthread_cond_signal(&vib.changed);
+	pthread_mutex_unlock(&vib.lock);
 }
 int VIB_getStrength(void)
 {
@@ -4313,29 +4542,47 @@ void PWR_updateNetworkStatus(void)
 	}
 }
 
+static void PWR_signalMonitor(int stop)
+{
+	if (!pwr.monitor_mutex || !pwr.monitor_cond) return;
+	SDL_LockMutex(pwr.monitor_mutex);
+	if (stop) pwr.monitor_stop = 1;
+	else pwr.monitor_wake = 1;
+	SDL_CondSignal(pwr.monitor_cond);
+	SDL_UnlockMutex(pwr.monitor_mutex);
+}
+
 void PWR_updateFrequency(int secs, int updateWifi)
 {
-	if (secs > 0)
-		SDL_AtomicSet(&pwr.update_secs, secs);
-	SDL_AtomicSet(&pwr.poll_network_status, updateWifi);
+	int prev_poll = SDL_AtomicGet(&pwr.poll_network_status);
+	int prev_secs = SDL_AtomicGet(&pwr.update_secs);
+	if (secs > 0) SDL_AtomicSet(&pwr.update_secs, secs);
+	SDL_AtomicSet(&pwr.poll_network_status, updateWifi ? 1 : 0);
+	if ((!prev_poll && updateWifi) || (secs > 0 && secs < prev_secs))
+		PWR_signalMonitor(0);
 }
 
 static void *PWR_monitorBattery(void *arg)
 {
-	while (1)
-	{
-		struct PWR_Context *pwr_ctx = (struct PWR_Context *)arg;
+	struct PWR_Context *pwr_ctx = (struct PWR_Context *)arg;
+	while (1) {
 		int interval = SDL_AtomicGet(&pwr_ctx->update_secs);
-		if (interval <= 0)
-			interval = 1;
+		if (interval <= 0) interval = 1;
 		PWR_updateBatteryStatus();
 		PWR_updateNetworkStatus();
-		sleep(interval);
+		if (!pwr_ctx->monitor_mutex || !pwr_ctx->monitor_cond) { sleep(interval); continue; }
+		SDL_LockMutex(pwr_ctx->monitor_mutex);
+		if (!pwr_ctx->monitor_stop && !pwr_ctx->monitor_wake)
+			SDL_CondWaitTimeout(pwr_ctx->monitor_cond, pwr_ctx->monitor_mutex, (Uint32)interval * 1000U);
+		int stopping = pwr_ctx->monitor_stop;
+		pwr_ctx->monitor_wake = 0;
+		SDL_UnlockMutex(pwr_ctx->monitor_mutex);
+		if (stopping) break;
 	}
 	return NULL;
 }
 
-void PWR_init(void)
+void PWR_initWithOptions(int update_secs, int poll_network)
 {
 	pwr.can_sleep = 1;
 	pwr.can_poweroff = 1;
@@ -4347,8 +4594,12 @@ void PWR_init(void)
 
 	SDL_AtomicSet(&pwr.charge, PWR_LOW_CHARGE);
 
-	SDL_AtomicSet(&pwr.update_secs, 5);
-	SDL_AtomicSet(&pwr.poll_network_status, 1);
+	SDL_AtomicSet(&pwr.update_secs, update_secs > 0 ? update_secs : 5);
+	SDL_AtomicSet(&pwr.poll_network_status, poll_network ? 1 : 0);
+	pwr.monitor_mutex = SDL_CreateMutex();
+	pwr.monitor_cond = SDL_CreateCond();
+	pwr.monitor_stop = 0;
+	pwr.monitor_wake = 0;
 	pwr.initialized = 1;
 
 	if (CFG_getHaptics())
@@ -4359,14 +4610,22 @@ void PWR_init(void)
 	spawn_thread(&pwr.battery_pt, &PWR_monitorBattery, &pwr);
 	LOG_info("PWR_init complete\n");
 }
+
+void PWR_init(void)
+{
+	PWR_initWithOptions(5, 1);
+}
 void PWR_quit(void)
 {
-	if (!pwr.initialized)
-		return;
-
-	// cancel battery thread
-	pthread_cancel(pwr.battery_pt);
+	if (!pwr.initialized) return;
+	if (pwr.monitor_mutex && pwr.monitor_cond) PWR_signalMonitor(1);
+	else pthread_cancel(pwr.battery_pt);
 	pthread_join(pwr.battery_pt, NULL);
+	SDL_DestroyCond(pwr.monitor_cond);
+	SDL_DestroyMutex(pwr.monitor_mutex);
+	pwr.monitor_cond = NULL;
+	pwr.monitor_mutex = NULL;
+	pwr.initialized = 0;
 }
 
 int PWR_ignoreSettingInput(int btn, int show_setting)
@@ -4389,6 +4648,7 @@ void PWR_update(int *_dirty, int *_show_setting, PWR_callback_t before_sleep, PW
 		was_muted = GetMute();
 	static int was_charging = -1;
 	if (was_charging == -1) was_charging = SDL_AtomicGet(&pwr.is_charging);
+	static int was_online = -1, was_bt = -1, was_sig = -2;
 
 	uint32_t now = SDL_GetTicks();
 	if (was_charging || PAD_anyPressed() || last_input_at == 0)
@@ -4404,6 +4664,12 @@ void PWR_update(int *_dirty, int *_show_setting, PWR_callback_t before_sleep, PW
 			dirty = 1;
 		}
 		checked_charge_at = now;
+	}
+	if (SDL_AtomicGet(&pwr.poll_network_status)) {
+		int is_online = SDL_AtomicGet(&pwr.is_online), has_bt = PLAT_btIsConnected(), sig = (int)PLAT_connectionStrength();
+		if (was_online != -1 && (was_online != is_online || was_bt != has_bt || was_sig != sig))
+			dirty = 1;
+		was_online = is_online; was_bt = has_bt; was_sig = sig;
 	}
 
 	if (PAD_justReleased(BTN_POWEROFF) || (power_pressed_at && now - power_pressed_at >= 1000))
@@ -4652,6 +4918,14 @@ static void PWR_exitSleep(void)
 			VIB_singlePulse(VIB_sleepStrength, VIB_sleepDuration_ms);
 		}
 		PLAT_enableBacklight(1);
+		if (refresh_target_mhz > 0)
+		{
+			int target = refresh_target_mhz;
+			refresh_target_mhz = 0;
+			if (PLAT_setRefreshMhz(target) <= 0)
+				PLAT_getRefreshMhz();
+			GFX_resetFrameStats(GFX_getScreenFps());
+		}
 		SND_overrideMute(1);
 		SetVolume(GetVolume());
 	}
@@ -4680,9 +4954,9 @@ static void PWR_waitForWake(void)
 			pwr.requested_wake = 0;
 			break;
 		}
+		SDL_Delay(200);
 		if (sleepDelay > 0)
 		{
-			SDL_Delay(200);
 			if (SDL_GetTicks() - sleep_ticks >= sleepDelay)
 			{ // increased to two minutes
 				if (SDL_AtomicGet(&pwr.is_charging) ||
@@ -4698,6 +4972,10 @@ static void PWR_waitForWake(void)
 					{
 						return;
 					}
+					else if (ret == PWR_DEEPSLEEP_POWEROFF)
+					{
+						LOG_info("power off timeout expired while suspended - powering off\n");
+					}
 					else
 					{
 						LOG_warn("failed to enter deep sleep - powering off\n");
@@ -4705,6 +4983,11 @@ static void PWR_waitForWake(void)
 				}
 				if (pwr.can_poweroff)
 				{
+					// PWR_enterSleep() stopped the monitors. They handle
+					// PWR_powerOff()'s SIGTERM only after SIGCONT.
+					system("killall -CONT keymon.elf");
+					system("killall -CONT batmon.elf");
+					system("killall -CONT audiomon.elf");
 					PWR_powerOff(0);
 				}
 			}
@@ -4731,6 +5014,9 @@ void PWR_sleep(void)
 	pwr.resume_tick = SDL_GetTicks();
 }
 
+#define PWR_POWEROFF_SECS_ENV "NEXTUI_POWEROFF_SECS"
+#define PWR_SUSPEND_EXIT_POWEROFF 3
+
 int PWR_deepSleep(void)
 {
 	// Run `${BIN_PATH}/suspend` if it exists, then fall back
@@ -4738,12 +5024,23 @@ int PWR_deepSleep(void)
 	//
 	// We assume the suspend executable exits after a full
 	// suspend/resume cycle.
+	//
+	// Auto power off is the last step after screen off and suspend.
+	// Suspend-to-RAM stops our timers, so the suspend executable arms the RTC
+	// alarm for PWR_POWEROFF_SECS_ENV seconds. It exits with
+	// PWR_SUSPEND_EXIT_POWEROFF if the alarm ended the suspend.
 	char *suspend_path = BIN_PATH "/suspend";
 	if (exists(suspend_path))
 	{
 		LOG_info("suspending using platform suspend executable\n");
 
+		uint32_t poweroff_secs = pwr.can_poweroff ? CFG_getPowerOffTimeoutSecs() : 0;
+		char secs[16];
+		snprintf(secs, sizeof(secs), "%u", poweroff_secs);
+		setenv(PWR_POWEROFF_SECS_ENV, secs, 1);
+
 		int ret = system(suspend_path);
+		unsetenv(PWR_POWEROFF_SECS_ENV);
 		if (ret < 0)
 		{
 			LOG_error("failed to launch suspend executable: %d\n", errno);
@@ -4751,6 +5048,8 @@ int PWR_deepSleep(void)
 		}
 
 		LOG_info("suspend executable exited with %d\n", ret);
+		if (poweroff_secs > 0 && WIFEXITED(ret) && WEXITSTATUS(ret) == PWR_SUSPEND_EXIT_POWEROFF)
+			return PWR_DEEPSLEEP_POWEROFF;
 		return ret == 0 ? 0 : -1;
 	}
 
@@ -4832,6 +5131,8 @@ int LEDS_getCount(void)
 	return count;
 }
 
+static void LEDS_updateLedsLocked(bool indicator_only);
+
 void LEDS_setProfile(int profile)
 {
 	if(lights_initialized == 0)
@@ -4869,11 +5170,23 @@ void LEDS_setProfile(int profile)
 		default:
 			return;
 	}
-	if (profile != LIGHT_PROFILE_AMBIENT && lights == (LightSettings (*)[MAX_LIGHTS])new_lights)
-		return;
-	lights = (LightSettings (*)[MAX_LIGHTS])new_lights;
-
-	LEDS_updateLeds(indicator);
+	static uint32_t last_ambient_push_ms = 0;
+	int old_cancel = LEDS_lock();
+	if (lights == (LightSettings (*)[MAX_LIGHTS])new_lights) {
+		if (profile == LIGHT_PROFILE_AMBIENT) {
+			uint32_t now = SDL_GetTicks();
+			if (now - last_ambient_push_ms >= 66) { // ~15 Hz
+				last_ambient_push_ms = now;
+				LEDS_updateLedsLocked(indicator);
+			}
+		}
+	} else {
+		lights = (LightSettings (*)[MAX_LIGHTS])new_lights;
+		LEDS_updateLedsLocked(indicator);
+		if (profile == LIGHT_PROFILE_AMBIENT)
+			last_ambient_push_ms = SDL_GetTicks();
+	}
+	LEDS_unlock(old_cancel);
 }
 
 void LEDS_applyRules()
@@ -4921,7 +5234,7 @@ void LEDS_applyRules()
 	}
 }
 
-void LEDS_updateLeds(bool indicator_only)
+static void LEDS_updateLedsLocked(bool indicator_only)
 {
 	if(lights_initialized == 0) {
 		LOG_error("LEDS_updateLeds: lights not initialized, skipping\n");
@@ -4948,6 +5261,13 @@ void LEDS_updateLeds(bool indicator_only)
 		PLAT_setLedColor(&(*lights)[i]);		// set color
 		PLAT_setLedEffect(&(*lights)[i]);		// finally set the effect, on trimui devices this also applies the settings
 	}
+}
+
+void LEDS_updateLeds(bool indicator_only)
+{
+	int old_cancel = LEDS_lock();
+	LEDS_updateLedsLocked(indicator_only);
+	LEDS_unlock(old_cancel);
 }
 
 void LEDS_initLeds()
@@ -5090,6 +5410,7 @@ FALLBACK_IMPLEMENTATION void PLAT_initTimezones() {}
 FALLBACK_IMPLEMENTATION void PLAT_getTimezones(char timezones[MAX_TIMEZONES][MAX_TZ_LENGTH], int *tz_count) { tz_count = 0; }
 FALLBACK_IMPLEMENTATION char *PLAT_getCurrentTimezone() { return "Foo/Bar"; }
 FALLBACK_IMPLEMENTATION void PLAT_setCurrentTimezone(const char *tz) {}
+FALLBACK_IMPLEMENTATION void PLAT_syncTimezone(void) {}
 FALLBACK_IMPLEMENTATION bool PLAT_getNetworkTimeSync(void) { return true; }
 FALLBACK_IMPLEMENTATION void PLAT_setNetworkTimeSync(bool on) {}
 

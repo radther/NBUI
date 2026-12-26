@@ -3,6 +3,8 @@
 #include <stdlib.h>
 #include <msettings.h>
 #include <sys/types.h>
+#include <sys/wait.h>
+#include <errno.h>
 #include <dirent.h>
 #include <ctype.h>
 #include <unistd.h>
@@ -1404,6 +1406,27 @@ static int runFnAction(int index) {
 	queueNext(cmd);
 	return 1;
 }
+static pid_t gametime_stop_pid = -1, gametime_start_pid = -1;
+
+static pid_t spawnGametime(const char *cmd, const char *arg) {
+	pid_t pid = fork();
+	if (pid == 0) {
+		long max_fd = sysconf(_SC_OPEN_MAX);
+		if (max_fd < 0 || max_fd > 1024) max_fd = 1024;
+		for (int fd = 3; fd < (int)max_fd; fd++) close(fd);
+		execlp("gametimectl.elf", "gametimectl.elf", cmd, arg, (char*)NULL);
+		_exit(127);
+	}
+	return pid;
+}
+
+static void waitGametimePid(pid_t *slot) {
+	if (*slot > 0) {
+		while (waitpid(*slot, NULL, 0) < 0 && errno == EINTR) {}
+		*slot = -1;
+	}
+}
+
 static void openRom(char* path, char* last) {
 	LOG_info("openRom(%s,%s)\n", path, last);
 	unlink(RETURN_VIEW_PATH);
@@ -1460,12 +1483,11 @@ static void openRom(char* path, char* last) {
 	// so we need to save the path before we call that
 	addRecent(recent_path, recent_alias); // yiiikes
 	saveLast(last==NULL ? sd_path : last);
-	char act[256];
-	sprintf(act, "gametimectl.elf start '%s'", escapeSingleQuotes(sd_path));
-	system(act);
+	waitGametimePid(&gametime_stop_pid);
+	waitGametimePid(&gametime_start_pid);
+	gametime_start_pid = spawnGametime("start", sd_path);
 	char cmd[256];
-	// dont escape sd_path again because it was already escaped for gametimectl and function modifies input str aswell
-	sprintf(cmd, "'%s' '%s'", escapeSingleQuotes(emu_path), sd_path);
+	sprintf(cmd, "'%s' '%s'", escapeSingleQuotes(emu_path), escapeSingleQuotes(sd_path));
 	queueNext(cmd);
 }
 
@@ -3706,8 +3728,10 @@ void cleanupImageLoaderPool() {
 	}
 	Neo_cart_loader_quit();
 
+#if !defined(USE_GLES)
 	// Small delay to ensure llvmpipe/OpenGL threads have completed any pending operations
 	SDL_Delay(10);
+#endif
 
 	// Acquire and release each mutex before destroying to ensure no thread is in a critical section
 	// This creates a memory barrier and ensures proper synchronization
@@ -3901,7 +3925,7 @@ int main (int argc, char *argv[]) {
 	}
 
 	// make sure we have no running games logged as active anymore (we might be launching back into the UI here)
-	system("gametimectl.elf stop_all");
+	gametime_stop_pid = spawnGametime("stop_all", NULL);
 
 	GFX_setVsync(VSYNC_STRICT);
 	PWR_setCPUSpeed(CPU_SPEED_AUTO);
@@ -3988,6 +4012,9 @@ int main (int argc, char *argv[]) {
 		if (currentScreen != SCREEN_GAMELIST) Neo_cart_overlay_hide();
 
 		int total = top->entries->count;
+
+		if (gametime_stop_pid > 0 && waitpid(gametime_stop_pid, NULL, WNOHANG) > 0)
+			gametime_stop_pid = -1;
 
 		PWR_update(&dirty, &show_setting, NULL, NULL);
 
@@ -4934,4 +4961,6 @@ int main (int argc, char *argv[]) {
 	if (thumbbmp) SDL_FreeSurface(thumbbmp);
 
 	QuitSettings();
+	waitGametimePid(&gametime_stop_pid);
+	waitGametimePid(&gametime_start_pid);
 }

@@ -92,8 +92,8 @@ typedef struct {
     int cpu_speed;
     double cpu_usage;
     int cpu_temp;
-	int gpu_speed;
-	double gpu_usage;
+    int gpu_speed; // MHz, 0 if unavailable
+    double gpu_usage; // percent, -1 if unavailable
     int gpu_temp;
     double jitter;
     int frame_drops;
@@ -247,7 +247,10 @@ enum {
 };
 
 typedef struct GFX_Renderer {
-	void* src;
+	void* src; // NULL when the frame only exists in the GL source texture
+	int src_dirty; // src changed since the GL renderer last uploaded it; set by the frontend, cleared by PLAT_GL_Swap
+	int src_565_p; // pitch in bytes when src is RGB565, 0 when it is tightly packed RGBA8888
+	int src_xrgb; // 1 when src is tightly packed little-endian XRGB8888 for GL texture swizzle
 	void* dst;
 	void* blit;
 	double aspect; // 0 for integer, -1 for fullscreen, otherwise aspect ratio, used for SDL2 accelerated scaling
@@ -356,6 +359,8 @@ void GFX_flip(SDL_Surface* screen);
 void PLAT_flipHidden();
 void GFX_flip_fixed_rate(SDL_Surface* screen, double target_fps); // if target_fps is 0, then use the native screen FPS
 #define GFX_supportsOverscan PLAT_supportsOverscan // (void)
+#define GFX_supportsFastRGB565Upload PLAT_supportsFastRGB565Upload // (void)
+#define GFX_supportsXRGBSwizzle PLAT_supportsXRGBSwizzle // (void)
 void GFX_sync(void); // call this to maintain 60fps when not calling GFX_flip() this frame
 void GFX_delay(void); // gfx_sync() is only for everywhere where there is no audio buffer to rely on for delaying, stupid so doing gfx_delay() for like waiting for input loop in binding menu. Need to remove gfx_sync() everwhere eventually
 void GFX_quit(void);
@@ -465,7 +470,7 @@ int GFX_blitButtonGroup(char** hints, int primary, SDL_Surface* dst, int align_r
 void GFX_assetRect(int asset, SDL_Rect* dst_rect);
 void GFX_sizeText(TTF_Font* font, const char* str, int leading, int* w, int* h);
 void GFX_blitText(TTF_Font* font, const char* str, int leading, SDL_Color color, SDL_Surface* dst, SDL_Rect* dst_rect);
-void GFX_setAmbientColor(const void *data, unsigned width, unsigned height, size_t pitch,int mode);
+void GFX_setAmbientColor(const void *data, unsigned width, unsigned height, size_t pitch, int is_rgb565, int mode);
 
 void GFX_ApplyRoundedCorners(SDL_Surface* surface, SDL_Rect* rect, int radius);
 void GFX_ApplyRoundedCorners16(SDL_Surface* surface, SDL_Rect* rect, int radius);
@@ -483,6 +488,7 @@ typedef struct SND_Frame {
 typedef struct {
 	SND_Frame* frames;
 	int frame_count;
+	int input_used;
 } ResampledFrames;
 
 void SND_init(double sample_rate, double frame_rate);
@@ -521,8 +527,7 @@ void PLAT_initLid(void);
 int PLAT_lidChanged(int* state);
 void PLAT_getCPUTemp();
 void PLAT_getCPUSpeed();
-void PLAT_getGPUUsage();
-void PLAT_getGPUSpeed();
+void PLAT_getGPUStats(void);
 void PLAT_getGPUTemp();
 ///////////////////////////////
 
@@ -598,6 +603,7 @@ void VIB_triplePulse(int strength, int duration_ms, int gap_ms);
 
 typedef void (*PWR_callback_t)();
 void PWR_init(void);
+void PWR_initWithOptions(int update_secs, int poll_network);
 void PWR_quit(void);
 
 int PWR_ignoreSettingInput(int btn, int show_setting);
@@ -609,6 +615,9 @@ void PWR_powerOff(int reboot);
 int PWR_isPoweringOff(void);
 
 void PWR_sleep(void);
+// Returns 0 after a normal resume, -1 if the suspend failed, and
+// PWR_DEEPSLEEP_POWEROFF if the power off timeout expired during the suspend.
+#define PWR_DEEPSLEEP_POWEROFF 1
 int PWR_deepSleep(void);
 
 void PWR_requestSleep(void);
@@ -709,6 +718,20 @@ void PLAT_clearVideo(SDL_Surface* screen);
 void PLAT_clearAll(void);
 void PLAT_clearAllNoPresent(void);
 void PLAT_setVsync(int vsync);
+
+typedef struct {
+	int available;
+	int min_mhz;
+	int max_mhz;
+	int default_mhz;
+} GFX_RefreshCaps;
+
+int PLAT_getRefreshCaps(GFX_RefreshCaps *caps);
+int PLAT_getRefreshMhz(void);
+int PLAT_setRefreshMhz(int rate_mhz);
+void PLAT_onRefreshChanged(double fps);
+double GFX_getScreenFps(void);
+void GFX_resetFrameStats(double expected_fps);
 SDL_Surface* PLAT_resizeVideo(int w, int h, int pitch);
 void PLAT_setSharpness(int sharpness);
 void PLAT_setEffectColor(int color);
@@ -805,6 +828,8 @@ void PLAT_initShaders();
 void PLAT_initNotificationTexture(void);
 ShaderParam* PLAT_getShaderPragmas(int i);
 int PLAT_supportsOverscan(void);
+int PLAT_supportsFastRGB565Upload(void);
+int PLAT_supportsXRGBSwizzle(void);
 
 #define PWR_LOW_CHARGE 10
 void PLAT_getBatteryStatus(int* is_charging, int* charge); // 0,1 and 0,10,20,40,60,80,100
@@ -883,6 +908,7 @@ void PLAT_initTimezones();
 void PLAT_getTimezones(char timezones[MAX_TIMEZONES][MAX_TZ_LENGTH], int *tz_count);
 char *PLAT_getCurrentTimezone();
 void PLAT_setCurrentTimezone(const char*);
+void PLAT_syncTimezone(void);
 bool PLAT_getNetworkTimeSync(void);
 void PLAT_setNetworkTimeSync(bool on);
 

@@ -21,7 +21,7 @@ SDL?=SDL
 
 TARGET = scraperui
 INCDIR = -I. -I../common/ -I../scraper/ -I../../$(PLATFORM)/platform/
-SOURCE = $(TARGET).c ../common/api.c ../common/config.c ../common/neo.c ../common/feedback_audio.c ../common/utils.c ../common/scaler.c ../../$(PLATFORM)/platform/platform.c
+SOURCE = $(TARGET).c ../common/api.c ../common/cubic_resampler.c ../common/config.c ../common/neo.c ../common/feedback_audio.c ../common/utils.c ../common/scaler.c ../../$(PLATFORM)/platform/platform.c
 
 PYTHON ?= python3
 

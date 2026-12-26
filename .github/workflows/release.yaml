@@ -22,6 +22,9 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Check display calibration profiles and parser
+        run: python3 .github/scripts/test-displaycal.py
+
       - name: Generate Release Name
         id: release-name
         run: |

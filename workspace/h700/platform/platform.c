@@ -31,6 +31,14 @@
 int panel_w = 640;
 int panel_h = 480;
 double panel_fps = 60.0;
+static int panel_fps_overridden = 0;
+
+void PLAT_onRefreshChanged(double fps) {
+	if (fps > 0.0) {
+		panel_fps = fps;
+		panel_fps_overridden = 1;
+	}
+}
 int needs_portrait_sdl = 0;
 int dev_has_lstick = 0;
 int dev_has_rstick = 0;
@@ -213,11 +221,13 @@ static void detect_device(void) {
 		{ "rgcubexx",   59.593 },  // DTB-derived
 		{ "rgsp",       59.5691 }, // Measured
 	};
-	panel_fps = 60.0;
-	for (size_t i = 0; i < sizeof(panel_rates) / sizeof(panel_rates[0]); i++) {
-		if (exactMatch(panel_rates[i].model, device)) {
-			panel_fps = panel_rates[i].fps;
-			break;
+	if (!panel_fps_overridden) {
+		panel_fps = 60.0;
+		for (size_t i = 0; i < sizeof(panel_rates) / sizeof(panel_rates[0]); i++) {
+			if (exactMatch(panel_rates[i].model, device)) {
+				panel_fps = panel_rates[i].fps;
+				break;
+			}
 		}
 	}
 
@@ -587,31 +597,37 @@ void PLAT_getGPUTemp() {
 	perf.gpu_temp = getInt("/sys/devices/virtual/thermal/thermal_zone1/temp")/1000;
 }
 
-void PLAT_getGPUSpeed() {
-	static char* path = NULL;
-	static int resolved = 0;
+void PLAT_getGPUStats(void) {
+	perf.gpu_speed = 0;
+	perf.gpu_usage = -1;
 
-	if (!resolved) {
-		static char* candidates[] = {
-			"/sys/class/devfreq/gpu/cur_freq",
-			"/sys/devices/platform/gpu/devfreq/gpu/cur_freq",
-			"/sys/devices/platform/soc@03000000/1800000.gpu/devfreq/1800000.gpu/cur_freq",
-			"/sys/devices/platform/soc/1800000.gpu/devfreq/1800000.gpu/cur_freq",
-			"/sys/kernel/debug/clk/gpu0/clk_rate",
-			"/sys/kernel/debug/clk/pll_gpu/clk_rate",
-			NULL,
-		};
-		for (int i = 0; candidates[i]; i++) {
-			if (access(candidates[i], R_OK) == 0) {
-				path = candidates[i];
-				break;
-			}
+	FILE *dump = fopen("/sys/kernel/debug/sunxi_gpu/dump", "r");
+	if (dump) {
+		char line[128];
+		while (fgets(line, sizeof(line), dump)) {
+			int value, end = 0;
+			if (sscanf(line, "Frequency:%dMHz%n", &value, &end) == 1 && end && value > 0)
+				perf.gpu_speed = value;
+			else if (sscanf(line, "Utilisation from last show:%d%%%n", &value, &end) == 1 &&
+				end && value >= 0 && value <= 100)
+				perf.gpu_usage = value;
 		}
-		resolved = 1;
+		fclose(dump);
 	}
 
-	int speed = path ? getInt(path) : 0;
-	perf.gpu_speed = speed > 0 ? speed / 1000000 : 648; // MHz
+	// The vendor dump reports the requested rate. Prefer the core clock when available.
+	static char* const clock_paths[] = {
+		"/sys/kernel/debug/clk/gpu0/clk_rate",
+		"/sys/class/devfreq/1800000.gpu/cur_freq",
+		"/sys/class/devfreq/gpu/cur_freq",
+	};
+	for (size_t i = 0; i < sizeof(clock_paths) / sizeof(clock_paths[0]); i++) {
+		int mhz = getInt(clock_paths[i]) / 1000000;
+		if (mhz > 0) {
+			perf.gpu_speed = mhz;
+			break;
+		}
+	}
 }
 
 static struct WIFI_connection connection = {

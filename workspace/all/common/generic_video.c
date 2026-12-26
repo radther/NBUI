@@ -23,6 +23,7 @@
 #include <stdint.h>
 #include <math.h>
 #include <unistd.h>
+#include <sys/stat.h>
 #if defined(__linux__)
 #include <fcntl.h>
 #include <linux/fb.h>
@@ -41,6 +42,9 @@
 
 static int reloadShaderTextures = 1;
 static int shaderResetRequested = 0;
+// leading user shader passes whose FBO output still matches the source texture
+static int valid_passes = 0;
+static int shader_uniforms_dirty = 1;
 
 static int ensure_spring_textures(void);
 static void destroy_spring_textures(void);
@@ -76,9 +80,14 @@ typedef struct ShaderProgram {
 	GLint u_Texture;
 	GLint u_OrigTexture;
 	GLint u_texelSize;
+	GLint u_MVPMatrix;
+	GLint a_VertexCoord;
+	GLint a_TexCoord;
 	
 	ShaderParam *pragmas;  // Dynamic array of parsed pragma parameters
 	int num_pragmas;       // Count of valid pragma parameters
+	int can_direct_fbo0;   // Safe to draw directly to FBO 0 (no gl_FragCoord/dFdy/gl_FrontFacing)
+	int can_flip_vertex;   // Safe to flip VertexCoord.y when shader omits MVPMatrix (only sets gl_Position)
 } ShaderProgram;
 
 ShaderProgram s_shader_default = {0};
@@ -90,6 +99,7 @@ typedef struct ShaderPass {
 	int filter;
 	int alpha;
 	GLuint target_texture;
+	GLuint fbo;
 	int target_updated;
 	int scale;
 	int srctype;
@@ -105,10 +115,11 @@ ShaderPass shaders[MAXSHADERS];
 
 // memcpy these in initShaders()
 const ShaderProgram blank_shader_program = {
-	.shader_p = 0, .filename = "stock.glsl"
+	.shader_p = 0, .filename = "stock.glsl",
+	.u_MVPMatrix = -1, .a_VertexCoord = -1, .a_TexCoord = -1
 };
 const ShaderPass blank_shader_pass = { .program = NULL,
-	.alpha = 0, .target_texture = 0, .target_updated = 1
+	.alpha = 0, .target_texture = 0, .fbo = 0, .target_updated = 1
 };
 
 ShaderPass s_pass_finalscale = { .program = &s_shader_default,
@@ -168,7 +179,8 @@ static GLuint offscreen_render_fbo = 0;
 
 #define OVERLAYS_FOLDER SDCARD_PATH "/Overlays"
 
-static char* overlay_path = NULL;
+static char* pending_overlay_path;
+static void stopFramePrep(void);
 
 // Notification overlay state for RA achievements
 typedef struct {
@@ -178,7 +190,6 @@ typedef struct {
     int dirty;
     GLuint tex;
     int tex_w, tex_h;
-    int clear_frames;  // Frames to clear framebuffer after notification ends
 } NotificationOverlay;
 
 static NotificationOverlay notif = {0};
@@ -193,7 +204,6 @@ void PLAT_setNotificationSurface(SDL_Surface* surface, int x, int y) {
 void PLAT_clearNotificationSurface(void) {
     notif.surface = NULL;
     notif.dirty = 0;  // Nothing to update since surface is NULL
-    notif.clear_frames = 3;  // Clear for 3 frames (triple buffering safety)
 }
 
 
@@ -235,71 +245,90 @@ int extractPragmaParameters(const char *shaderSource, ShaderParam *params, int m
     return paramCount; // number of parameters found
 }
 
-GLuint link_program(GLuint vertex_shader, GLuint fragment_shader, const char* cache_key) {
-    char cache_path[512];
-    snprintf(cache_path, sizeof(cache_path), SDCARD_PATH "/.shadercache/%s.bin", cache_key);
+#define SHADER_CACHE_DIR USERDATA_PATH "/.shadercache"
 
-    GLuint program = glCreateProgram();
-    GLint success;
+static uint32_t fnv1a_update(uint32_t hash, const char *s) {
+    if (!s) return hash;
+    for (const unsigned char *c = (const unsigned char *)s; *c; c++)
+        hash = (hash ^ *c) * 16777619u;
+    return (hash ^ 0xffu) * 16777619u;
+}
 
-    // Try to load cached binary first
+static GLuint load_cached_program(const char* cache_path, const char* cache_key) {
     FILE *f = fopen(cache_path, "rb");
-    if (f) {
-        GLint binaryFormat;
-        fread(&binaryFormat, sizeof(GLint), 1, f);
-        fseek(f, 0, SEEK_END);
-        size_t length = ftell(f) - sizeof(GLint);
-        fseek(f, sizeof(GLint), SEEK_SET);
-        void *binary = malloc(length);
-        fread(binary, 1, length, f);
-        fclose(f);
+    if (!f) return 0;
 
-        glProgramBinary(program, binaryFormat, binary, length);
-        free(binary);
-
-        glGetProgramiv(program, GL_LINK_STATUS, &success);
-        if (success) {
-            LOG_info("Loaded shader program from cache: %s\n", cache_key);
-            return program;
-        } else {
-            LOG_info("Cache load failed, falling back to compile.\n");
-            glDeleteProgram(program);
-            program = glCreateProgram();
-        }
+    GLenum fmt = 0;
+    long end = (fread(&fmt, sizeof(fmt), 1, f) == 1 && fseek(f, 0, SEEK_END) == 0) ? ftell(f) : -1;
+    size_t len = (end > (long)sizeof(fmt)) ? (size_t)end - sizeof(fmt) : 0;
+    void *bin = (len > 0 && fseek(f, (long)sizeof(fmt), SEEK_SET) == 0) ? malloc(len) : NULL;
+    int ok = bin && fread(bin, 1, len, f) == len;
+    fclose(f);
+    if (!ok) {
+        free(bin);
+        return 0;
     }
 
-    // Compile and link if cache failed
+    GLuint program = glCreateProgram();
+    glProgramBinary(program, fmt, bin, (GLsizei)len);
+    free(bin);
+
+    GLint success = 0;
+    glGetProgramiv(program, GL_LINK_STATUS, &success);
+    if (success) {
+        LOG_info("Loaded shader program from cache: %s\n", cache_key);
+        return program;
+    }
+    LOG_info("Cache load failed, falling back to compile.\n");
+    glDeleteProgram(program);
+    return 0;
+}
+
+static GLuint link_program(GLuint vertex_shader, GLuint fragment_shader, const char* cache_path, const char* cache_key) {
+    GLuint program = glCreateProgram();
+    GLint success = 0;
+
     glAttachShader(program, vertex_shader);
     glAttachShader(program, fragment_shader);
     glProgramParameteri(program, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE);
     glLinkProgram(program);
     glGetProgramiv(program, GL_LINK_STATUS, &success);
-
     if (!success) {
-        GLint logLength;
+        GLint logLength = 0;
         glGetProgramiv(program, GL_INFO_LOG_LENGTH, &logLength);
-        char* log = (char*)malloc(logLength);
-        glGetProgramInfoLog(program, logLength, &logLength, log);
-        LOG_error("Program link error: %s\n", log);
-        free(log);
+        char* log = logLength > 0 ? (char*)malloc(logLength) : NULL;
+        if (log) {
+            glGetProgramInfoLog(program, logLength, &logLength, log);
+            LOG_error("Program link error: %s\n", log);
+            free(log);
+        }
         return program;
     }
 
-    GLint binaryLength;
-    GLenum binaryFormat;
-    glGetProgramiv(program, GL_PROGRAM_BINARY_LENGTH, &binaryLength);
-    void* binary = malloc(binaryLength);
-    glGetProgramBinary(program, binaryLength, NULL, &binaryFormat, binary);
-
-    mkdir(SDCARD_PATH "/.shadercache", 0755);
-    f = fopen(cache_path, "wb");
-    if (f) {
-        fwrite(&binaryFormat, sizeof(GLenum), 1, f);
-        fwrite(binary, 1, binaryLength, f);
-        fclose(f);
-        LOG_info("Saved shader program to cache: %s\n", cache_key);
+    GLint binLen = 0;
+    glGetProgramiv(program, GL_PROGRAM_BINARY_LENGTH, &binLen);
+    void* bin = binLen > 0 ? malloc((size_t)binLen) : NULL;
+    if (bin) {
+        GLenum fmt = 0;
+        GLsizei actual = 0;
+        glGetProgramBinary(program, binLen, &actual, &fmt, bin);
+        if (actual > 0) {
+            mkdir(SHADER_CACHE_DIR, 0755);
+            char tmp_path[528];
+            snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", cache_path);
+            FILE *f = fopen(tmp_path, "wb");
+            if (f) {
+                int wrote = fwrite(&fmt, sizeof(fmt), 1, f) == 1 && fwrite(bin, 1, (size_t)actual, f) == (size_t)actual;
+                if (fclose(f) == 0 && wrote) {
+                    rename(tmp_path, cache_path);
+                    LOG_info("Saved shader program to cache: %s\n", cache_key);
+                } else {
+                    unlink(tmp_path);
+                }
+            }
+        }
+        free(bin);
     }
-    free(binary);
 
     LOG_info("Program linked and cached\n");
     return program;
@@ -331,8 +360,8 @@ char* load_shader_source(const char* filename) {
     return source;
 }
 
-GLuint load_shader_from_file(GLenum type, const char* filepath) {
-    char* source = load_shader_source(filepath);
+static GLuint compile_shader_from_source(GLenum type, const char* raw_source, const char* filepath) {
+    char* source = strdup(raw_source);
     if (!source) return 0;
 
     LOG_info("load shader from file %s\n", filepath);
@@ -493,8 +522,10 @@ GLuint load_shader_from_file(GLenum type, const char* filepath) {
 
 #define MAX_SHADER_PRAGMAS 32
 void loadShaderPragmas(ShaderProgram *shader, const char *shaderSource) {
+	free(shader->pragmas);
 	shader->pragmas = calloc(MAX_SHADER_PRAGMAS, sizeof(ShaderParam));
 	if (!shader->pragmas) {
+		shader->num_pragmas = 0;
 		fprintf(stderr, "Out of memory allocating pragmas for %s\n", shader->filename);
 		return;
 	}
@@ -502,25 +533,61 @@ void loadShaderPragmas(ShaderProgram *shader, const char *shaderSource) {
 }
 
 ShaderParam* PLAT_getShaderPragmas(int i) {
+    // callers change parameter values through this pointer
+    valid_passes = 0;
+    shader_uniforms_dirty = 1;
     return shaders[i].program->pragmas;
+}
+
+static int count_substr(const char *haystack, const char *needle) {
+	int count = 0;
+	size_t len = strlen(needle);
+	for (const char *p = haystack; (p = strstr(p, needle)) != NULL; p += len)
+		count++;
+	return count;
 }
 
 void init_shader_program(ShaderProgram * shader, const char * path, const char * filename) {
 	char filepath[512];
 	snprintf(filepath, sizeof(filepath), "%s/%s", path, filename);
 
-	const char *shaderSource  = load_shader_source(filepath);
-	loadShaderPragmas(shader,shaderSource);
+	char *source = load_shader_source(filepath);
+	if (!source) return;
+	// Shaders reading gl_FragCoord, dFdy, or gl_FrontFacing depend on offscreen FBO orientation/origin.
+	shader->can_direct_fbo0 =
+		strstr(source, "gl_FragCoord") == NULL &&
+		strstr(source, "dFdy") == NULL &&
+		strstr(source, "gl_FrontFacing") == NULL;
+	// Without MVPMatrix, only flip VertexCoord.y when VertexCoord is exclusively used for gl_Position.
+	shader->can_flip_vertex =
+		shader->can_direct_fbo0 &&
+		count_substr(source, "VertexCoord") == 2 &&
+		(strstr(source, "gl_Position = VertexCoord;") != NULL ||
+		 strstr(source, "gl_Position = vec4(VertexCoord,") != NULL);
+	loadShaderPragmas(shader, source);
+	uint32_t hash = 2166136261u;
+	hash = fnv1a_update(hash, source);
+	hash = fnv1a_update(hash, (const char *)glGetString(GL_VENDOR));
+	hash = fnv1a_update(hash, (const char *)glGetString(GL_RENDERER));
+	hash = fnv1a_update(hash, (const char *)glGetString(GL_VERSION));
 
-	GLuint vertex_shader1 = load_shader_from_file(GL_VERTEX_SHADER, filepath);
-	GLuint fragment_shader1 = load_shader_from_file(GL_FRAGMENT_SHADER, filepath);
-
-	// Link the shader program
 	if (shader->shader_p != 0) {
 		LOG_info("Deleting previous shader %i\n",shader->shader_p);
 		glDeleteProgram(shader->shader_p);
+		shader->shader_p = 0;
 	}
-	shader->shader_p = link_program(vertex_shader1, fragment_shader1, filename);
+	char cache_key[320], cache_path[512];
+	snprintf(cache_key, sizeof(cache_key), "%s.%08x", filename, hash);
+	snprintf(cache_path, sizeof(cache_path), SHADER_CACHE_DIR "/%s.bin", cache_key);
+	shader->shader_p = load_cached_program(cache_path, cache_key);
+	if (shader->shader_p == 0) {
+		GLuint vertex_shader1 = compile_shader_from_source(GL_VERTEX_SHADER, source, filepath);
+		GLuint fragment_shader1 = compile_shader_from_source(GL_FRAGMENT_SHADER, source, filepath);
+		shader->shader_p = link_program(vertex_shader1, fragment_shader1, cache_path, cache_key);
+		if (vertex_shader1) glDeleteShader(vertex_shader1);
+		if (fragment_shader1) glDeleteShader(fragment_shader1);
+	}
+	free(source);
 
 
 	if (shader->shader_p == 0) {
@@ -547,6 +614,9 @@ void init_shader_program(ShaderProgram * shader, const char * path, const char *
 		shader->u_Texture = glGetUniformLocation(shader->shader_p, "Texture");
 		shader->u_OrigTexture = glGetUniformLocation(shader->shader_p, "OrigTexture");
 		shader->u_texelSize = glGetUniformLocation(shader->shader_p, "texelSize");
+		shader->u_MVPMatrix = glGetUniformLocation(shader->shader_p, "MVPMatrix");
+		shader->a_VertexCoord = glGetAttribLocation(shader->shader_p, "VertexCoord");
+		shader->a_TexCoord = glGetAttribLocation(shader->shader_p, "TexCoord");
 		for (int i = 0; i < shader->num_pragmas; ++i) {
 			shader->pragmas[i].uniformLocation = glGetUniformLocation(shader->shader_p, shader->pragmas[i].name);
 			shader->pragmas[i].value = shader->pragmas[i].def;
@@ -560,13 +630,59 @@ void init_shader_program(ShaderProgram * shader, const char * path, const char *
 		}
 
 	}
+	if (shader->filename && shader->filename != blank_shader_program.filename)
+		free(shader->filename);
 	shader->filename = strdup(filename);
 
+}
+
+#ifndef GL_TEXTURE_SWIZZLE_R
+#define GL_TEXTURE_SWIZZLE_R 0x8E42
+#define GL_TEXTURE_SWIZZLE_G 0x8E43
+#define GL_TEXTURE_SWIZZLE_B 0x8E44
+#define GL_TEXTURE_SWIZZLE_A 0x8E45
+#endif
+#ifndef GL_RED
+#define GL_RED 0x1903
+#define GL_GREEN 0x1904
+#define GL_BLUE 0x1905
+#endif
+
+static int gl_fast_rgb565_upload = 1;
+static int gl_supports_xrgb_swizzle = 0;
+
+int PLAT_supportsFastRGB565Upload(void) {
+	return gl_fast_rgb565_upload;
+}
+
+int PLAT_supportsXRGBSwizzle(void) {
+	return gl_supports_xrgb_swizzle;
 }
 
 void PLAT_initShaders() {
 	SDL_GL_MakeCurrent(vid.window, vid.gl_context);
 	glViewport(0, 0, device_width, device_height);
+
+	// PowerVR GE8300 (tg5040) runs a slow CPU unpack/twiddle path on GL_RGB +
+	// GL_UNSIGNED_SHORT_5_6_5 (~1.55 ms @ 1800 MHz vs ~0.56 ms for GL_RGBA),
+	// whereas Mali-G31 (h700) uploads native RGB565 ~2x faster than RGBA.
+	const char *gl_renderer = (const char *)glGetString(GL_RENDERER);
+	gl_fast_rgb565_upload = !(gl_renderer && strstr(gl_renderer, "PowerVR"));
+
+	// Probe GLES 3.0 / GL 3.3 texture swizzle support for zero-copy XRGB8888 uploads.
+	{
+		GLuint probe_tex = 0;
+		glGenTextures(1, &probe_tex);
+		glBindTexture(GL_TEXTURE_2D, probe_tex);
+		while (glGetError() != GL_NO_ERROR) {}
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_R, GL_BLUE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_G, GL_GREEN);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_B, GL_RED);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_A, GL_ONE);
+		gl_supports_xrgb_swizzle = (glGetError() == GL_NO_ERROR);
+		glBindTexture(GL_TEXTURE_2D, 0);
+		glDeleteTextures(1, &probe_tex);
+	}
 
 	// Init user shaders
 	for (int i = 0; i < MAXSHADERS; i++) {
@@ -618,6 +734,7 @@ static void sdl_log_stdout(
 void PLAT_resetShaders() {
 	reloadShaderTextures = 1;
 	shaderResetRequested = 1;
+	shader_uniforms_dirty = 1;
 }
 
 static SDL_Surface* loadStartupFrame(int w, int h, int* out_is_launch) {
@@ -866,6 +983,7 @@ void PLAT_updateShader(int i, const char *filename, int *scale, int *filter, int
 		reloadShaderTextures = 1;
     }
 	shader_pass->target_updated = 1;
+	shader_uniforms_dirty = 1;
 
 }
 
@@ -874,18 +992,20 @@ void PLAT_setShaders(int nr) {
 	LOG_info("set nr of shaders to %i\n",nr);
 	nrofshaders = nr;
 	reloadShaderTextures = 1;
+	shader_uniforms_dirty = 1;
 }
 
 static void clearVideo(void) {
+	SDL_SetRenderTarget(vid.renderer, NULL);
+	SDL_SetRenderDrawColor(vid.renderer, 0, 0, 0, 255);
 	for (int i=0; i<3; i++) {
 		SDL_RenderClear(vid.renderer);
-		SDL_FillRect(vid.screen, NULL, vid.clear_color);
-		SDL_RenderCopy(vid.renderer, vid.stream_layer1, NULL, NULL);
 		SDL_RenderPresent(vid.renderer);
 	}
 }
 
 static void quitVideoInternal(int preserve) {
+	stopFramePrep();
 	launch_reveal_release();
 	if (!preserve) clearVideo();
 
@@ -921,10 +1041,8 @@ static void quitVideoInternal(int preserve) {
 
 	// Cleanup and shutdown
 	SDL_DestroyWindow(vid.window);
-	if (overlay_path) free(overlay_path);
 
 	SDL_QuitSubSystem(SDL_INIT_VIDEO);
-	if (!preserve) system("cat /dev/zero > /dev/fb0 2>/dev/null");
 }
 
 void PLAT_quitVideo(void) {
@@ -1062,6 +1180,16 @@ static void rgb565_to_rgb888(uint32_t rgb565, uint8_t *r, uint8_t *g, uint8_t *b
 static char* effect_path;
 static int effectUpdated = 0;
 static pthread_mutex_t video_prep_mutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t video_prep_cond = PTHREAD_COND_INITIALIZER;
+static int video_prep_requested = 0;
+static int video_prep_stop;
+
+static void wakeFramePrep(void) {
+	pthread_mutex_lock(&video_prep_mutex);
+	video_prep_requested = 1;
+	pthread_cond_signal(&video_prep_cond);
+	pthread_mutex_unlock(&video_prep_mutex);
+}
 
 static void updateEffect(void) {
 	// Read effect state with mutex protection
@@ -1165,32 +1293,20 @@ void PLAT_setOverlay(const char* filename, const char* tag) {
         SDL_DestroyTexture(vid.overlay);
         vid.overlay = NULL;
     }
-	if (overlay_path) {
-		free(overlay_path);
-		overlay_path = NULL;
+	char *path = NULL;
+	if (filename && *filename && strcmp(filename, "None")) {
+		size_t len = strlen(OVERLAYS_FOLDER) + strlen(tag) + strlen(filename) + 3;
+		path = malloc(len);
+		if (!path) return;
+		snprintf(path, len, "%s/%s/%s", OVERLAYS_FOLDER, tag, filename);
 	}
-
 	pthread_mutex_lock(&video_prep_mutex);
-	overlayUpdated=1;
+	free(pending_overlay_path);
+	pending_overlay_path = path;
+	overlayUpdated = 1;
+	video_prep_requested = 1;
+	pthread_cond_signal(&video_prep_cond);
 	pthread_mutex_unlock(&video_prep_mutex);
-
-    if (!filename || strcmp(filename, "") == 0 || strcmp(filename, "None") == 0) {
-		overlay_path = strdup("");
-        LOG_info("Skipping overlay update.\n");
-        return;
-    }
-
-    size_t path_len = strlen(OVERLAYS_FOLDER) + strlen(tag) + strlen(filename) + 4; // +3 for slashes and null-terminator
-    overlay_path = malloc(path_len);
-
-    if (!overlay_path) {
-        perror("malloc failed");
-        return;
-    }
-
-    snprintf(overlay_path, path_len, "%s/%s/%s", OVERLAYS_FOLDER, tag, filename);
-    LOG_info("Overlay path set to: %s\n", overlay_path);
-
 }
 
 
@@ -2261,11 +2377,13 @@ void PLAT_setEffect(int next_type) {
 	pthread_mutex_lock(&video_prep_mutex);
 	effect.next_type = next_type;
 	pthread_mutex_unlock(&video_prep_mutex);
+	wakeFramePrep();
 }
 void PLAT_setEffectColor(int next_color) {
 	pthread_mutex_lock(&video_prep_mutex);
 	effect.next_color = next_color;
 	pthread_mutex_unlock(&video_prep_mutex);
+	wakeFramePrep();
 }
 void PLAT_vsync(int remaining) {
 	if (remaining>0) SDL_Delay(remaining);
@@ -2275,8 +2393,10 @@ void PLAT_vsync(int remaining) {
 scaler_t PLAT_getScaler(GFX_Renderer* renderer) {
 	// LOG_info("getScaler for scale: %i\n", renderer->scale);
 	pthread_mutex_lock(&video_prep_mutex);
+	int changed = effect.next_scale != renderer->scale;
 	effect.next_scale = renderer->scale;
 	pthread_mutex_unlock(&video_prep_mutex);
+	if (changed) wakeFramePrep();
 	return scale1x1_c16;
 }
 
@@ -2323,7 +2443,6 @@ void setRectToAspectRatio(SDL_Rect* dst_rect) {
 
 void PLAT_blitRenderer(GFX_Renderer* renderer) {
 	vid.blit = renderer;
-	if (!launch_reveal_pending) SDL_RenderClear(vid.renderer);
 	resizeVideo(vid.blit->true_w,vid.blit->true_h,vid.blit->src_p);
 }
 
@@ -2350,7 +2469,7 @@ void PLAT_flipHidden() {
 void PLAT_flip(SDL_Surface* IGNORED, int ignored) {
 	// dont think we need this here tbh
 	// SDL_RenderClear(vid.renderer);
-	if (!vid.blit) {
+	if (!vid.blit || !vid.blit->src) {
         resizeVideo(device_width, device_height, FIXED_PITCH); // !!!???
         SDL_UpdateTexture(vid.stream_layer1, NULL, vid.screen->pixels, vid.screen->pitch);
 		if (launch_reveal_pending && !launch_reveal_playing) {
@@ -2383,7 +2502,17 @@ void PLAT_flip(SDL_Surface* IGNORED, int ignored) {
         return;
     }
 
-    SDL_UpdateTexture(vid.stream_layer1, NULL, vid.blit->src, vid.blit->src_p);
+    if (vid.blit->src_565_p) {
+        void *pixels;
+        int pitch;
+        if (SDL_LockTexture(vid.stream_layer1, NULL, &pixels, &pitch) < 0) return;
+        int result = SDL_ConvertPixels(vid.width, vid.height, SDL_PIXELFORMAT_RGB565,
+                vid.blit->src, vid.blit->src_565_p, SDL_PIXELFORMAT_ARGB8888, pixels, pitch);
+        SDL_UnlockTexture(vid.stream_layer1);
+        if (result < 0) return;
+    } else {
+        SDL_UpdateTexture(vid.stream_layer1, NULL, vid.blit->src, vid.blit->src_p);
+    }
 
     SDL_Texture* target = vid.stream_layer1;
     int x = vid.blit->src_x;
@@ -2407,6 +2536,7 @@ void PLAT_flip(SDL_Surface* IGNORED, int ignored) {
 
     setRectToAspectRatio(dst_rect);
 
+    if (!launch_reveal_pending) SDL_RenderClear(vid.renderer);
     SDL_RenderCopy(vid.renderer, target, src_rect, dst_rect);
 
     presentWithOverlay();
@@ -2421,17 +2551,18 @@ static int origtex_w = 0;
 static int origtex_h = 0;
 void runShaderPass(ShaderPass * shader_pass, GLuint src_texture,
 				   GLuint * target_texture, int next_filter,
-                   int x, int y, int dst_width, int dst_height) {
+                   int x, int y, int dst_width, int dst_height, int flip_y) {
 
 	static GLuint static_VAO = 0, static_VBO = 0;
+	static GLuint flip_VAO = 0, flip_VBO = 0;
+	static GLuint last_vao = 0;
 	static GLuint last_program = 0;
+	static int last_flip_mvp = -1;
 	static GLfloat last_texelSize[2] = {-1.0f, -1.0f};
 	static GLfloat texelSize[2] = {-1.0f, -1.0f};
-	static GLuint fbo = 0;
 	static GLuint last_bound_texture = 0;
 	static GLint max_tex_size = 0;
 	static int logged_bad_size = 0;
-	GLenum pre_err;
 
 	if (!shader_pass) return;
 
@@ -2442,10 +2573,6 @@ void runShaderPass(ShaderPass * shader_pass, GLuint src_texture,
 	}
 
 	const GLuint shader_program_handle = shader_program->shader_p;
-
-	while ((pre_err = glGetError()) != GL_NO_ERROR) {
-		(void)pre_err;
-	}
 
 	if (max_tex_size == 0) {
 		glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_tex_size);
@@ -2466,9 +2593,12 @@ void runShaderPass(ShaderPass * shader_pass, GLuint src_texture,
 		// Force rebuild of GL objects and cached state
 		if (static_VAO) { glDeleteVertexArrays(1, &static_VAO); static_VAO = 0; }
 		if (static_VBO) { glDeleteBuffers(1, &static_VBO); static_VBO = 0; }
+		if (flip_VAO) { glDeleteVertexArrays(1, &flip_VAO); flip_VAO = 0; }
+		if (flip_VBO) { glDeleteBuffers(1, &flip_VBO); flip_VBO = 0; }
+		last_vao = 0;
 		last_program = 0;
+		last_flip_mvp = -1;
 		last_texelSize[0] = last_texelSize[1] = -1.0f;
-		fbo = 0;
 		last_bound_texture = 0;
 	}
 
@@ -2489,27 +2619,54 @@ void runShaderPass(ShaderPass * shader_pass, GLuint src_texture,
 			// x,    y,    z,    w,     u,    v,    s,    t
 			-1.0f,  1.0f, 0.0f, 1.0f,  0.0f, 1.0f, 0.0f, 0.0f,  // top-left
 			-1.0f, -1.0f, 0.0f, 1.0f,  0.0f, 0.0f, 0.0f, 0.0f,  // bottom-left
-			1.0f,  1.0f, 0.0f, 1.0f,  1.0f, 1.0f, 0.0f, 0.0f,  // top-right
-			1.0f, -1.0f, 0.0f, 1.0f,  1.0f, 0.0f, 0.0f, 0.0f   // bottom-right
+			 1.0f,  1.0f, 0.0f, 1.0f,  1.0f, 1.0f, 0.0f, 0.0f,  // top-right
+			 1.0f, -1.0f, 0.0f, 1.0f,  1.0f, 0.0f, 0.0f, 0.0f   // bottom-right
 		};
 
 		glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
+		last_vao = 0;
 	}
 
-	if (shader_program_handle != last_program) {
-		GLint posAttrib = glGetAttribLocation(shader_program_handle, "VertexCoord");
+	const int flip_vertex_y = flip_y && shader_program->u_MVPMatrix < 0;
+	const int flip_mvp_y = flip_y && shader_program->u_MVPMatrix >= 0;
+	if (flip_vertex_y && flip_VAO == 0) {
+		glGenVertexArrays(1, &flip_VAO);
+		glGenBuffers(1, &flip_VBO);
+		glBindVertexArray(flip_VAO);
+		glBindBuffer(GL_ARRAY_BUFFER, flip_VBO);
+
+		float flip_vertices[] = {
+			// Same vertices with position Y negated so direct-to-FBO-0 passes match MVPMatrix Y-flip.
+			-1.0f, -1.0f, 0.0f, 1.0f,  0.0f, 1.0f, 0.0f, 0.0f,  // FBO top-left -> screen bottom-left
+			-1.0f,  1.0f, 0.0f, 1.0f,  0.0f, 0.0f, 0.0f, 0.0f,  // FBO bottom-left -> screen top-left
+			 1.0f, -1.0f, 0.0f, 1.0f,  1.0f, 1.0f, 0.0f, 0.0f,  // FBO top-right -> screen bottom-right
+			 1.0f,  1.0f, 0.0f, 1.0f,  1.0f, 0.0f, 0.0f, 0.0f   // FBO bottom-right -> screen top-right
+		};
+
+		glBufferData(GL_ARRAY_BUFFER, sizeof(flip_vertices), flip_vertices, GL_STATIC_DRAW);
+		last_vao = 0;
+	}
+
+	const GLuint target_vao = flip_vertex_y ? flip_VAO : static_VAO;
+	const GLuint target_vbo = flip_vertex_y ? flip_VBO : static_VBO;
+	if (shader_program_handle != last_program || target_vao != last_vao) {
+		glBindVertexArray(target_vao);
+		glBindBuffer(GL_ARRAY_BUFFER, target_vbo);
+		GLint posAttrib = shader_program->a_VertexCoord;
 		if (posAttrib >= 0) {
 			glVertexAttribPointer(posAttrib, 4, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void*)0);
 			glEnableVertexAttribArray(posAttrib);
 		}
-		GLint texAttrib = glGetAttribLocation(shader_program_handle, "TexCoord");
+		GLint texAttrib = shader_program->a_TexCoord;
 		if (texAttrib >= 0) {
 			glVertexAttribPointer(texAttrib,  4, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void*)(4 * sizeof(float)));
 			glEnableVertexAttribArray(texAttrib);
 		}
+		last_vao = target_vao;
+	}
 
+	if (shader_program_handle != last_program || reloadShaderTextures || shader_uniforms_dirty) {
 		if (shader_program->u_FrameDirection >= 0) glUniform1i(shader_program->u_FrameDirection, 1);
-		if (shader_program->u_FrameCount >= 0) glUniform1i(shader_program->u_FrameCount, frame_count);
 		if (shader_program->u_OutputSize >= 0) glUniform2f(shader_program->u_OutputSize, dst_width, dst_height);
 		if (shader_program->u_TextureSize >= 0) glUniform2f(shader_program->u_TextureSize, shader_pass->texw, shader_pass->texh);
 		if (shader_program->u_InputSize >= 0) glUniform2f(shader_program->u_InputSize, shader_pass->srcw, shader_pass->srch);
@@ -2518,29 +2675,28 @@ void runShaderPass(ShaderPass * shader_pass, GLuint src_texture,
 		for (int i = 0; i < shader_program->num_pragmas; ++i) {
 			glUniform1f(shader_program->pragmas[i].uniformLocation, shader_program->pragmas[i].value);
 		}
-
-		GLint u_MVP = glGetUniformLocation(shader_program_handle, "MVPMatrix");
-		if (u_MVP >= 0) {
-			float identity[16] = {
-				1,0,0,0,
-				0,1,0,0,
-				0,0,1,0,
-				0,0,0,1
-			};
-			glUniformMatrix4fv(u_MVP, 1, GL_FALSE, identity);
-		}
-		glBindVertexArray(static_VAO);
 	}
+	if (shader_program->u_MVPMatrix >= 0 &&
+		(shader_program_handle != last_program || reloadShaderTextures || shader_uniforms_dirty || flip_mvp_y != last_flip_mvp)) {
+		static const float identity[16] = {
+			1, 0, 0, 0,
+			0, 1, 0, 0,
+			0, 0, 1, 0,
+			0, 0, 0, 1
+		};
+		static const float flip_mvp[16] = {
+			1,  0, 0, 0,
+			0, -1, 0, 0,
+			0,  0, 1, 0,
+			0,  0, 0, 1
+		};
+		glUniformMatrix4fv(shader_program->u_MVPMatrix, 1, GL_FALSE, flip_mvp_y ? flip_mvp : identity);
+		last_flip_mvp = flip_mvp_y;
+	}
+	if (shader_program->u_FrameCount >= 0) glUniform1i(shader_program->u_FrameCount, frame_count);
 	if (target_texture) {
-		if (*target_texture != 0 && !glIsTexture(*target_texture)) {
-			*target_texture = 0;
-			shader_pass->target_updated = 1;
-		}
+		int need_attach = 0;
 		if (*target_texture==0 || shader_pass->target_updated || reloadShaderTextures) {
-
-			// if(target_texture) {
-			// 	glDeleteTextures(1,target_texture);
-			// }
 			if(*target_texture==0)
 				glGenTextures(1, target_texture);
 			glActiveTexture(GL_TEXTURE0);
@@ -2551,30 +2707,25 @@ void runShaderPass(ShaderPass * shader_pass, GLuint src_texture,
 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, dst_width, dst_height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
 			shader_pass->target_updated = 0;
+			last_bound_texture = *target_texture;
+			need_attach = 1;
 		}
-		if (fbo == 0) {
-			glGenFramebuffers(1, &fbo);
-		}
-
-        // Always bind before attaching to avoid stale state after swaps
-        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-
-		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, *target_texture, 0);
-
-		GLenum  err = glGetError();
-		if (err != GL_NO_ERROR) {
-			LOG_error("Framebuffer error: %d\n", err);
-			LOG_info("Failed to bind framebuffer with texture %u\n", *target_texture);
+		if (shader_pass->fbo == 0) {
+			glGenFramebuffers(1, &shader_pass->fbo);
+			need_attach = 1;
 		}
 
-        GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-        if (status != GL_FRAMEBUFFER_COMPLETE) {
-            LOG_error("Framebuffer incomplete: 0x%X\n", status);
-        }
-
-    } else {
-        glBindFramebuffer(GL_FRAMEBUFFER, offscreen_render_fbo);
-    }
+		glBindFramebuffer(GL_FRAMEBUFFER, shader_pass->fbo);
+		if (need_attach) {
+			glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, *target_texture, 0);
+			GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+			if (status != GL_FRAMEBUFFER_COMPLETE) {
+				LOG_error("Framebuffer incomplete: 0x%X\n", status);
+			}
+		}
+	} else {
+		glBindFramebuffer(GL_FRAMEBUFFER, offscreen_render_fbo);
+	}
 
 	if(shader_pass->alpha==1) {
 		glEnable(GL_BLEND);
@@ -2663,42 +2814,57 @@ int prepareFrameThread(void *data) {
 			pthread_mutex_unlock(&video_prep_mutex);
 		}
 
-		// Check overlayUpdated flag with mutex
 		pthread_mutex_lock(&video_prep_mutex);
-		int overlay_updated = overlayUpdated;
+		int update_overlay = overlayUpdated;
+		char *path = pending_overlay_path;
+		pending_overlay_path = NULL;
+		overlayUpdated = 0;
 		pthread_mutex_unlock(&video_prep_mutex);
-
-        if (overlay_updated) {
-
-			LOG_info("overlay updated\n");
-			if(overlay_path) {
-				SDL_Surface* tmp = IMG_Load(overlay_path);
-				SDL_Surface* converted = NULL;
-				if (tmp) {
-					converted = SDL_ConvertSurfaceFormat(tmp, SDL_PIXELFORMAT_RGBA32, 0);
-					SDL_FreeSurface(tmp);
-				}
-
-				pthread_mutex_lock(&video_prep_mutex);
+		if (update_overlay) {
+			SDL_Surface *image = path ? IMG_Load(path) : NULL;
+			SDL_Surface *converted = image ? SDL_ConvertSurfaceFormat(image, SDL_PIXELFORMAT_RGBA32, 0) : NULL;
+			SDL_FreeSurface(image);
+			free(path);
+			pthread_mutex_lock(&video_prep_mutex);
+			if (overlayUpdated) {
+				SDL_FreeSurface(converted);
+			} else {
+				SDL_FreeSurface(frame_prep.loaded_overlay);
 				frame_prep.loaded_overlay = converted;
 				frame_prep.overlay_ready = 1;
-				overlayUpdated=0;
-				pthread_mutex_unlock(&video_prep_mutex);
-			} else {
-				pthread_mutex_lock(&video_prep_mutex);
-				frame_prep.loaded_overlay = 0;
-				frame_prep.overlay_ready = 1;
-				overlayUpdated=0;
-				pthread_mutex_unlock(&video_prep_mutex);
 			}
-        }
+			pthread_mutex_unlock(&video_prep_mutex);
+		}
 
-        SDL_Delay(120);
+		pthread_mutex_lock(&video_prep_mutex);
+		while (!video_prep_requested && !video_prep_stop)
+			pthread_cond_wait(&video_prep_cond, &video_prep_mutex);
+		if (video_prep_stop) {
+			pthread_mutex_unlock(&video_prep_mutex);
+			break;
+		}
+		video_prep_requested = 0;
+		pthread_mutex_unlock(&video_prep_mutex);
     }
     return 0;
 }
 
 static SDL_Thread *prepare_thread = NULL;
+
+static void stopFramePrep(void) {
+	pthread_mutex_lock(&video_prep_mutex);
+	video_prep_stop = 1;
+	pthread_cond_signal(&video_prep_cond);
+	pthread_mutex_unlock(&video_prep_mutex);
+	if (prepare_thread) SDL_WaitThread(prepare_thread, NULL);
+	prepare_thread = NULL;
+	video_prep_stop = video_prep_requested = overlayUpdated = 0;
+	free(pending_overlay_path);
+	pending_overlay_path = NULL;
+	SDL_FreeSurface(frame_prep.loaded_overlay);
+	frame_prep.loaded_overlay = NULL;
+	frame_prep.overlay_ready = 0;
+}
 
 void PLAT_GL_Swap() {
 
@@ -2714,13 +2880,11 @@ void PLAT_GL_Swap() {
         }
     }
 
-    static int lastframecount = 0;
-    if (reloadShaderTextures) lastframecount = frame_count;
-
     SDL_Rect dst_rect = {0, 0, device_width, device_height};
     setRectToAspectRatio(&dst_rect);
 
-    if (!vid.blit->src) {
+    // src is NULL for a duplicate of a frame that only exists in the source texture
+    if (!vid.blit->src && !orig_texture) {
         return;
     }
 
@@ -2750,10 +2914,6 @@ void PLAT_GL_Swap() {
 		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 		offscreen_render_fbo = reveal_fbo;
 	}
-	else if (frame_count < lastframecount + 3 || notif.clear_frames > 0) {
-		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-		if (notif.clear_frames > 0) notif.clear_frames--;
-	}
 
 	static GLuint effect_tex = 0;
 	static int effect_w = 0, effect_h = 0;
@@ -2761,13 +2921,24 @@ void PLAT_GL_Swap() {
 	static int overlay_w = 0, overlay_h = 0;
 	static int overlayload = 0;
 
-	static GLuint src_texture = 0;
-	static int src_w_last = 0, src_h_last = 0;
+	static GLuint src_textures[2] = {0, 0};
+	static struct { int w, h; GLenum format; int swizzle_state; } storage[2];
 	static int last_w = 0, last_h = 0;
 
 	if (shaderResetRequested) {
-		if (orig_texture) { glDeleteTextures(1, &orig_texture); orig_texture = 0; }
-		src_w_last = src_h_last = 0;
+		for (int i = 0; i < MAXSHADERS; i++) {
+			if (shaders[i].fbo) {
+				glDeleteFramebuffers(1, &shaders[i].fbo);
+				shaders[i].fbo = 0;
+			}
+		}
+		// without pixels to refill them, the source textures have to survive the reset
+		if (orig_texture && vid.blit->src) {
+			glDeleteTextures(2, src_textures);
+			src_textures[0] = src_textures[1] = 0;
+			orig_texture = 0;
+		}
+		memset(storage, 0, sizeof(storage));
 		last_w = last_h = 0;
 		if (effect_tex) {
 			glDeleteTextures(1, &effect_tex);
@@ -2828,7 +2999,6 @@ void PLAT_GL_Swap() {
 	pthread_mutex_lock(&video_prep_mutex);
 	int overlay_ready = frame_prep.overlay_ready;
 	SDL_Surface* loaded_overlay = frame_prep.loaded_overlay;
-	pthread_mutex_unlock(&video_prep_mutex);
 
 	if (overlay_ready) {
 		if(loaded_overlay) {
@@ -2850,40 +3020,113 @@ void PLAT_GL_Swap() {
 			}
 			overlay_tex = 0;
 		}
-		pthread_mutex_lock(&video_prep_mutex);
-        frame_prep.overlay_ready = 0;
-		pthread_mutex_unlock(&video_prep_mutex);
+		frame_prep.overlay_ready = 0;
     }
+	pthread_mutex_unlock(&video_prep_mutex);
 
 	if (!orig_texture || reloadShaderTextures) {
         // if (orig_texture) {
         //     glDeleteTextures(1, &orig_texture);
         //     orig_texture = 0;
         // }
-		if (orig_texture==0)
-			glGenTextures(1, &orig_texture);
-        glBindTexture(GL_TEXTURE_2D, orig_texture);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, nrofshaders > 0 ? shaders[0].filter : s_pass_finalscale.filter);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, nrofshaders > 0 ? shaders[0].filter : s_pass_finalscale.filter);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		if (orig_texture==0) {
+			glGenTextures(2, src_textures);
+			orig_texture = src_textures[0];
+		}
+		for (int i = 0; i < 2; i++) {
+			glBindTexture(GL_TEXTURE_2D, src_textures[i]);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, nrofshaders > 0 ? shaders[0].filter : s_pass_finalscale.filter);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, nrofshaders > 0 ? shaders[0].filter : s_pass_finalscale.filter);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		}
     }
 
+    int new_pixels = 0;
     glBindTexture(GL_TEXTURE_2D, orig_texture);
-    if (vid.blit->src_w != src_w_last || vid.blit->src_h != src_h_last || reloadShaderTextures) {
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, vid.blit->src_w, vid.blit->src_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, vid.blit->src);
-        src_w_last = vid.blit->src_w;
-        src_h_last = vid.blit->src_h;
-        orig_w = vid.blit->src_w;
-        orig_h = vid.blit->src_h;
-        origtex_w = vid.blit->src_w;
-        origtex_h = vid.blit->src_h;
-    } else {
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, vid.blit->src_w, vid.blit->src_h, GL_RGBA, GL_UNSIGNED_BYTE, vid.blit->src);
+    if (vid.blit->src) {
+        const int pitch565 = vid.blit->src_565_p;
+        const int is_xrgb = !pitch565 && vid.blit->src_xrgb;
+        const int want_swizzle = is_xrgb ? 2 : 1;
+        const GLenum format = pitch565 ? GL_RGB : GL_RGBA;
+        const GLenum type = pitch565 ? GL_UNSIGNED_SHORT_5_6_5 : GL_UNSIGNED_BYTE;
+        if (pitch565) {
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 2);
+            glPixelStorei(GL_UNPACK_ROW_LENGTH, pitch565 / 2);
+        }
+        if (vid.blit->src_dirty || reloadShaderTextures || orig_w != vid.blit->src_w || orig_h != vid.blit->src_h || !storage[orig_texture == src_textures[1]].w) {
+            int slot = orig_texture == src_textures[0];
+            glBindTexture(GL_TEXTURE_2D, src_textures[slot]);
+            int w = vid.blit->src_w, h = vid.blit->src_h;
+            if (storage[slot].w != w || storage[slot].h != h || storage[slot].format != format) {
+                // SDL and the shader setup share GL error state. Attribute only this allocation's error to it.
+                while (glGetError() != GL_NO_ERROR) {}
+                glTexImage2D(GL_TEXTURE_2D, 0, format, w, h, 0, format, type, vid.blit->src);
+                GLenum error = glGetError();
+                if (error != GL_NO_ERROR) {
+                    if (vid.blit->src_dirty) LOG_error("Source texture %dx%d allocation failed (GL 0x%x)\n", w, h, error);
+                    storage[slot].w = 0;
+                    vid.blit->src_dirty = 1;
+                    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+                    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+                    return;
+                }
+                storage[slot].w = w;
+                storage[slot].h = h;
+                storage[slot].format = format;
+            } else {
+                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, format, type, vid.blit->src);
+            }
+            if (gl_supports_xrgb_swizzle && storage[slot].swizzle_state != want_swizzle) {
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_R, is_xrgb ? GL_BLUE : GL_RED);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_G, GL_GREEN);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_B, is_xrgb ? GL_RED : GL_BLUE);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_A, is_xrgb ? GL_ONE : GL_ALPHA);
+                storage[slot].swizzle_state = want_swizzle;
+            }
+            orig_texture = src_textures[slot];
+            orig_w = origtex_w = w;
+            orig_h = origtex_h = h;
+            new_pixels = 1;
+        }
+        if (pitch565) {
+            // every other upload in this context assumes the defaults
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+            glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+        }
     }
+    vid.blit->src_dirty = 0;
 
     last_w = vid.blit->src_w;
     last_h = vid.blit->src_h;
+
+    // On a duplicate frame the passes would redraw what their FBO textures already hold.
+    static int pass_dims[4];
+    const int dims[4] = {vid.blit->src_w, vid.blit->src_h, dst_rect.w, dst_rect.h};
+    const int dims_changed = memcmp(dims, pass_dims, sizeof(dims)) != 0;
+    if (dims_changed) shader_uniforms_dirty = 1;
+    // When the final pass already targets screen size (scale == 9) and does not depend on FBO-space
+    // gl_FragCoord/dFdy/gl_FrontFacing, draw straight to FBO 0 using a Y-flipped MVPMatrix (or negated
+    // VertexCoord.y when the shader omits MVPMatrix and only uses VertexCoord for gl_Position).
+    const ShaderProgram *last_prog = nrofshaders > 0 ? shaders[nrofshaders - 1].program : NULL;
+    const int merge_last_to_fbo0 = !reveal_offline && nrofshaders > 0 && shaders[nrofshaders - 1].scale == 9 &&
+        last_prog && last_prog->shader_p && last_prog->can_direct_fbo0 &&
+        (last_prog->u_MVPMatrix >= 0 || last_prog->can_flip_vertex);
+    const int fbo_passes = merge_last_to_fbo0 ? (nrofshaders - 1) : nrofshaders;
+    int first_pass = 0;
+    if (!new_pixels && !reloadShaderTextures && !dims_changed) {
+        first_pass = valid_passes > fbo_passes ? fbo_passes : valid_passes;
+        for (int i = 0; i < first_pass; i++) {
+            // a pass that reads the frame counter draws something new every frame
+            if (shaders[i].target_updated || shaders[i].program->u_FrameCount >= 0) {
+                first_pass = i;
+                break;
+            }
+        }
+    }
+    memcpy(pass_dims, dims, sizeof(dims));
+    // runShaderPass skips the bind when its input is the texture it bound last, but the upload code above bound another one
+    if (first_pass > 0) glBindTexture(GL_TEXTURE_2D, shaders[first_pass - 1].target_texture);
 
     for (int i = 0; i < nrofshaders; i++) {
         int src_w = last_w;
@@ -2925,18 +3168,30 @@ void PLAT_GL_Swap() {
         }
         shaderinfocount++;
 
-        runShaderPass(
+        if (i < fbo_passes && i >= first_pass) runShaderPass(
 			&shaders[i],
 			(i == 0) ? orig_texture : shaders[i - 1].target_texture,
 			&shaders[i].target_texture,
 			(i == nrofshaders - 1) ? s_pass_finalscale.filter : shaders[i+1].filter,
-			0, 0, dst_w, dst_h);
+			0, 0, dst_w, dst_h, 0);
 
         last_w = dst_w;
         last_h = dst_h;
     }
+    valid_passes = fbo_passes;
 
-    if (nrofshaders > 0) {
+    glBindFramebuffer(GL_FRAMEBUFFER, offscreen_render_fbo);
+    glClear(GL_COLOR_BUFFER_BIT);
+
+    if (merge_last_to_fbo0) {
+        int last = nrofshaders - 1;
+        runShaderPass(
+            &shaders[last],
+            (last == 0) ? orig_texture : shaders[last - 1].target_texture,
+            NULL,
+            GL_NONE,
+            dst_rect.x, dst_rect.y, dst_rect.w, dst_rect.h, 1);
+    } else if (nrofshaders > 0) {
 		//LOG_info("Shader Pass: Scale to screen (pipeline size: %d)\n", nrofshaders);
 		s_pass_finalscale.srcw = s_pass_finalscale.texw = last_w;
 		s_pass_finalscale.srch = s_pass_finalscale.texh = last_h;
@@ -2945,7 +3200,7 @@ void PLAT_GL_Swap() {
 			shaders[nrofshaders - 1].target_texture,
 			NULL,
 			GL_NONE,
-            dst_rect.x, dst_rect.y, dst_rect.w, dst_rect.h);
+            dst_rect.x, dst_rect.y, dst_rect.w, dst_rect.h, 0);
     }
 	else {
 		//LOG_info("Shader Pass: Scale to screen (pipeline size: %d)\n", nrofshaders);
@@ -2956,7 +3211,7 @@ void PLAT_GL_Swap() {
 			orig_texture,
 			NULL,
 			GL_NONE,
-            dst_rect.x, dst_rect.y, dst_rect.w, dst_rect.h);
+            dst_rect.x, dst_rect.y, dst_rect.w, dst_rect.h, 0);
     }
 
     if (effect_tex) {
@@ -2964,7 +3219,7 @@ void PLAT_GL_Swap() {
         runShaderPass(
 			&s_pass_overlay, effect_tex, NULL,
 			GL_NONE,
-			dst_rect.x, dst_rect.y, effect_w, effect_h);
+			dst_rect.x, dst_rect.y, effect_w, effect_h, 0);
     }
 
     if (overlay_tex) {
@@ -2972,7 +3227,7 @@ void PLAT_GL_Swap() {
         runShaderPass(
 			&s_pass_overlay, overlay_tex, NULL,
 			GL_NONE,
-            0, 0, device_width, device_height);
+            0, 0, device_width, device_height, 0);
     }
 
     // Render notification overlay if present (texture pre-allocated in PLAT_initShaders)
@@ -2988,7 +3243,7 @@ void PLAT_GL_Swap() {
 		runShaderPass(
 			&s_pass_overlay, notif.tex, NULL,
 			GL_NONE,
-			notif.x, notif.y, notif.tex_w, notif.tex_h);
+			notif.x, notif.y, notif.tex_w, notif.tex_h, 0);
     }
 
 	if (launch_reveal_pending && !launch_reveal_playing) {
@@ -3021,6 +3276,7 @@ void PLAT_GL_Swap() {
     frame_count++;
 	reloadShaderTextures = 0;
 	shaderResetRequested = 0;
+	shader_uniforms_dirty = 0;
 
 	//{
 	//	uint64_t op_ts = SDL_GetPerformanceCounter();
